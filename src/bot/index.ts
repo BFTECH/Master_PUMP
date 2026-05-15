@@ -57,13 +57,36 @@ const mainMenu = Markup.keyboard([
 
 connectDB();
 
+// ─── CONFIGURACIÓN DE DESCRIPCIÓN OFICIAL ────────────────────────────────────
+const botDescription = `🚀 Master Pump Bot v1.0
+
+Este sistema está diseñado para la gestión algorítmica y automatizada de tokens en la red de Solana (Pump.fun).
+
+¿Qué puede hacer el sistema?
+🔹 Gestión Masiva: Generación y control de hasta 1300 carteras secundarias.
+🔹 Distribución Inteligente: Fondeo automatizado desde una Cartera Maestra.
+🔹 Generación de Volumen: Simulación de microtráfico para mejorar métricas.
+🔹 Seguimiento Real: Monitoreo de saldos y estado del proyecto.
+🔹 Seguridad Crítica: Venta de Emergencia instantánea.`;
+
+bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
+bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
+
 // ─── COMANDOS ─────────────────────────────────────────────────────────────────
 bot.start((ctx) => {
   resetState(ctx.from!.id);
-  ctx.reply(
-    `🤖 *Bienvenido al Panel de Control de Master Pump Bot*\n👤 Admin: ${ctx.from?.first_name}`,
-    { parse_mode: 'Markdown', ...mainMenu }
-  );
+  const welcomeMsg = `🚀 *Master Pump Bot v1.0*\n\n` +
+    `Este sistema permite la gestión automatizada de tokens en Solana.\n\n` +
+    `*Capacidades principales:*\n` +
+    `🔹 *Gestión Masiva*: Hasta 1300 carteras secundarias.\n` +
+    `🔹 *Distribución*: Fondeo automatizado desde la Cartera Maestra.\n` +
+    `🔹 *Volumen*: Generación de microtráfico algorítmico.\n` +
+    `🔹 *Monitoreo*: Saldo y estado en tiempo real.\n` +
+    `🔹 *Seguridad*: Venta de emergencia global.\n\n` +
+    `👤 *Admin:* ${ctx.from?.first_name}\n` +
+    `Elija una opción del menú para comenzar:`;
+
+  ctx.reply(welcomeMsg, { parse_mode: 'Markdown', ...mainMenu });
 });
 
 bot.command('menu', (ctx) => {
