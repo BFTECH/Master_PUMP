@@ -1,14 +1,14 @@
 #!/bin/bash
 
 # RELLENA EL NOMBRE DEL REPOSITORIO (ej: usuario/repositorio)
-REPO="richardvzla888/Master_Pump"
+REPO="BFTECH/Master_PUMP"
 
 if [ -z "$REPO" ]; then
     echo "Error: Por favor, edita este script y pon el nombre de tu repositorio en la variable REPO."
     exit 1
 fi
 
-GH_TOKEN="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"
+GH_TOKEN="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"
 PRIVATE_KEY_PATH="/root/.ssh/id_rsa_github"
 VPS_HOST="3.236.84.175"
 VPS_USER="root"
