@@ -51,7 +51,7 @@ const resetState = (userId: number) =>
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
   ['💰 Fondear', '⚡ Generar microtráfico'],
-  ['🚨 Venta de Emergencia', ''],
+  [`🚨 VENTA DE EMERGENCIA`, ''],
   ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
 ]).resize();
 
@@ -67,7 +67,7 @@ Este sistema está diseñado para la gestión algorítmica y automatizada de tok
 🔹 Distribución Inteligente: Fondeo automatizado desde una Cartera Maestra.
 🔹 Generación de Volumen: Simulación de microtráfico para mejorar métricas.
 🔹 Seguimiento Real: Monitoreo de saldos y estado del proyecto.
-🔹 Seguridad Crítica: Venta de Emergencia instantánea.`;
+🔹 Seguridad Crítica: VENTA DE EMERGENCIA instantánea.`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
 bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
@@ -82,7 +82,7 @@ bot.start((ctx) => {
     `🔹 *Distribución*: Fondeo automatizado desde la Cartera Maestra.\n` +
     `🔹 *Volumen*: Generación de microtráfico algorítmico.\n` +
     `🔹 *Monitoreo*: Saldo y estado en tiempo real.\n` +
-    `🔹 *Seguridad*: Venta de emergencia global.\n\n` +
+    `🔹 *Seguridad*: VENTA DE EMERGENCIA global.\n\n` +
     `👤 *Admin:* ${ctx.from?.first_name}\n` +
     `Elija una opción del menú para comenzar:`;
 
@@ -155,9 +155,22 @@ bot.hears('⚡ Generar microtráfico', (ctx) =>
 );
 
 // ─── VENTA DE EMERGENCIA ──────────────────────────────────────────────────────
-bot.hears('🚨 Venta de Emergencia', (ctx) =>
-  ctx.reply('⚠️ *ALERTA*: Función de venta de emergencia en desarrollo...', { parse_mode: 'Markdown' })
-);
+bot.hears('🚨 VENTA DE EMERGENCIA', (ctx) => {
+  ctx.reply(
+    '🚨 *VENTA DE EMERGENCIA*\n\n⚠️ ¡Atención! Esta acción venderá todas las posiciones en todas las carteras de forma inmediata.\n\n¿Estás seguro?',
+    {
+      parse_mode: 'Markdown',
+      ...Markup.keyboard([
+        ['🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO'],
+        ['❌ Cancelar']
+      ]).resize()
+    }
+  );
+});
+
+bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', (ctx) => {
+  ctx.reply('🧨 Iniciando liquidación global... (Función en desarrollo)', mainMenu);
+});
 
 // ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
 bot.hears('🔑 Wallet Maestra', (ctx) => {
