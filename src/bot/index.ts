@@ -1,5 +1,7 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
+import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { connectDB } from '../utils/db';
 import Project from '../models/Project';
 import Wallet from '../models/Wallet';
@@ -7,6 +9,7 @@ import Wallet from '../models/Wallet';
 dotenv.config();
 
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
+const rpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
 
 // ─── ADMINS AUTORIZADOS ───────────────────────────────────────────────────────
 const ADMIN_IDS = [1068071475, 1100961095];
@@ -24,69 +27,223 @@ bot.use(async (ctx, next) => {
   }
   return next();
 });
-// ─────────────────────────────────────────────────────────────────────────────
 
-// Conectar a la DB
-connectDB();
+// ─── ESTADO DE CONVERSACIÓN POR USUARIO ──────────────────────────────────────
+type UserState =
+  | { step: 'idle' }
+  | { step: 'esperando_cantidad_wallets' }
+  | { step: 'confirmando_wallets'; cantidad: number }
+  | { step: 'esperando_master_pk' }
+  | { step: 'esperando_token_address' };
 
+const userStates = new Map<number, UserState>();
+
+const getState = (userId: number): UserState =>
+  userStates.get(userId) ?? { step: 'idle' };
+
+const setState = (userId: number, state: UserState) =>
+  userStates.set(userId, state);
+
+const resetState = (userId: number) =>
+  userStates.set(userId, { step: 'idle' });
+
+// ─── MENÚ PRINCIPAL ───────────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
-  ['📂 Crear wallets', '💰 Fondear'],
-  ['🚀 Inyectar microtráfico', '🚨 Venta de Emergencia'],
+  ['📂 Crear wallets', '👛 Ver wallets'],
+  ['💰 Fondear', '⚡ Generar microtráfico'],
+  ['🚨 Venta de Emergencia', ''],
   ['🔑 Configurar Master PK', '🏷️ Configurar Token'],
 ]).resize();
 
+connectDB();
+
+// ─── COMANDOS ─────────────────────────────────────────────────────────────────
 bot.start((ctx) => {
-  ctx.reply(`🤖 Bienvenido al Panel de Control de Master Pump Bot\n👤 Admin: ${ctx.from?.first_name}`, mainMenu);
+  resetState(ctx.from!.id);
+  ctx.reply(
+    `🤖 *Bienvenido al Panel de Control de Master Pump Bot*\n👤 Admin: ${ctx.from?.first_name}`,
+    { parse_mode: 'Markdown', ...mainMenu }
+  );
 });
 
-// Handlers básicos para los botones
-bot.hears('📂 Crear wallets', (ctx) => ctx.reply('Generando nuevas wallets... (Función en desarrollo)'));
-bot.hears('💰 Fondear', (ctx) => ctx.reply('Iniciando proceso de fondeo... (Función en desarrollo)'));
-bot.hears('🚀 Inyectar microtráfico', (ctx) => ctx.reply('Activando modo microtráfico... (Función en desarrollo)'));
-bot.hears('🚨 Venta de Emergencia', (ctx) => ctx.reply('⚠️ ALERTA: Iniciando venta de emergencia en todas las wallets...'));
-
-// Handler para Configurar Master PK
-bot.hears('🔑 Configurar Master PK', (ctx) => {
-  ctx.reply('🔑 Por favor, envía la Private Key de la Master Wallet:');
+bot.command('menu', (ctx) => {
+  resetState(ctx.from!.id);
+  ctx.reply('📋 Menú principal:', mainMenu);
 });
 
-bot.hears('🏷️ Configurar Token', (ctx) => {
-  ctx.reply('🏷️ Por favor, envía la dirección del Token (Mint Address):');
+// ─── CREAR WALLETS ────────────────────────────────────────────────────────────
+bot.hears('📂 Crear wallets', (ctx) => {
+  setState(ctx.from!.id, { step: 'esperando_cantidad_wallets' });
+  ctx.reply(
+    '📂 *Crear Wallets de Solana*\n\n¿Cuántas wallets deseas crear? (máx. 50)\n\nEnvía un número o /cancelar para volver al menú.',
+    { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
+  );
 });
 
-// Captura de mensajes para guardar datos
-bot.on('message', async (ctx) => {
-  if ('text' in ctx.message) {
-    const text = ctx.message.text;
+// ─── VER WALLETS ──────────────────────────────────────────────────────────────
+bot.hears('👛 Ver wallets', async (ctx) => {
+  await ctx.reply('⏳ Consultando wallets y saldos...');
+  try {
+    const wallets = await Wallet.find({}).lean();
+    if (wallets.length === 0) {
+      return ctx.reply('ℹ️ No hay wallets creadas aún.', mainMenu);
+    }
 
-    // Detectar si es una Private Key (64+ chars sin espacios)
-    if (text.length >= 64 && !text.includes(' ')) {
+    let mensaje = `👛 *Wallets Creadas (${wallets.length})*\n\n`;
+    for (let i = 0; i < wallets.length; i++) {
+      const w = wallets[i];
+      let saldo = '–';
       try {
-        await Wallet.findOneAndUpdate(
-          { type: 'master' },
-          { privateKey: text, address: 'Master' },
-          { upsert: true, new: true }
-        );
-        ctx.reply('✅ Llave Privada Maestra guardada de forma segura.');
-      } catch (error) {
-        ctx.reply('❌ Error al guardar la Llave Privada.');
-      }
-    // Detectar si es una Token Address (32-44 chars Base58)
-    } else if (text.length >= 32 && text.length <= 44 && /^[1-9A-HJ-NP-Za-km-z]+$/.test(text)) {
-      try {
-        await Project.findOneAndUpdate(
-          {},
-          { tokenAddress: text },
-          { upsert: true, new: true }
-        );
-        ctx.reply(`✅ Dirección del Token actualizada: \`${text}\``, { parse_mode: 'Markdown' });
-      } catch (error) {
-        ctx.reply('❌ Error al actualizar la dirección del Token.');
+        const pubkey = new PublicKey(w.address);
+        const lamports = await rpc.getBalance(pubkey);
+        saldo = (lamports / LAMPORTS_PER_SOL).toFixed(4) + ' SOL';
+      } catch (_) {}
+      const tipo = w.type === 'master' ? '👑 Master' : `#${i}`;
+      mensaje += `${tipo}\n📬 \`${w.address}\`\n💰 ${saldo}\n\n`;
+
+      // Telegram limita mensajes a 4096 chars, enviamos por partes si es necesario
+      if (mensaje.length > 3500) {
+        await ctx.reply(mensaje, { parse_mode: 'Markdown' });
+        mensaje = '';
       }
     }
+    if (mensaje.trim().length > 0) {
+      await ctx.reply(mensaje, { parse_mode: 'Markdown', ...mainMenu });
+    } else {
+      await ctx.reply('✅ Listado completo.', mainMenu);
+    }
+  } catch (error) {
+    ctx.reply('❌ Error al consultar wallets.', mainMenu);
   }
 });
 
+// ─── FONDEAR ──────────────────────────────────────────────────────────────────
+bot.hears('💰 Fondear', (ctx) =>
+  ctx.reply('💰 Función de fondeo en desarrollo...')
+);
+
+// ─── GENERAR MICROTRÁFICO ─────────────────────────────────────────────────────
+bot.hears('⚡ Generar microtráfico', (ctx) =>
+  ctx.reply('⚡ Función de generación de microtráfico en desarrollo...')
+);
+
+// ─── VENTA DE EMERGENCIA ──────────────────────────────────────────────────────
+bot.hears('🚨 Venta de Emergencia', (ctx) =>
+  ctx.reply('⚠️ *ALERTA*: Función de venta de emergencia en desarrollo...', { parse_mode: 'Markdown' })
+);
+
+// ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
+bot.hears('🔑 Configurar Master PK', (ctx) => {
+  setState(ctx.from!.id, { step: 'esperando_master_pk' });
+  ctx.reply(
+    '🔑 Envía la *Private Key* de la Master Wallet (formato Base58 o array):\n\n⚠️ Nunca compartas esta clave con nadie.',
+    { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
+  );
+});
+
+// ─── CONFIGURAR TOKEN ─────────────────────────────────────────────────────────
+bot.hears('🏷️ Configurar Token', (ctx) => {
+  setState(ctx.from!.id, { step: 'esperando_token_address' });
+  ctx.reply(
+    '🏷️ Envía la *dirección del Token* (Mint Address de Solana):',
+    { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
+  );
+});
+
+// ─── CANCELAR ─────────────────────────────────────────────────────────────────
+bot.hears('❌ Cancelar', (ctx) => {
+  resetState(ctx.from!.id);
+  ctx.reply('✅ Operación cancelada.', mainMenu);
+});
+
+// ─── MANEJADOR DE MENSAJES (máquina de estados) ──────────────────────────────
+bot.on('message', async (ctx) => {
+  if (!('text' in ctx.message)) return;
+
+  const text = ctx.message.text.trim();
+  const userId = ctx.from!.id;
+  const state = getState(userId);
+
+  // ── Paso 1: Esperando cantidad de wallets ─────────────────────────────────
+  if (state.step === 'esperando_cantidad_wallets') {
+    const cantidad = parseInt(text, 10);
+    if (isNaN(cantidad) || cantidad < 1 || cantidad > 50) {
+      return ctx.reply('⚠️ Por favor, envía un número válido entre 1 y 50.');
+    }
+    setState(userId, { step: 'confirmando_wallets', cantidad });
+    return ctx.reply(
+      `📋 *Confirmación*\n\n¿Deseas crear *${cantidad} wallet(s)*?\n\nEsta operación generará ${cantidad} nueva(s) dirección(es) de Solana y las guardará en la base de datos.`,
+      {
+        parse_mode: 'Markdown',
+        ...Markup.keyboard([
+          [`✅ Sí, crear ${cantidad} wallet(s)`, '❌ Cancelar'],
+        ]).resize(),
+      }
+    );
+  }
+
+  // ── Paso 2: Confirmación de creación ─────────────────────────────────────
+  if (state.step === 'confirmando_wallets') {
+    if (text.startsWith('✅ Sí, crear')) {
+      const { cantidad } = state;
+      resetState(userId);
+      await ctx.reply(`⏳ Generando ${cantidad} wallet(s), por favor espera...`);
+      try {
+        const creadas: string[] = [];
+        for (let i = 0; i < cantidad; i++) {
+          const keypair = Keypair.generate();
+          const address = keypair.publicKey.toBase58();
+          const privateKey = bs58.encode(keypair.secretKey);
+          await Wallet.create({ address, privateKey, type: 'sub', label: `wallet-${Date.now()}-${i}` });
+          creadas.push(address);
+        }
+        let resumen = `✅ *${cantidad} Wallet(s) creada(s) exitosamente:*\n\n`;
+        creadas.forEach((addr, i) => {
+          resumen += `${i + 1}. \`${addr}\`\n`;
+        });
+        await ctx.reply(resumen, { parse_mode: 'Markdown', ...mainMenu });
+      } catch (error) {
+        await ctx.reply('❌ Error al crear las wallets. Intenta nuevamente.', mainMenu);
+      }
+      return;
+    }
+    return; // Si llega otro mensaje inesperado, no hacer nada
+  }
+
+  // ── Paso 3: Esperando Master PK ───────────────────────────────────────────
+  if (state.step === 'esperando_master_pk') {
+    if (text.length >= 64 && !text.includes(' ')) {
+      resetState(userId);
+      try {
+        await Wallet.findOneAndUpdate(
+          { type: 'master' },
+          { privateKey: text, address: 'master-pending', type: 'master', label: 'Master Wallet' },
+          { upsert: true, new: true }
+        );
+        return ctx.reply('✅ *Llave Privada Maestra* guardada de forma segura.', { parse_mode: 'Markdown', ...mainMenu });
+      } catch {
+        return ctx.reply('❌ Error al guardar la Llave Privada.', mainMenu);
+      }
+    }
+    return ctx.reply('⚠️ Formato inválido. La Private Key debe tener al menos 64 caracteres sin espacios.');
+  }
+
+  // ── Paso 4: Esperando Token Address ──────────────────────────────────────
+  if (state.step === 'esperando_token_address') {
+    if (text.length >= 32 && text.length <= 44 && /^[1-9A-HJ-NP-Za-km-z]+$/.test(text)) {
+      resetState(userId);
+      try {
+        await Project.findOneAndUpdate({}, { tokenAddress: text }, { upsert: true, new: true });
+        return ctx.reply(`✅ *Dirección del Token* actualizada:\n\`${text}\``, { parse_mode: 'Markdown', ...mainMenu });
+      } catch {
+        return ctx.reply('❌ Error al actualizar la dirección del Token.', mainMenu);
+      }
+    }
+    return ctx.reply('⚠️ Dirección inválida. Debe ser una dirección de Solana válida (Base58, 32-44 caracteres).');
+  }
+});
+
+// ─── LANZAR BOT ───────────────────────────────────────────────────────────────
 bot.launch().then(() => {
   console.log('🚀 Bot de Telegram operativo');
 });
