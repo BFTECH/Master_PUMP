@@ -51,9 +51,9 @@ const resetState = (userId: number) =>
 // ─── MENÚ PRINCIPAL ───────────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
-  ['🗑️ Eliminar todas las wallets'],
-  ['💰 Fondear', '⚡ Generar microtráfico'],
-  [`🚨 VENTA DE EMERGENCIA`, '📈 Auto-Monitoreo'],
+  ['🗑️ Eliminar Wallets'],
+  ['💰 Fondear', '⚡ Microtráfico'],
+  [`🚨 Vender Todo`, '📈 Auto-Monitoreo'],
   ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
 ]).resize();
 
@@ -180,12 +180,12 @@ bot.hears('💰 Fondear', async (ctx) => {
 });
 
 // ─── GENERAR MICROTRÁFICO ─────────────────────────────────────────────────────
-bot.hears('⚡ Generar microtráfico', (ctx) =>
+bot.hears('⚡ Microtráfico', (ctx) =>
   ctx.reply('⚡ Función de generación de microtráfico en desarrollo...')
 );
 
 // ─── ELIMINAR TODAS LAS WALLETS ───────────────────────────────────────────────
-bot.hears('🗑️ Eliminar todas las wallets', (ctx) => {
+bot.hears('🗑️ Eliminar Wallets', (ctx) => {
   ctx.reply(
     '🗑️ *ELIMINAR TODAS LAS WALLETS*\n\n⚠️ ¡Atención! Esta acción borrará todas las wallets generadas de la base de datos de forma irreversible. Perderás el acceso a los fondos si no tienes las llaves privadas respaldadas.\n\n¿Estás seguro?',
     {
@@ -227,7 +227,7 @@ bot.hears('📈 Auto-Monitoreo', (ctx) => {
 });
 
 // ─── VENTA DE EMERGENCIA ──────────────────────────────────────────────────────
-bot.hears('🚨 VENTA DE EMERGENCIA', (ctx) => {
+bot.hears('🚨 Vender Todo', (ctx) => {
   ctx.reply(
     '🚨 *VENTA DE EMERGENCIA*\n\n⚠️ ¡Atención! Esta acción venderá todas las posiciones en todas las carteras de forma inmediata.\n\n¿Estás seguro?',
     {
@@ -443,7 +443,6 @@ setInterval(async () => {
       // Es hora de monitorear
       const address = project.tokenAddress;
       let tokenInfoText = `📊 *REPORTE AUTOMÁTICO DE MONITOREO*\n🏷️ Token: \`${address}\`\n\n`;
-      let imageUrl = '';
       
       try {
         const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
@@ -455,19 +454,9 @@ setInterval(async () => {
           tokenInfoText += `📊 *Market Cap:* $${pair.marketCap ? pair.marketCap.toLocaleString('en-US') : 'N/A'}\n`;
           tokenInfoText += `🔄 *Volumen 24h:* $${pair.volume?.h24 ? pair.volume.h24.toLocaleString('en-US') : 'N/A'}\n`;
           tokenInfoText += `💧 *Liquidez:* $${pair.liquidity?.usd ? pair.liquidity.usd.toLocaleString('en-US') : 'N/A'}\n`;
-          
-          if (pair.info && pair.info.imageUrl) {
-            imageUrl = pair.info.imageUrl;
-          }
         } else {
           tokenInfoText += `⚠️ Token no encontrado en DexScreener.\n`;
         }
-        
-        try {
-           const pubkey = new PublicKey(address);
-           const supplyInfo = await rpc.getTokenSupply(pubkey);
-           tokenInfoText += `📈 *Supply Total:* ${supplyInfo.value.uiAmountString}\n`;
-        } catch(e) {}
       } catch (err) {
         tokenInfoText += `⚠️ No se pudo obtener información en este momento.\n`;
       }
@@ -475,11 +464,7 @@ setInterval(async () => {
       // Update last run immediately to avoid race conditions
       await Project.updateOne({ _id: project._id }, { lastMonitorRun: new Date() });
 
-      if (imageUrl) {
-        await bot.telegram.sendPhoto(LOG_GROUP_ID, imageUrl, { caption: tokenInfoText, parse_mode: 'Markdown' }).catch(console.error);
-      } else {
-        await bot.telegram.sendMessage(LOG_GROUP_ID, tokenInfoText, { parse_mode: 'Markdown' }).catch(console.error);
-      }
+      await bot.telegram.sendMessage(LOG_GROUP_ID, tokenInfoText, { parse_mode: 'Markdown' }).catch(console.error);
     }
   } catch (err) {
     console.error('Error en el loop de monitoreo:', err);
