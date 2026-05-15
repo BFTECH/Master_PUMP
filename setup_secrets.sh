@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # RELLENA EL NOMBRE DEL REPOSITORIO (ej: usuario/repositorio)
-REPO=""
+REPO="richardvzla888/Master_Pump"
 
 if [ -z "$REPO" ]; then
     echo "Error: Por favor, edita este script y pon el nombre de tu repositorio en la variable REPO."
