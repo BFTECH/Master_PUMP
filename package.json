@@ -1,0 +1,22 @@
+{
+  "name": "master-pump-bot",
+  "version": "1.0.0",
+  "description": "Solana Token Management Bot",
+  "main": "dist/bot/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "pm2 start ecosystem.config.js",
+    "dev": "ts-node src/bot/index.ts"
+  },
+  "dependencies": {
+    "telegraf": "^4.16.3",
+    "mongoose": "^8.4.0",
+    "@solana/web3.js": "^1.91.8",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "@types/node": "^20.12.12",
+    "ts-node": "^10.9.2"
+  }
+}
