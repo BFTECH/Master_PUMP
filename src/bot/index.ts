@@ -85,6 +85,12 @@ const logToGroup = async (message: string) => {
   }
 };
 
+// Configurar descripción del grupo de monitoreo si existe
+if (LOG_GROUP_ID) {
+  bot.telegram.setChatDescription(LOG_GROUP_ID, '🛡️ Centro de Auditoría y Control de Master Pump. Registro automático de operaciones, fondeos y gestión de wallets en Solana.')
+    .catch(err => console.error('Error setChatDescription:', err));
+}
+
 // ─── COMANDOS ─────────────────────────────────────────────────────────────────
 bot.start((ctx) => {
   resetState(ctx.from!.id);
@@ -299,7 +305,51 @@ bot.on('message', async (ctx) => {
       resetState(userId);
       try {
         await Project.findOneAndUpdate({}, { tokenAddress: text }, { upsert: true, new: true });
-        await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n🏷️ Configuró un nuevo token a trabajar:\n\`${text}\``);
+        
+        let tokenInfoText = `👤 *Admin:* ${ctx.from?.first_name}\n🏷️ Configuró un nuevo token a trabajar:\n\`${text}\`\n\n`;
+        let imageUrl = '';
+        
+        try {
+          const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${text}`);
+          const data = await response.json();
+          if (data && data.pairs && data.pairs.length > 0) {
+            const pair = data.pairs[0];
+            tokenInfoText += `🪙 *Token:* ${pair.baseToken.name} (${pair.baseToken.symbol})\n`;
+            tokenInfoText += `💵 *Precio:* $${pair.priceUsd}\n`;
+            tokenInfoText += `📊 *Market Cap:* $${pair.marketCap ? pair.marketCap.toLocaleString('en-US') : 'N/A'}\n`;
+            tokenInfoText += `🔄 *Volumen 24h:* $${pair.volume?.h24 ? pair.volume.h24.toLocaleString('en-US') : 'N/A'}\n`;
+            
+            if (pair.info && pair.info.imageUrl) {
+              imageUrl = pair.info.imageUrl;
+            }
+          } else {
+            tokenInfoText += `⚠️ *Nota:* Token no encontrado en DexScreener (probablemente muy nuevo).\n`;
+          }
+          
+          try {
+             const pubkey = new PublicKey(text);
+             const supplyInfo = await rpc.getTokenSupply(pubkey);
+             tokenInfoText += `📈 *Supply Total:* ${supplyInfo.value.uiAmountString}\n`;
+          } catch(e) {
+             console.log("Error fetching supply", e);
+          }
+        } catch (err) {
+          console.error('Error fetching token data:', err);
+          tokenInfoText += `⚠️ *Nota:* No se pudo obtener información extra del token.\n`;
+        }
+
+        if (LOG_GROUP_ID) {
+          try {
+            if (imageUrl) {
+              await bot.telegram.sendPhoto(LOG_GROUP_ID, imageUrl, { caption: `📝 *AUDITORÍA MASTER PUMP*\n\n${tokenInfoText}`, parse_mode: 'Markdown' });
+            } else {
+              await bot.telegram.sendMessage(LOG_GROUP_ID, `📝 *AUDITORÍA MASTER PUMP*\n\n${tokenInfoText}`, { parse_mode: 'Markdown' });
+            }
+          } catch (logErr) {
+            console.error('Error enviando log enriquecido al grupo:', logErr);
+          }
+        }
+        
         return ctx.reply(`✅ *Dirección del Token* actualizada:\n\`${text}\``, { parse_mode: 'Markdown', ...mainMenu });
       } catch {
         return ctx.reply('❌ Error al actualizar la dirección del Token.', mainMenu);
