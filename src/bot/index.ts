@@ -31,8 +31,8 @@ connectDB();
 
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '💰 Fondear'],
-  ['🚀 Inyectar microtráfico', '🚨 Emergency Sell'],
-  ['🔑 Set Master PK', '🏷️ Set Token Address'],
+  ['🚀 Inyectar microtráfico', '🚨 Venta de Emergencia'],
+  ['🔑 Configurar Master PK', '🏷️ Configurar Token'],
 ]).resize();
 
 bot.start((ctx) => {
@@ -43,15 +43,14 @@ bot.start((ctx) => {
 bot.hears('📂 Crear wallets', (ctx) => ctx.reply('Generando nuevas wallets... (Función en desarrollo)'));
 bot.hears('💰 Fondear', (ctx) => ctx.reply('Iniciando proceso de fondeo... (Función en desarrollo)'));
 bot.hears('🚀 Inyectar microtráfico', (ctx) => ctx.reply('Activando modo microtráfico... (Función en desarrollo)'));
-bot.hears('🚨 Emergency Sell', (ctx) => ctx.reply('⚠️ ALERTA: Iniciando venta de emergencia en todas las wallets...'));
+bot.hears('🚨 Venta de Emergencia', (ctx) => ctx.reply('⚠️ ALERTA: Iniciando venta de emergencia en todas las wallets...'));
 
-// Handler para Set Master PK
-bot.hears('🔑 Set Master PK', (ctx) => {
+// Handler para Configurar Master PK
+bot.hears('🔑 Configurar Master PK', (ctx) => {
   ctx.reply('🔑 Por favor, envía la Private Key de la Master Wallet:');
 });
 
-// Handler para Set Token Address
-bot.hears('🏷️ Set Token Address', (ctx) => {
+bot.hears('🏷️ Configurar Token', (ctx) => {
   ctx.reply('🏷️ Por favor, envía la dirección del Token (Mint Address):');
 });
 
@@ -68,9 +67,9 @@ bot.on('message', async (ctx) => {
           { privateKey: text, address: 'Master' },
           { upsert: true, new: true }
         );
-        ctx.reply('✅ Master Private Key guardada de forma segura en la base de datos.');
+        ctx.reply('✅ Llave Privada Maestra guardada de forma segura.');
       } catch (error) {
-        ctx.reply('❌ Error al guardar la Private Key.');
+        ctx.reply('❌ Error al guardar la Llave Privada.');
       }
     // Detectar si es una Token Address (32-44 chars Base58)
     } else if (text.length >= 32 && text.length <= 44 && /^[1-9A-HJ-NP-Za-km-z]+$/.test(text)) {
@@ -80,9 +79,9 @@ bot.on('message', async (ctx) => {
           { tokenAddress: text },
           { upsert: true, new: true }
         );
-        ctx.reply(`✅ Token Address actualizada: \`${text}\``, { parse_mode: 'Markdown' });
+        ctx.reply(`✅ Dirección del Token actualizada: \`${text}\``, { parse_mode: 'Markdown' });
       } catch (error) {
-        ctx.reply('❌ Error al actualizar el Token Address.');
+        ctx.reply('❌ Error al actualizar la dirección del Token.');
       }
     }
   }
