@@ -30,5 +30,5 @@ pm2.log
 # Misc
 .npm/
 .bun/
-package-lock.json
+# package-lock.json
 # yarn.lock (si usas npm, si no, comenta package-lock)
