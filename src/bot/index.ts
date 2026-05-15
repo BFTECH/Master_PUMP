@@ -72,6 +72,19 @@ Este sistema está diseñado para la gestión algorítmica y automatizada de tok
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
 bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
 
+// ─── UTILIDAD DE LOGS ────────────────────────────────────────────────────────
+const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
+
+const logToGroup = async (message: string) => {
+  if (LOG_GROUP_ID) {
+    try {
+      await bot.telegram.sendMessage(LOG_GROUP_ID, `📝 *AUDITORÍA MASTER PUMP*\n\n${message}`, { parse_mode: 'Markdown' });
+    } catch (error) {
+      console.error('Error enviando log al grupo:', error);
+    }
+  }
+};
+
 // ─── COMANDOS ─────────────────────────────────────────────────────────────────
 bot.start((ctx) => {
   resetState(ctx.from!.id);
@@ -84,9 +97,18 @@ bot.start((ctx) => {
     `🔹 *Monitoreo*: Saldo y estado en tiempo real.\n` +
     `🔹 *Seguridad*: VENTA DE EMERGENCIA global.\n\n` +
     `👤 *Admin:* ${ctx.from?.first_name}\n` +
+    `🆔 *Tu ID:* \`${ctx.from?.id}\`\n` +
+    `📍 *Chat ID:* \`${ctx.chat?.id}\`\n\n` +
     `Elija una opción del menú para comenzar:`;
 
   ctx.reply(welcomeMsg, { parse_mode: 'Markdown', ...mainMenu });
+});
+
+bot.command('id', (ctx) => {
+  ctx.reply(`🆔 *Información del Chat*\n\n` +
+    `👤 *Usuario:* \`${ctx.from?.id}\`\n` +
+    `📍 *Este Chat/Grupo:* \`${ctx.chat?.id}\``, 
+    { parse_mode: 'Markdown' });
 });
 
 bot.command('menu', (ctx) => {
@@ -168,7 +190,8 @@ bot.hears('🚨 VENTA DE EMERGENCIA', (ctx) => {
   );
 });
 
-bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', (ctx) => {
+bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) => {
+  await logToGroup(`⚠️ *ALERTA DE EMERGENCIA*\n👤 *Admin:* ${ctx.from?.first_name}\n🧨 Ha ejecutado la *VENTA DE EMERGENCIA GLOBAL*.`);
   ctx.reply('🧨 Iniciando liquidación global... (Función en desarrollo)', mainMenu);
 });
 
@@ -237,6 +260,7 @@ bot.on('message', async (ctx) => {
           await Wallet.create({ address, privateKey, type: 'sub', label: `wallet-${Date.now()}-${i}` });
           creadas.push(address);
         }
+        await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n📂 Generó *${cantidad}* nuevas wallets secundarias.`);
         let resumen = `✅ *${cantidad} Wallet(s) creada(s) exitosamente:*\n\n`;
         creadas.forEach((addr, i) => {
           resumen += `${i + 1}. \`${addr}\`\n`;
@@ -260,6 +284,7 @@ bot.on('message', async (ctx) => {
           { privateKey: text, address: 'master-pending', type: 'master', label: 'Master Wallet' },
           { upsert: true, new: true }
         );
+        await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n🔑 Actualizó la *Wallet Maestra* del proyecto.`);
         return ctx.reply('✅ *Llave Privada Maestra* guardada de forma segura.', { parse_mode: 'Markdown', ...mainMenu });
       } catch {
         return ctx.reply('❌ Error al guardar la Llave Privada.', mainMenu);
@@ -274,6 +299,7 @@ bot.on('message', async (ctx) => {
       resetState(userId);
       try {
         await Project.findOneAndUpdate({}, { tokenAddress: text }, { upsert: true, new: true });
+        await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n🏷️ Configuró un nuevo token a trabajar:\n\`${text}\``);
         return ctx.reply(`✅ *Dirección del Token* actualizada:\n\`${text}\``, { parse_mode: 'Markdown', ...mainMenu });
       } catch {
         return ctx.reply('❌ Error al actualizar la dirección del Token.', mainMenu);
