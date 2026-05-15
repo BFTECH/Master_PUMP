@@ -52,7 +52,7 @@ const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
   ['💰 Fondear', '⚡ Generar microtráfico'],
   ['🚨 Venta de Emergencia', ''],
-  ['🔑 Configurar Master PK', '🏷️ Configurar Token'],
+  ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
 ]).resize();
 
 connectDB();
@@ -75,7 +75,7 @@ bot.command('menu', (ctx) => {
 bot.hears('📂 Crear wallets', (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_cantidad_wallets' });
   ctx.reply(
-    '📂 *Crear Wallets de Solana*\n\n¿Cuántas wallets deseas crear? (máx. 50)\n\nEnvía un número o /cancelar para volver al menú.',
+    '📂 *Crear Wallets de Solana*\n\n¿Cuántas wallets deseas crear? (máx. 1300)\n\nEnvía un número o /cancelar para volver al menú.',
     { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
   );
 });
@@ -118,9 +118,13 @@ bot.hears('👛 Ver wallets', async (ctx) => {
 });
 
 // ─── FONDEAR ──────────────────────────────────────────────────────────────────
-bot.hears('💰 Fondear', (ctx) =>
-  ctx.reply('💰 Función de fondeo en desarrollo...')
-);
+bot.hears('💰 Fondear', async (ctx) => {
+  const masterWallet = await Wallet.findOne({ type: 'master' });
+  if (!masterWallet) {
+    return ctx.reply('❌ No tienes configurada la *Wallet Maestra*. Por favor, configúrala primero en el menú.', { parse_mode: 'Markdown' });
+  }
+  ctx.reply('💰 Función de fondeo en desarrollo... (Wallet Maestra validada)');
+});
 
 // ─── GENERAR MICROTRÁFICO ─────────────────────────────────────────────────────
 bot.hears('⚡ Generar microtráfico', (ctx) =>
@@ -133,7 +137,7 @@ bot.hears('🚨 Venta de Emergencia', (ctx) =>
 );
 
 // ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
-bot.hears('🔑 Configurar Master PK', (ctx) => {
+bot.hears('🔑 Wallet Maestra', (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_master_pk' });
   ctx.reply(
     '🔑 Envía la *Private Key* de la Master Wallet (formato Base58 o array):\n\n⚠️ Nunca compartas esta clave con nadie.',
@@ -142,7 +146,7 @@ bot.hears('🔑 Configurar Master PK', (ctx) => {
 });
 
 // ─── CONFIGURAR TOKEN ─────────────────────────────────────────────────────────
-bot.hears('🏷️ Configurar Token', (ctx) => {
+bot.hears('🏷️ Token a Trabajar', (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_token_address' });
   ctx.reply(
     '🏷️ Envía la *dirección del Token* (Mint Address de Solana):',
@@ -167,8 +171,8 @@ bot.on('message', async (ctx) => {
   // ── Paso 1: Esperando cantidad de wallets ─────────────────────────────────
   if (state.step === 'esperando_cantidad_wallets') {
     const cantidad = parseInt(text, 10);
-    if (isNaN(cantidad) || cantidad < 1 || cantidad > 50) {
-      return ctx.reply('⚠️ Por favor, envía un número válido entre 1 y 50.');
+    if (isNaN(cantidad) || cantidad < 1 || cantidad > 1300) {
+      return ctx.reply('⚠️ Por favor, envía un número válido entre 1 y 1300.');
     }
     setState(userId, { step: 'confirmando_wallets', cantidad });
     return ctx.reply(
