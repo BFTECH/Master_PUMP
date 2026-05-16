@@ -398,4 +398,4 @@ const whaleAlertLoop = async () => {
 
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
 setInterval(schedulerLoop, 1000); // Scheduler checks every 1s
-setInterval(whaleAlertLoop, 120000); // Every 2 minutes
+setInterval(whaleAlertLoop, 600000); // Every 10 minutes (RPC protection)
