@@ -183,9 +183,19 @@ const executeAgentTurn = async (wallet: any, project: any) => {
 
     const basePersona: WalletPersona = wallet.persona || 'swing';
     let persona = basePersona;
+    const baseProfile = PERSONA_PROFILES[basePersona];
+
+    // Read opsCount for fatigue
+    const opsCount = walletOpsCount.get(walletId) || 0;
+    const fatigueRatio = opsCount / baseProfile.maxOpsBeforeSleep;
     
-    // ── Persona Drift (15% chance to act as another persona this turn) ──
-    if (Math.random() < 0.15) {
+    // ── Fatigue (Stateful Drift) ──
+    if (fatigueRatio > 0.8 && Math.random() < 0.5) {
+      // High fatigue: 50% chance to drift to Cold or Panic
+      persona = Math.random() < 0.5 ? 'cold' : 'panic';
+      console.log(`[FATIGUE] Wallet ${walletId.slice(0, 8)}... exhausted (ops: ${opsCount}/${baseProfile.maxOpsBeforeSleep}). Drifting to ${persona.toUpperCase()}`);
+    } else if (Math.random() < 0.10) {
+      // Normal drift (reduced from 15% to 10%)
       persona = getRandomPersona();
       console.log(`[DRIFT] Wallet ${walletId.slice(0, 8)}... (Dominant: ${basePersona}) acting as ${persona.toUpperCase()} this turn`);
     }
@@ -217,9 +227,23 @@ const executeAgentTurn = async (wallet: any, project: any) => {
       return;
     }
 
+    // ── Retirement (Wallet Lifecycle) ──
+    // 0.5% chance per turn to retire permanently and return funds to master (simulated by a final sell)
+    if (!wallet.retired && Math.random() < 0.005) {
+      console.log(`[RETIREMENT] ${walletId.slice(0, 8)}... abandoning project permanently.`);
+      const pk = decryptWalletKey(wallet.privateKey);
+      await executePanicSell(pk, project.tokenAddress);
+      
+      await Wallet.updateOne({ _id: wallet._id }, { retired: true });
+      await sendLog(`🪦 *WALLET JUBILADA*\n📬 \`${walletId.slice(0, 12)}...\`\n💀 Vendió todo y se retiró del enjambre para siempre.`);
+      
+      agentNextExecution.set(walletId, Infinity);
+      return;
+    }
+
     // ── Track operations count ──
-    const opsCount = (walletOpsCount.get(walletId) || 0) + 1;
-    walletOpsCount.set(walletId, opsCount);
+    const nextOpsCount = opsCount + 1;
+    walletOpsCount.set(walletId, nextOpsCount);
 
     // ── Panic Wallet: after N ops, dump everything and go dormant forever ──
     if (persona === 'panic' && opsCount >= profile.maxOpsBeforeSleep) {
@@ -278,7 +302,8 @@ const schedulerLoop = async () => {
     const project = await Project.findOne({});
     if (!project || !project.microtrafficEnabled || !project.tokenAddress) return;
 
-    const wallets = await Wallet.find({ type: 'sub' });
+    // Only load non-retired wallets
+    const wallets = await Wallet.find({ type: 'sub', retired: { $ne: true } });
     if (wallets.length === 0) return;
 
     const now = Date.now();

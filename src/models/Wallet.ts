@@ -8,6 +8,7 @@ export interface IWallet extends Document {
   privateKey: string;
   type: 'master' | 'node' | 'sub';
   persona?: WalletPersona;
+  retired?: boolean;
   label?: string;
   createdAt: Date;
 }
@@ -17,6 +18,7 @@ const WalletSchema: Schema = new Schema({
   privateKey: { type: String, required: true },
   type: { type: String, enum: ['master', 'node', 'sub'], default: 'sub' },
   persona: { type: String, enum: ['scalper', 'hodler', 'swing', 'sniper', 'cold', 'panic'], default: 'swing' },
+  retired: { type: Boolean, default: false },
   label: { type: String },
   createdAt: { type: Date, default: Date.now },
 });
