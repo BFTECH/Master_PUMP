@@ -144,41 +144,43 @@ bot.command('menu', (ctx) => {
 // ─── SISTEMA DE AYUDA / INFO ──────────────────────────────────────────────────
 bot.hears('❓ Ayuda', (ctx) => {
   ctx.reply(
-    '❓ *CENTRO DE AYUDA MASTER PUMP*\n\n' +
-    'Selecciona un módulo para ver detalles técnicos de su funcionamiento:',
+    '❓ *CENTRO DE AYUDA INTEGRAL MASTER PUMP*\n\n' +
+    'Selecciona una categoría para ver el manual detallado de cada botón y funcionalidad:',
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('🛡️ Seguridad y Cifrado', 'help_security')],
-        [Markup.button.callback('🌳 Árbol de Fondeo (Stealth)', 'help_funding')],
-        [Markup.button.callback('⚡ Microtráfico (Volumen)', 'help_micro')],
-        [Markup.button.callback('🐋 Whale Alert y Monitor', 'help_monitor')],
-        [Markup.button.callback('🚨 Venta de Emergencia', 'help_emergency')],
-        [Markup.button.callback('🔄 Refund vs 🚨 Venta', 'help_refund_vs_sell')],
+        [Markup.button.callback('⚙️ Setup Inicial', 'help_setup'), Markup.button.callback('💼 Gestión de Wallets', 'help_wallets')],
+        [Markup.button.callback('🌳 Fondeo y Refund', 'help_funding'), Markup.button.callback('⚡ Microtráfico', 'help_micro')],
+        [Markup.button.callback('📊 Monitoreo y MC', 'help_monitor'), Markup.button.callback('🚨 Salida y Limpieza', 'help_cleanup')],
+        [Markup.button.callback('🛡️ Seguridad Técnica', 'help_security')],
       ]),
     }
   );
 });
 
-bot.action('help_security', (ctx) => {
+bot.action('help_setup', (ctx) => {
   ctx.editMessageText(
-    '🛡️ *SEGURIDAD Y CIFRADO*\n\n' +
-    '• *AES-256-CTR:* Todas las llaves privadas se cifran antes de tocar la base de datos.\n' +
-    '• *IV Único:* Cada wallet tiene un vector de inicialización distinto para evitar patrones en el cifrado.\n' +
-    '• *Lazy Migration:* El sistema detecta llaves antiguas y las cifra automáticamente al usarlas.\n' +
-    '• *No-Custodial:* El bot solo almacena las llaves cifradas con tu `DB_ENCRYPTION_KEY`.',
+    '⚙️ *CONFIGURACIÓN INICIAL*\n\n' +
+    '• *🔑 Wallet Maestra:* Aquí vinculas la billetera que tiene el capital principal. Es la fuente de todo el fondeo.\n' +
+    '• *🏷️ Token a Trabajar:* Ingresa el Mint Address (CA) del token en el que quieres generar volumen. El bot usará esta dirección para microtráfico, ventas y monitoreo.',
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
+  );
+});
+
+bot.action('help_wallets', (ctx) => {
+  ctx.editMessageText(
+    '💼 *GESTIÓN DE WALLETS*\n\n' +
+    '• *📂 Crear wallets:* Genera carteras secundarias (subs) de forma masiva. Puedes crear hasta 1300. Cada una tendrá su propia llave privada cifrada.\n' +
+    '• *👛 Ver wallets:* Muestra una lista de todas tus carteras creadas, sus direcciones y sus balances de SOL y Token actuales.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
 
 bot.action('help_funding', (ctx) => {
   ctx.editMessageText(
-    '🌳 *ÁRBOL DE FONDEO (STEALTH)*\n\n' +
-    'Evita que herramientas como Bubblemaps vinculen tus wallets a la Master Wallet.\n\n' +
-    '• *Fase 1:* Master envía fondos a Nodos Intermedios (1 nodo por cada 10 wallets).\n' +
-    '• *Fase 2:* Los Nodos distribuyen a las wallets de trading finales.\n' +
-    '• *Jitter:* Retrasos aleatorios de 1-3s para que las transacciones no caigan en el mismo bloque.\n' +
-    '• *Refund:* Proceso inverso (Subs -> Nodos -> Master) para mantener el anonimato.',
+    '🌳 *FONDEO Y REFUND (STEALTH)*\n\n' +
+    '• *💰 Fondear:* Distribuye SOL desde la Master a las Subs usando el **Árbol de Fondeo**. Divide el capital en nodos intermedios para romper la trazabilidad y evitar Bubblemaps.\n' +
+    '• *🔄 Refund Master:* Recoge el SOL de todas las wallets secundarias y lo devuelve a la Master en cascada inversa para mantener el anonimato.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
@@ -186,60 +188,53 @@ bot.action('help_funding', (ctx) => {
 bot.action('help_micro', (ctx) => {
   ctx.editMessageText(
     '⚡ *MICROTRÁFICO (VOLUMEN)*\n\n' +
-    'Simulación de actividad humana para inflar métricas de forma orgánica.\n\n' +
-    '• *Anti-Bubble:* Nunca usa la misma wallet dos veces seguidas.\n' +
-    '• *Monto Jitter:* Varía los montos un ±30% sobre tu configuración.\n' +
-    '• *Ratios:* 60% compras / 40% ventas para mantener presión de compra.\n' +
-    '• *Jupiter V6:* Usa el mejor agregador para evitar slippage alto.',
+    '• *Botón Microtráfico:* Activa/Desactiva el motor de volumen algorítmico.\n' +
+    '• *Lógica:* Realiza compras y ventas aleatorias con jitter de monto y tiempo.\n' +
+    '• *Anti-Clustering:* Nunca repite wallets de forma consecutiva para simular actividad orgánica real.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
 
 bot.action('help_monitor', (ctx) => {
   ctx.editMessageText(
-    '🐋 *MONITOREO Y WHALES*\n\n' +
-    '• *Dashboard:* Precio, Market Cap y Liquidez en tiempo real vía DexScreener.\n' +
-    '• *Whale Alert:* Notifica si una billetera externa acumula >1% del supply.\n' +
-    '• *Estado de Red:* Resumen de cuántas wallets tienen SOL y cuántas tokens.\n' +
-    '• *Auditoría:* Todos los movimientos críticos se reportan al grupo de socios.',
+    '📊 *MONITOREO Y ALERTAS*\n\n' +
+    '• *📈 Auto-Monitoreo:* Configura un intervalo (ej. cada 5 min) para que el bot envíe un reporte automático del precio y métricas al grupo de socios.\n' +
+    '• *Whale Alert:* El sistema vigila el supply. Si alguien acumula >1%, el bot te avisará inmediatamente para prevenir dumps.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
 
-bot.action('help_emergency', (ctx) => {
+bot.action('help_cleanup', (ctx) => {
   ctx.editMessageText(
-    '🚨 *VENTA DE EMERGENCIA / SWEEP*\n\n' +
-    '• *Liquidación:* Vende el 100% de los tokens en todas las sub-wallets en segundos.\n' +
-    '• *Sweep total:* Recupera el SOL sobrante de todas las wallets secundarias.\n' +
-    '• *Rent Recovery:* Al hacer el sweep, el bot cierra las cuentas de token para recuperar la renta de Solana (~0.002 SOL por wallet).',
+    '🚨 *SALIDA Y LIMPIEZA*\n\n' +
+    '• *🚨 Vender Todo:* Vende el 100% de los tokens en todas las carteras secundarias simultáneamente.\n' +
+    '• *🗑️ Eliminar Wallets:* Borra las carteras de la base de datos (solo si no tienen fondos).\n' +
+    '• *💣 Wipe DB:* Reset total de fábrica. Borra toda la configuración y carteras. Solo usar al terminar un proyecto por completo.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
 
-bot.action('help_refund_vs_sell', (ctx) => {
+bot.action('help_security', (ctx) => {
   ctx.editMessageText(
-    '🔄 *REFUND MASTER vs 🚨 VENDER TODO*\n\n' +
-    'Es importante entender que actúan sobre activos distintos:\n\n' +
-    '• *🚨 Vender Todo:* Actúa sobre los **TOKENS**. Convierte tus tokens del proyecto a SOL usando el agregador de Jupiter. Se usa para salir del mercado o en emergencias.\n\n' +
-    '• *🔄 Refund Master:* Actúa sobre el **SOL**. Recoge el balance de SOL de todas las wallets (incluyendo lo obtenido tras vender) y lo consolida en la Master Wallet.\n\n' +
-    '💡 *Flujo ideal:* Primero ejecutas Vender Todo y luego Refund Master.',
+    '🛡️ *DETALLES TÉCNICOS DE SEGURIDAD*\n\n' +
+    '• *Cifrado:* AES-256-CTR con vector de inicialización único por registro.\n' +
+    '• *IV Separation:* El IV se almacena junto al ciphertext para permitir el descifrado solo con la Master Key.\n' +
+    '• *Database:* MongoDB endurecido con validación de tipos.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
 
 bot.action('help_main', (ctx) => {
   ctx.editMessageText(
-    '❓ *CENTRO DE AYUDA MASTER PUMP*\n\n' +
-    'Selecciona un módulo para ver detalles técnicos de su funcionamiento:',
+    '❓ *CENTRO DE AYUDA INTEGRAL MASTER PUMP*\n\n' +
+    'Selecciona una categoría para ver el manual detallado de cada botón y funcionalidad:',
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('🛡️ Seguridad y Cifrado', 'help_security')],
-        [Markup.button.callback('🌳 Árbol de Fondeo (Stealth)', 'help_funding')],
-        [Markup.button.callback('⚡ Microtráfico (Volumen)', 'help_micro')],
-        [Markup.button.callback('🐋 Whale Alert y Monitor', 'help_monitor')],
-        [Markup.button.callback('🚨 Venta de Emergencia', 'help_emergency')],
-        [Markup.button.callback('🔄 Refund vs 🚨 Venta', 'help_refund_vs_sell')],
+        [Markup.button.callback('⚙️ Setup Inicial', 'help_setup'), Markup.button.callback('💼 Gestión de Wallets', 'help_wallets')],
+        [Markup.button.callback('🌳 Fondeo y Refund', 'help_funding'), Markup.button.callback('⚡ Microtráfico', 'help_micro')],
+        [Markup.button.callback('📊 Monitoreo y MC', 'help_monitor'), Markup.button.callback('🚨 Salida y Limpieza', 'help_cleanup')],
+        [Markup.button.callback('🛡️ Seguridad Técnica', 'help_security')],
       ]),
     }
   );
