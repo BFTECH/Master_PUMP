@@ -626,28 +626,46 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     try {
       const pk = decryptWalletKey(subs[i].privateKey);
       const kp = Keypair.fromSecretKey(bs58.decode(pk));
-      // Sell via Jupiter
+      // Sell via Jupiter with aggressive retries for Emergency
       const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
       for (const acct of tokAccts.value) {
         const balance = await rpc.getTokenAccountBalance(acct.pubkey);
         if (balance.value.uiAmount && balance.value.uiAmount > 0) {
-          try {
-            const quoteR = await fetch(`https://quote-api.jup.ag/v6/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${balance.value.amount}&slippageBps=500`);
-            const quote = await quoteR.json();
-            const swapR = await fetch('https://quote-api.jup.ag/v6/swap', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ quoteResponse: quote, userPublicKey: kp.publicKey.toBase58(), wrapAndUnwrapSol: true }),
-            });
-            const swap = await swapR.json();
-            if (swap.swapTransaction) {
-              const txBuf = Buffer.from(swap.swapTransaction, 'base64');
-              const tx = Transaction.from(txBuf);
-              tx.sign(kp);
-              const sig = await rpc.sendRawTransaction(tx.serialize());
-              await rpc.confirmTransaction(sig, 'confirmed');
-              ok++;
+          let sold = false;
+          const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% for panic exit
+          
+          for (const slip of slippages) {
+            try {
+              const quoteR = await fetch(`https://quote-api.jup.ag/v6/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${balance.value.amount}&slippageBps=${slip}`);
+              const quote = await quoteR.json();
+              if (!quote || quote.error) continue;
+
+              const swapR = await fetch('https://quote-api.jup.ag/v6/swap', {
+                method: 'POST', 
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                  quoteResponse: quote, 
+                  userPublicKey: kp.publicKey.toBase58(), 
+                  wrapAndUnwrapSol: true,
+                  prioritizationFeeLamports: 50000 // Force high priority for emergency
+                }),
+              });
+              const swap = await swapR.json();
+              if (swap.swapTransaction) {
+                const txBuf = Buffer.from(swap.swapTransaction, 'base64');
+                const tx = Transaction.from(txBuf);
+                tx.sign(kp);
+                const sig = await rpc.sendRawTransaction(tx.serialize());
+                await rpc.confirmTransaction(sig, 'confirmed');
+                ok++;
+                sold = true;
+                break; // Exit retry loop on success
+              }
+            } catch (e) {
+              console.error(`Retry exit failed with slippage ${slip}:`, e);
             }
-          } catch { fail++; }
+          }
+          if (!sold) fail++;
         }
       }
     } catch { fail++; }
