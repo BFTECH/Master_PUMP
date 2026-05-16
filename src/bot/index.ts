@@ -102,6 +102,7 @@ Sistema de simulación multi-agente para la red de Solana.
 🚨 Panic Sell: Salida de emergencia con reintentos y slippage adaptativo.`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
+bot.telegram.setMyDescription(botDescription, { language_code: 'es' }).catch(err => console.error('Error setMyDescription es:', err));
 bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
 
 // ─── UTILIDAD DE LOGS ────────────────────────────────────────────────────────
