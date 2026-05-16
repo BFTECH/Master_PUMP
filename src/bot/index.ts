@@ -6,7 +6,19 @@ import bs58 from 'bs58';
 import { connectDB } from '../utils/db';
 import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
+import type { WalletPersona } from '../models/Wallet';
 import { encrypt } from '../utils/crypto';
+
+// ─── GENERADOR DE PERSONAS ───────────────────────────────────────────────────
+function getRandomPersona(): WalletPersona {
+  const rand = Math.random();
+  if (rand < 0.25) return 'scalper'; // 25%
+  if (rand < 0.45) return 'hodler';  // 20%
+  if (rand < 0.65) return 'swing';   // 20%
+  if (rand < 0.80) return 'sniper';  // 15%
+  if (rand < 0.95) return 'cold';    // 15%
+  return 'panic';                    // 5%
+}
 
 dotenv.config();
 
@@ -181,10 +193,11 @@ bot.action('help_funding', (ctx) => {
 
 bot.action('help_micro', (ctx) => {
   ctx.editMessageText(
-    '⚡ *MICROTRÁFICO (VOLUMEN)*\n\n' +
-    '• *Botón Microtráfico:* Activa/Desactiva el motor de volumen algorítmico.\n' +
-    '• *Lógica:* Realiza compras y ventas aleatorias con jitter de monto y tiempo.\n' +
-    '• *Anti-Clustering:* Nunca repite wallets de forma consecutiva para simular actividad orgánica real.',
+    '⚡ *OPERACIONES DE VOLUMEN (PERSONA ENGINE)*\n\n' +
+    '• *Personas:* Cada wallet recibe un perfil aleatorio (Scalper, HODLer, Swing, Sniper, Cold, Panic) para no operar como clones y evadir heurísticas on-chain.\n' +
+    '• *Random Slippage:* Cada swap usa slippage aleatorio (300-800 bps) simulando diferentes configuraciones humanas.\n' +
+    '• *Human Failures:* Si una tx falla, no hay retrys inmediatos perfectos. Se descarta hasta el próximo ciclo.\n' +
+    '• *Dead Cycles:* Tras operar N veces, algunas wallets "duermen" por un periodo.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
@@ -712,7 +725,8 @@ bot.on('message', async (ctx) => {
           const keypair = Keypair.generate();
           const address = keypair.publicKey.toBase58();
           const privateKey = bs58.encode(keypair.secretKey);
-          await Wallet.create({ address, privateKey, type: 'sub', label: `wallet-${Date.now()}-${i}` });
+          const persona = getRandomPersona();
+          await Wallet.create({ address, privateKey, type: 'sub', persona, label: `wallet-${Date.now()}-${i}` });
           creadas.push(address);
         }
         await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n📂 Generó *${cantidad}* nuevas wallets secundarias.`);

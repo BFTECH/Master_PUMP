@@ -1,10 +1,13 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { encrypt, decrypt, isEncrypted } from '../utils/crypto';
 
+export type WalletPersona = 'scalper' | 'hodler' | 'swing' | 'sniper' | 'cold' | 'panic';
+
 export interface IWallet extends Document {
   address: string;
   privateKey: string;
   type: 'master' | 'node' | 'sub';
+  persona?: WalletPersona;
   label?: string;
   createdAt: Date;
 }
@@ -13,6 +16,7 @@ const WalletSchema: Schema = new Schema({
   address: { type: String, required: true, unique: true },
   privateKey: { type: String, required: true },
   type: { type: String, enum: ['master', 'node', 'sub'], default: 'sub' },
+  persona: { type: String, enum: ['scalper', 'hodler', 'swing', 'sniper', 'cold', 'panic'], default: 'swing' },
   label: { type: String },
   createdAt: { type: Date, default: Date.now },
 });
