@@ -419,36 +419,38 @@ bot.hears('📂 Crear wallets', (ctx) => {
 
 // ─── VER WALLETS ──────────────────────────────────────────────────────────────
 bot.hears('👛 Ver wallets', async (ctx) => {
-  await ctx.reply('⏳ Consultando wallets y saldos...');
   try {
     const wallets = await Wallet.find({}).lean();
     if (wallets.length === 0) {
       return ctx.reply('ℹ️ No hay wallets creadas aún.', mainMenu);
     }
 
-    let mensaje = `👛 *Wallets Creadas (${wallets.length})*\n\n`;
-    for (let i = 0; i < wallets.length; i++) {
-      const w = wallets[i];
-      let saldo = '–';
-      try {
-        const pubkey = new PublicKey(w.address);
-        const lamports = await rpc.getBalance(pubkey);
-        saldo = (lamports / LAMPORTS_PER_SOL).toFixed(4) + ' SOL';
-      } catch (_) {}
-      const tipo = w.type === 'master' ? '👑 Master' : `#${i}`;
-      mensaje += `${tipo}\n📬 \`${w.address}\`\n💰 ${saldo}\n\n`;
+    const master = wallets.filter(w => w.type === 'master');
+    const subs   = wallets.filter(w => w.type !== 'master');
+    const retired = (subs as any[]).filter(w => w.retired === true);
 
-      // Telegram limita mensajes a 4096 chars, enviamos por partes si es necesario
-      if (mensaje.length > 3500) {
-        await ctx.reply(mensaje, { parse_mode: 'Markdown' });
-        mensaje = '';
-      }
+    // Summary first
+    await ctx.reply(
+      `👛 *Resumen de Wallets*\n\n` +
+      `👑 Master: ${master.length}\n` +
+      `🟢 Sub activas: ${subs.length - retired.length}\n` +
+      `🪦 Jubiladas: ${retired.length}\n` +
+      `📦 Total: ${wallets.length}\n\n` +
+      `_Mostrando primeras 20 direcciones..._`,
+      { parse_mode: 'Markdown' }
+    );
+
+    // Show first 20 without any RPC call
+    const preview = wallets.slice(0, 20);
+    let mensaje = '';
+    for (let i = 0; i < preview.length; i++) {
+      const w = preview[i] as any;
+      const tipo = w.type === 'master' ? '👑 Master' : (w.retired ? '🪦' : `#${i}`);
+      mensaje += `${tipo} \`${w.address}\`\n`;
     }
-    if (mensaje.trim().length > 0) {
-      await ctx.reply(mensaje, { parse_mode: 'Markdown', ...mainMenu });
-    } else {
-      await ctx.reply('✅ Listado completo.', mainMenu);
-    }
+    if (wallets.length > 20) mensaje += `\n_...y ${wallets.length - 20} más_`;
+
+    await ctx.reply(mensaje, { parse_mode: 'Markdown', ...mainMenu });
   } catch (error) {
     ctx.reply('❌ Error al consultar wallets.', mainMenu);
   }
