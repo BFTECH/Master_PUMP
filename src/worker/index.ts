@@ -131,11 +131,11 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
     const priorityFee = Math.floor(randomBetween(1000, 5000));
     const estimatedCostSol = (5000 + priorityFee) / LAMPORTS_PER_SOL;
 
-    const quoteR = await fetch(`https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${slippageBps}`);
+    const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${slippageBps}`);
     const quote = await quoteR.json();
     if (!quote || quote.error) return { success: false };
 
-    const swapR = await fetch('https://quote-api.jup.ag/v6/swap', {
+    const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
