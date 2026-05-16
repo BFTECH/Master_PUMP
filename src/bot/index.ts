@@ -663,66 +663,92 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   const masterW = await Wallet.findOne({ type: 'master' });
   if (!masterW) return ctx.reply('❌ Master Wallet no configurada.', mainMenu);
 
-  const statusMsg = await ctx.reply(`💥 Liquidando: ${progressBar(0, subs.length)}`);
+  const isDryRun = !!project.dryRunEnabled;
+  const statusMsg = await ctx.reply(`💥 Liquidando: ${progressBar(0, subs.length)}${isDryRun ? '\n*(Simulacro)*' : ''}`);
   let ok = 0, fail = 0;
 
-  for (let i = 0; i < subs.length; i++) {
-    try {
-      const pk = decryptWalletKey(subs[i].privateKey);
-      const kp = Keypair.fromSecretKey(bs58.decode(pk));
-      // Sell via Jupiter with aggressive retries for Emergency
-      const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
-      for (const acct of tokAccts.value) {
-        const balance = await rpc.getTokenAccountBalance(acct.pubkey);
-        if (balance.value.uiAmount && balance.value.uiAmount > 0) {
-          let sold = false;
-          const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% for panic exit
-          
-          for (const slip of slippages) {
-            try {
-              const quoteR = await fetch(`https://quote-api.jup.ag/v6/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${balance.value.amount}&slippageBps=${slip}`);
-              const quote = await quoteR.json();
-              if (!quote || quote.error) continue;
-
-              const swapR = await fetch('https://quote-api.jup.ag/v6/swap', {
-                method: 'POST', 
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                  quoteResponse: quote, 
-                  userPublicKey: kp.publicKey.toBase58(), 
-                  wrapAndUnwrapSol: true,
-                  prioritizationFeeLamports: 50000 // Force high priority for emergency
-                }),
-              });
-              const swap = await swapR.json();
-              if (swap.swapTransaction) {
-                const txBuf = Buffer.from(swap.swapTransaction, 'base64');
-                const tx = Transaction.from(txBuf);
-                tx.sign(kp);
-                const sig = await rpc.sendRawTransaction(tx.serialize());
-                await rpc.confirmTransaction(sig, 'confirmed');
-                ok++;
-                sold = true;
-                break; // Exit retry loop on success
-              }
-            } catch (e) {
-              console.error(`Retry exit failed with slippage ${slip}:`, e);
-            }
-          }
-          if (!sold) fail++;
+  const chunkSize = 15; // concurrency limit to prevent 429s
+  for (let i = 0; i < subs.length; i += chunkSize) {
+    const chunk = subs.slice(i, i + chunkSize);
+    
+    await Promise.all(chunk.map(async (wallet) => {
+      try {
+        const pk = decryptWalletKey(wallet.privateKey);
+        const kp = Keypair.fromSecretKey(bs58.decode(pk));
+        
+        let tokenBalance = '0';
+        if (isDryRun) {
+          tokenBalance = '1000000000'; // 1000 tokens for simulation
+        } else {
+          const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
+          if (!tokAccts.value.length) { fail++; return; }
+          const balance = await rpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
+          if (!balance.value.uiAmount || balance.value.uiAmount <= 0) { fail++; return; }
+          tokenBalance = balance.value.amount;
         }
-      }
-    } catch { fail++; }
 
-    if (i % 3 === 0) {
-      try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `💥 Liquidando: ${progressBar(i + 1, subs.length)}\n✅ ${ok} | ❌ ${fail}`); } catch {}
-    }
+        let sold = false;
+        const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% for panic exit
+        
+        for (const slip of slippages) {
+          try {
+            const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${tokenBalance}&slippageBps=${slip}`);
+            const quote = await quoteR.json();
+            if (!quote || quote.error) continue;
+
+            if (isDryRun) {
+              sold = true;
+              ok++;
+              break;
+            }
+
+            const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
+              method: 'POST', 
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ 
+                quoteResponse: quote, 
+                userPublicKey: kp.publicKey.toBase58(), 
+                wrapAndUnwrapSol: true,
+                prioritizationFeeLamports: 50000 // Force high priority for emergency
+              }),
+            });
+            const swap = await swapR.json();
+            if (swap.swapTransaction) {
+              const txBuf = Buffer.from(swap.swapTransaction, 'base64');
+              const tx = Transaction.from(txBuf);
+              tx.sign(kp);
+              const sig = await rpc.sendRawTransaction(tx.serialize());
+              await rpc.confirmTransaction(sig, 'confirmed');
+              ok++;
+              sold = true;
+              break; 
+            }
+          } catch (e) {
+            console.error(`Retry exit failed with slippage ${slip}:`, e);
+          }
+        }
+        if (!sold && !isDryRun) fail++;
+      } catch { fail++; }
+    }));
+
+    // Update progress message every chunk
+    try { 
+      await bot.telegram.editMessageText(
+        ctx.chat!.id, 
+        statusMsg.message_id, 
+        undefined, 
+        `💥 Liquidando: ${progressBar(Math.min(i + chunkSize, subs.length), subs.length)}\n✅ ${ok} | ❌ ${fail}${isDryRun ? '\n🧪 (Modo Simulacro Activo)' : ''}`
+      ); 
+    } catch {}
+
+    // 1-second pause between chunks to protect RPC node from 429
+    await new Promise(r => setTimeout(r, 1000));
   }
 
-  const res = `🚨 *Venta Completada*\n✅ ${ok} ventas exitosas\n❌ ${fail} fallidas`;
+  const res = `🚨 *Venta Completada${isDryRun ? ' (SIMULADA)' : ''}*\n✅ ${ok} ventas exitosas\n❌ ${fail} fallidas`;
   await logToGroup(res);
   await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, res, { parse_mode: 'Markdown' });
-  ctx.reply('✅ Liquidación finalizada.', mainMenu);
+  ctx.reply(`✅ Liquidación finalizada${isDryRun ? ' (Solo Simulación)' : ''}.`, mainMenu);
 });
 
 // ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
