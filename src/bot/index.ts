@@ -265,6 +265,19 @@ bot.action(/set_range_(\d+)_(\d+)/, async (ctx) => {
 bot.action('toggle_micro', async (ctx) => {
   const p = await Project.findOne({});
   const newVal = !(p?.microtrafficEnabled);
+
+  if (newVal) { // Intentando activar
+    if (!p?.tokenAddress) {
+      await ctx.answerCbQuery('❌ Error: Configura un Token a Trabajar primero.', { show_alert: true });
+      return;
+    }
+    const walletCount = await Wallet.countDocuments({ type: 'sub' });
+    if (walletCount === 0) {
+      await ctx.answerCbQuery('❌ Error: No hay wallets secundarias creadas.', { show_alert: true });
+      return;
+    }
+  }
+
   await Project.findOneAndUpdate({}, { microtrafficEnabled: newVal }, { upsert: true });
   await logToGroup(`⚡ Microtráfico ${newVal ? 'ACTIVADO' : 'DESACTIVADO'}`);
   await ctx.answerCbQuery(newVal ? '▶️ Activado' : '⏹ Desactivado');
