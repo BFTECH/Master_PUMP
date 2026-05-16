@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import { encrypt, decrypt, isEncrypted } from '../utils/crypto';
 
 export interface IWallet extends Document {
   address: string;
@@ -16,4 +17,37 @@ const WalletSchema: Schema = new Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
-export default mongoose.model<IWallet>('Wallet', WalletSchema);
+// Pre-save hook: encrypt private key before saving
+WalletSchema.pre('save', function (next) {
+  if (this.isModified('privateKey') && !isEncrypted(this.privateKey as string)) {
+    this.privateKey = encrypt(this.privateKey as string);
+  }
+  next();
+});
+
+// Static helper to get decrypted key
+WalletSchema.statics.getDecryptedKey = async function (walletId: string): Promise<string> {
+  const wallet = await this.findById(walletId);
+  if (!wallet) throw new Error('Wallet not found');
+  const pk = wallet.privateKey;
+  // Lazy migration: if not encrypted yet, encrypt and save
+  if (!isEncrypted(pk)) {
+    wallet.privateKey = encrypt(pk);
+    await wallet.save();
+    return pk;
+  }
+  return decrypt(pk);
+};
+
+// Instance method to get decrypted key
+WalletSchema.methods.getDecryptedPK = function (): string {
+  return decrypt(this.privateKey);
+};
+
+// Decrypt helper (standalone function for convenience)
+export function decryptWalletKey(encryptedKey: string): string {
+  return decrypt(encryptedKey);
+}
+
+const WalletModel = mongoose.model<IWallet>('Wallet', WalletSchema);
+export default WalletModel;

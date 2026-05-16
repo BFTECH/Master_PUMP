@@ -1,10 +1,12 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
-import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, Transaction, SystemProgram, sendAndConfirmTransaction } from '@solana/web3.js';
+import { TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import bs58 from 'bs58';
 import { connectDB } from '../utils/db';
 import Project from '../models/Project';
-import Wallet from '../models/Wallet';
+import Wallet, { decryptWalletKey } from '../models/Wallet';
+import { encrypt } from '../utils/crypto';
 
 dotenv.config();
 
@@ -35,7 +37,9 @@ type UserState =
   | { step: 'confirmando_wallets'; cantidad: number }
   | { step: 'esperando_master_pk' }
   | { step: 'esperando_token_address' }
-  | { step: 'esperando_intervalo_monitoreo' };
+  | { step: 'esperando_intervalo_monitoreo' }
+  | { step: 'esperando_monto_fondeo' }
+  | { step: 'confirmando_fondeo'; montoPorWallet: number };
 
 const userStates = new Map<number, UserState>();
 
@@ -48,13 +52,21 @@ const setState = (userId: number, state: UserState) =>
 const resetState = (userId: number) =>
   userStates.set(userId, { step: 'idle' });
 
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+const progressBar = (current: number, total: number, len = 10): string => {
+  const pct = Math.round((current / total) * 100);
+  const filled = Math.round((current / total) * len);
+  return `[${'█'.repeat(filled)}${'░'.repeat(len - filled)}] ${pct}%`;
+};
+
 // ─── MENÚ PRINCIPAL ───────────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
-  ['🗑️ Eliminar Wallets'],
   ['💰 Fondear', '⚡ Microtráfico'],
-  [`🚨 Vender Todo`, '📈 Auto-Monitoreo'],
+  ['🚨 Vender Todo', '📈 Auto-Monitoreo'],
   ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
+  ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
+  ['💣 Wipe DB'],
 ]).resize();
 
 connectDB();
@@ -124,6 +136,147 @@ bot.command('menu', (ctx) => {
   ctx.reply('📋 Menú principal:', mainMenu);
 });
 
+// ─── DASHBOARD ────────────────────────────────────────────────────────────────
+async function buildDashboard(): Promise<string> {
+  const project = await Project.findOne({});
+  const token = project?.tokenAddress || 'No configurado';
+  let price = 'N/A', mcap = 'N/A', liq = 'N/A', vol = 'N/A', tName = 'N/A';
+
+  if (project?.tokenAddress) {
+    try {
+      const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${project.tokenAddress}`);
+      const d = await r.json();
+      if (d?.pairs?.length) {
+        const p = d.pairs[0];
+        tName = `${p.baseToken.name} (${p.baseToken.symbol})`;
+        price = `$${p.priceUsd}`;
+        mcap = p.marketCap ? `$${Number(p.marketCap).toLocaleString('en-US')}` : 'N/A';
+        liq = p.liquidity?.usd ? `$${Number(p.liquidity.usd).toLocaleString('en-US')}` : 'N/A';
+        vol = p.volume?.h24 ? `$${Number(p.volume.h24).toLocaleString('en-US')}` : 'N/A';
+      }
+    } catch {}
+  }
+
+  // Wallet network status
+  const wallets = await Wallet.find({ type: 'sub' }).lean();
+  let withSol = 0, withToken = 0, inactive = 0;
+  for (const w of wallets) {
+    try {
+      const bal = await rpc.getBalance(new PublicKey(w.address));
+      if (bal > 0) withSol++; else inactive++;
+      if (project?.tokenAddress) {
+        const tas = await rpc.getTokenAccountsByOwner(new PublicKey(w.address), { programId: TOKEN_PROGRAM_ID });
+        if (tas.value.length > 0) withToken++;
+      }
+    } catch { inactive++; }
+  }
+
+  const microStatus = project?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
+  const monStatus = project?.monitoringInterval ? `⏱️ Cada ${(project.monitoringInterval / 1000)}s` : '⛔ OFF';
+
+  return `📊 *DASHBOARD MASTER PUMP*\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `🪙 *Token:* ${tName}\n` +
+    `🏷️ \`${token}\`\n\n` +
+    `💵 *Precio:* ${price}\n` +
+    `📊 *Market Cap:* ${mcap}\n` +
+    `💧 *Liquidez:* ${liq}\n` +
+    `🔄 *Vol 24h:* ${vol}\n\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `🌐 *Estado de Red* (${wallets.length} wallets)\n` +
+    `  💰 Con SOL: ${withSol}\n` +
+    `  🪙 Con Token: ${withToken}\n` +
+    `  💤 Inactivas: ${inactive}\n\n` +
+    `⚡ Microtráfico: ${microStatus}\n` +
+    `📈 Monitoreo: ${monStatus}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `🕐 _${new Date().toLocaleString('es-ES')}_`;
+}
+
+bot.command('dashboard', async (ctx) => {
+  const text = await buildDashboard();
+  ctx.reply(text, {
+    parse_mode: 'Markdown',
+    ...Markup.inlineKeyboard([
+      [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
+      [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro')],
+    ]),
+  });
+});
+
+bot.action('refresh_dashboard', async (ctx) => {
+  try {
+    const text = await buildDashboard();
+    await ctx.editMessageText(text, {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
+        [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro')],
+      ]),
+    });
+    await ctx.answerCbQuery('✅ Actualizado');
+  } catch { await ctx.answerCbQuery('⚠️ Error'); }
+});
+
+// ─── CONFIG MICROTRÁFICO (Inline) ─────────────────────────────────────────────
+bot.action('config_micro', async (ctx) => {
+  const p = await Project.findOne({});
+  const status = p?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
+  const delay = `${p?.microtrafficDelayMin || 10}-${p?.microtrafficDelayMax || 60}s`;
+  const range = `${p?.microtrafficBuyMin || 0.001}-${p?.microtrafficBuyMax || 0.01} SOL`;
+  await ctx.editMessageText(
+    `⚙️ *Configuración de Microtráfico*\n\n` +
+    `Estado: ${status}\n` +
+    `⏱️ Delay: ${delay}\n` +
+    `💰 Rango: ${range}`,
+    {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('⏱️ Delay: 5-15s', 'set_delay_5_15'), Markup.button.callback('⏱️ Delay: 10-30s', 'set_delay_10_30')],
+        [Markup.button.callback('⏱️ Delay: 30-90s', 'set_delay_30_90'), Markup.button.callback('⏱️ Delay: 60-180s', 'set_delay_60_180')],
+        [Markup.button.callback('💰 0.001-0.005', 'set_range_1_5'), Markup.button.callback('💰 0.005-0.01', 'set_range_5_10')],
+        [Markup.button.callback('💰 0.01-0.05', 'set_range_10_50'), Markup.button.callback('💰 0.05-0.1', 'set_range_50_100')],
+        [Markup.button.callback(p?.microtrafficEnabled ? '⏹ Desactivar' : '▶️ Activar', 'toggle_micro')],
+        [Markup.button.callback('◀️ Volver', 'refresh_dashboard')],
+      ]),
+    }
+  );
+  await ctx.answerCbQuery();
+});
+
+bot.action(/set_delay_(\d+)_(\d+)/, async (ctx) => {
+  const min = parseInt(ctx.match![1]); const max = parseInt(ctx.match![2]);
+  await Project.findOneAndUpdate({}, { microtrafficDelayMin: min, microtrafficDelayMax: max }, { upsert: true });
+  await logToGroup(`⚙️ Delay microtráfico: ${min}-${max}s`);
+  await ctx.answerCbQuery(`✅ Delay: ${min}-${max}s`);
+  await (ctx as any).callbackQuery && ctx.editMessageText('⚙️ Configuración guardada. Presiona Volver.', { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'config_micro')]]) });
+});
+
+bot.action(/set_range_(\d+)_(\d+)/, async (ctx) => {
+  const map: Record<string, [number,number]> = {'1_5':[0.001,0.005],'5_10':[0.005,0.01],'10_50':[0.01,0.05],'50_100':[0.05,0.1]};
+  const key = `${ctx.match![1]}_${ctx.match![2]}`;
+  const [bMin, bMax] = map[key] || [0.001, 0.01];
+  await Project.findOneAndUpdate({}, { microtrafficBuyMin: bMin, microtrafficBuyMax: bMax }, { upsert: true });
+  await logToGroup(`⚙️ Rango microtráfico: ${bMin}-${bMax} SOL`);
+  await ctx.answerCbQuery(`✅ Rango: ${bMin}-${bMax} SOL`);
+  await ctx.editMessageText('⚙️ Configuración guardada. Presiona Volver.', { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'config_micro')]]) });
+});
+
+bot.action('toggle_micro', async (ctx) => {
+  const p = await Project.findOne({});
+  const newVal = !(p?.microtrafficEnabled);
+  await Project.findOneAndUpdate({}, { microtrafficEnabled: newVal }, { upsert: true });
+  await logToGroup(`⚡ Microtráfico ${newVal ? 'ACTIVADO' : 'DESACTIVADO'}`);
+  await ctx.answerCbQuery(newVal ? '▶️ Activado' : '⏹ Desactivado');
+  // Refresh config view
+  const p2 = await Project.findOne({});
+  const status = p2?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
+  await ctx.editMessageText(`⚙️ *Microtráfico: ${status}*`, {
+    parse_mode: 'Markdown',
+    ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'config_micro')]]),
+  });
+});
+
 // ─── CREAR WALLETS ────────────────────────────────────────────────────────────
 bot.hears('📂 Crear wallets', (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_cantidad_wallets' });
@@ -176,37 +329,99 @@ bot.hears('💰 Fondear', async (ctx) => {
   if (!masterWallet) {
     return ctx.reply('❌ No tienes configurada la *Wallet Maestra*. Por favor, configúrala primero en el menú.', { parse_mode: 'Markdown' });
   }
-  ctx.reply('💰 Función de fondeo en desarrollo... (Wallet Maestra validada)');
+
+  const walletCount = await Wallet.countDocuments({ type: { $ne: 'master' } });
+  if (walletCount === 0) {
+    return ctx.reply('❌ No hay wallets generadas para fondear. Crea algunas wallets primero.');
+  }
+
+  setState(ctx.from!.id, { step: 'esperando_monto_fondeo' });
+  ctx.reply(`💰 *Fondear Wallets*\n\nTienes *${walletCount}* wallets generadas.\n\n¿Cuánto SOL deseas enviar a *CADA UNA* de ellas?\n\n(Ejemplo: 0.1)`, { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() });
 });
 
-// ─── GENERAR MICROTRÁFICO ─────────────────────────────────────────────────────
-bot.hears('⚡ Microtráfico', (ctx) =>
-  ctx.reply('⚡ Función de generación de microtráfico en desarrollo...')
-);
+// ─── MICROTRÁFICO ───────────────────────────────────────────────────────────
+bot.hears('⚡ Microtráfico', async (ctx) => {
+  const p = await Project.findOne({});
+  const status = p?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
+  ctx.reply(`⚡ *Microtráfico: ${status}*\n\nUsa /dashboard para configurar delays, rangos y activar/desactivar.`, { parse_mode: 'Markdown', ...mainMenu });
+});
 
-// ─── ELIMINAR TODAS LAS WALLETS ───────────────────────────────────────────────
+// ─── ELIMINAR WALLETS ─────────────────────────────────────────────────────
 bot.hears('🗑️ Eliminar Wallets', (ctx) => {
-  ctx.reply(
-    '🗑️ *ELIMINAR TODAS LAS WALLETS*\n\n⚠️ ¡Atención! Esta acción borrará todas las wallets generadas de la base de datos de forma irreversible. Perderás el acceso a los fondos si no tienes las llaves privadas respaldadas.\n\n¿Estás seguro?',
-    {
-      parse_mode: 'Markdown',
-      ...Markup.keyboard([
-        ['✅ Sí, eliminar TODAS las wallets'],
-        ['❌ Cancelar']
-      ]).resize()
-    }
-  );
+  ctx.reply('🗑️ *ELIMINAR WALLETS*\n\n⚠️ Borrará todas las wallets sub de la BD. ¿Seguro?', {
+    parse_mode: 'Markdown',
+    ...Markup.keyboard([['✅ Sí, eliminar TODAS las wallets'], ['❌ Cancelar']]).resize(),
+  });
 });
 
 bot.hears('✅ Sí, eliminar TODAS las wallets', async (ctx) => {
   try {
     const result = await Wallet.deleteMany({ type: { $ne: 'master' } });
-    await logToGroup(`⚠️ *ALERTA*\n👤 *Admin:* ${ctx.from?.first_name}\n🗑️ Ha eliminado todas las wallets generadas (${result.deletedCount} wallets eliminadas).`);
-    ctx.reply(`✅ Operación completada.\nSe han eliminado ${result.deletedCount} wallets de la base de datos.`, mainMenu);
-  } catch (error) {
-    console.error('Error al eliminar wallets:', error);
-    ctx.reply('❌ Ocurrió un error al intentar eliminar las wallets.', mainMenu);
+    await logToGroup(`🗑️ *Admin:* ${ctx.from?.first_name} eliminó ${result.deletedCount} wallets.`);
+    ctx.reply(`✅ ${result.deletedCount} wallets eliminadas.`, mainMenu);
+  } catch { ctx.reply('❌ Error al eliminar.', mainMenu); }
+});
+
+// ─── REFUND MASTER (Sweep SOL) ───────────────────────────────────────────
+bot.hears('🔄 Refund Master', (ctx) => {
+  ctx.reply('🔄 *REFUND MASTER*\n\nEsto devolverá todo el SOL de las wallets sub a la Master Wallet.\n¿Proceder?', {
+    parse_mode: 'Markdown',
+    ...Markup.keyboard([['✅ Sí, hacer Refund'], ['❌ Cancelar']]).resize(),
+  });
+});
+
+bot.hears('✅ Sí, hacer Refund', async (ctx) => {
+  const masterW = await Wallet.findOne({ type: 'master' });
+  if (!masterW) return ctx.reply('❌ Master Wallet no configurada.', mainMenu);
+
+  const subs = await Wallet.find({ type: 'sub' });
+  if (subs.length === 0) return ctx.reply('❌ No hay wallets sub.', mainMenu);
+
+  const masterPK = decryptWalletKey(masterW.privateKey);
+  const masterPub = Keypair.fromSecretKey(bs58.decode(masterPK)).publicKey;
+  const statusMsg = await ctx.reply(`⏳ Sweep: ${progressBar(0, subs.length)}`);
+  let ok = 0, fail = 0, totalSol = 0;
+
+  for (let i = 0; i < subs.length; i++) {
+    try {
+      const pk = decryptWalletKey(subs[i].privateKey);
+      const kp = Keypair.fromSecretKey(bs58.decode(pk));
+      const bal = await rpc.getBalance(kp.publicKey);
+      if (bal > 5000) {
+        const lamports = bal - 5000; // leave min for fee
+        const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: masterPub, lamports }));
+        await sendAndConfirmTransaction(rpc, tx, [kp]);
+        totalSol += lamports / LAMPORTS_PER_SOL;
+        ok++;
+      }
+    } catch { fail++; }
+
+    if (i % 5 === 0) {
+      try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `⏳ Sweep: ${progressBar(i + 1, subs.length)}\n✅ ${ok} | ❌ ${fail}`); } catch {}
+    }
   }
+
+  const res = `🔄 *Refund Completado*\n\n✅ Exitosas: ${ok}\n❌ Fallidas: ${fail}\n💰 Total recuperado: ${totalSol.toFixed(4)} SOL`;
+  await logToGroup(res);
+  await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, res, { parse_mode: 'Markdown' });
+  ctx.reply('✅ Sweep finalizado.', mainMenu);
+});
+
+// ─── WIPE DB ───────────────────────────────────────────────────────────────
+bot.hears('💣 Wipe DB', (ctx) => {
+  ctx.reply('💣 *WIPE DATABASE*\n\n⚠️ Borrará TODAS las wallets y configuración del proyecto. Acción IRREVERSIBLE.\n¿Seguro?', {
+    parse_mode: 'Markdown',
+    ...Markup.keyboard([['💣 CONFIRMAR WIPE TOTAL'], ['❌ Cancelar']]).resize(),
+  });
+});
+
+bot.hears('💣 CONFIRMAR WIPE TOTAL', async (ctx) => {
+  try {
+    const wDel = await Wallet.deleteMany({});
+    const pDel = await Project.deleteMany({});
+    await logToGroup(`💣 *WIPE DB* por ${ctx.from?.first_name}\n🗑️ Wallets: ${wDel.deletedCount} | Proyectos: ${pDel.deletedCount}`);
+    ctx.reply(`💣 *Wipe completado.*\nWallets: ${wDel.deletedCount}\nProyectos: ${pDel.deletedCount}\n\nEl sistema está listo para un nuevo token.`, { parse_mode: 'Markdown', ...mainMenu });
+  } catch { ctx.reply('❌ Error al hacer wipe.', mainMenu); }
 });
 
 // ─── AUTO-MONITOREO ──────────────────────────────────────────────────────────
@@ -226,23 +441,63 @@ bot.hears('📈 Auto-Monitoreo', (ctx) => {
   );
 });
 
-// ─── VENTA DE EMERGENCIA ──────────────────────────────────────────────────────
-bot.hears('🚨 Vender Todo', (ctx) => {
-  ctx.reply(
-    '🚨 *VENTA DE EMERGENCIA*\n\n⚠️ ¡Atención! Esta acción venderá todas las posiciones en todas las carteras de forma inmediata.\n\n¿Estás seguro?',
-    {
-      parse_mode: 'Markdown',
-      ...Markup.keyboard([
-        ['🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO'],
-        ['❌ Cancelar']
-      ]).resize()
-    }
-  );
+bot.hears('🚨 Vender Todo', async (ctx) => {
+  ctx.reply('🚨 *VENTA DE EMERGENCIA*\n\n⚠️ Venderá todos los tokens en todas las wallets de forma inmediata.\n¿Seguro?', {
+    parse_mode: 'Markdown',
+    ...Markup.keyboard([['🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO'], ['❌ Cancelar']]).resize(),
+  });
 });
 
 bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) => {
-  await logToGroup(`⚠️ *ALERTA DE EMERGENCIA*\n👤 *Admin:* ${ctx.from?.first_name}\n🧨 Ha ejecutado la *VENTA DE EMERGENCIA GLOBAL*.`);
-  ctx.reply('🧨 Iniciando liquidación global... (Función en desarrollo)', mainMenu);
+  await logToGroup(`⚠️ *VENTA DE EMERGENCIA* por ${ctx.from?.first_name}`);
+  const subs = await Wallet.find({ type: 'sub' });
+  const project = await Project.findOne({});
+  if (!project?.tokenAddress) return ctx.reply('❌ No hay token configurado.', mainMenu);
+  const masterW = await Wallet.findOne({ type: 'master' });
+  if (!masterW) return ctx.reply('❌ Master Wallet no configurada.', mainMenu);
+
+  const statusMsg = await ctx.reply(`💥 Liquidando: ${progressBar(0, subs.length)}`);
+  let ok = 0, fail = 0;
+
+  for (let i = 0; i < subs.length; i++) {
+    try {
+      const pk = decryptWalletKey(subs[i].privateKey);
+      const kp = Keypair.fromSecretKey(bs58.decode(pk));
+      // Sell via Jupiter
+      const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
+      for (const acct of tokAccts.value) {
+        const balance = await rpc.getTokenAccountBalance(acct.pubkey);
+        if (balance.value.uiAmount && balance.value.uiAmount > 0) {
+          try {
+            const quoteR = await fetch(`https://quote-api.jup.ag/v6/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${balance.value.amount}&slippageBps=500`);
+            const quote = await quoteR.json();
+            const swapR = await fetch('https://quote-api.jup.ag/v6/swap', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ quoteResponse: quote, userPublicKey: kp.publicKey.toBase58(), wrapAndUnwrapSol: true }),
+            });
+            const swap = await swapR.json();
+            if (swap.swapTransaction) {
+              const txBuf = Buffer.from(swap.swapTransaction, 'base64');
+              const tx = Transaction.from(txBuf);
+              tx.sign(kp);
+              const sig = await rpc.sendRawTransaction(tx.serialize());
+              await rpc.confirmTransaction(sig, 'confirmed');
+              ok++;
+            }
+          } catch { fail++; }
+        }
+      }
+    } catch { fail++; }
+
+    if (i % 3 === 0) {
+      try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `💥 Liquidando: ${progressBar(i + 1, subs.length)}\n✅ ${ok} | ❌ ${fail}`); } catch {}
+    }
+  }
+
+  const res = `🚨 *Venta Completada*\n✅ ${ok} ventas exitosas\n❌ ${fail} fallidas`;
+  await logToGroup(res);
+  await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, res, { parse_mode: 'Markdown' });
+  ctx.reply('✅ Liquidación finalizada.', mainMenu);
 });
 
 // ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
@@ -423,6 +678,78 @@ bot.on('message', async (ctx) => {
       }
     }
     return ctx.reply('⚠️ Por favor selecciona una de las opciones del menú.', { parse_mode: 'Markdown', ...Markup.keyboard([['⛔ No mostrar'], ['⏱️ Cada 30 seg', '⏱️ Cada min'], ['⏱️ Cada 5 min', '⏱️ Cada Hora'], ['❌ Cancelar']]).resize() });
+  }
+
+  // ── Paso 6: Esperando Monto Fondeo ─────────────────────────────────────────
+  if (state.step === 'esperando_monto_fondeo') {
+    const monto = parseFloat(text.replace(',', '.'));
+    if (isNaN(monto) || monto <= 0) {
+      return ctx.reply('⚠️ Por favor, envía un monto válido mayor a 0 (ej. 0.1).');
+    }
+
+    const walletCount = await Wallet.countDocuments({ type: { $ne: 'master' } });
+    const totalNecesario = monto * walletCount;
+
+    setState(userId, { step: 'confirmando_fondeo', montoPorWallet: monto });
+    return ctx.reply(
+      `⚖️ *Confirmación de Fondeo*\n\nWallets a fondear: *${walletCount}*\nMonto por wallet: *${monto} SOL*\nTotal a distribuir: *${totalNecesario.toFixed(4)} SOL*\n\n¿Deseas proceder?`,
+      {
+        parse_mode: 'Markdown',
+        ...Markup.keyboard([
+          [`✅ Sí, fondear ${walletCount} wallets`],
+          ['❌ Cancelar']
+        ]).resize()
+      }
+    );
+  }
+
+  // ── Paso 7: Ejecutando Fondeo ──────────────────────────────────────────────
+  if (state.step === 'confirmando_fondeo') {
+    if (text.includes('Sí, fondear')) {
+      const { montoPorWallet } = state as any;
+      resetState(userId);
+
+      const masterWallet = await Wallet.findOne({ type: 'master' });
+      if (!masterWallet) return ctx.reply('❌ Error: Wallet Maestra no encontrada.');
+
+      const targetWallets = await Wallet.find({ type: { $ne: 'master' } });
+      const totalWallets = targetWallets.length;
+
+      await ctx.reply(`⏳ Iniciando distribución de SOL a ${totalWallets} wallets...`);
+      await logToGroup(`💰 *FONDEO INICIADO*\n👤 *Admin:* ${ctx.from?.first_name}\n📦 ${montoPorWallet} SOL x ${totalWallets} wallets.`);
+
+      const statusMsg = await ctx.reply(`${progressBar(0, totalWallets)}`);
+      let exitosas = 0;
+      let fallidas = 0;
+      const masterPK = decryptWalletKey(masterWallet.privateKey);
+      const masterKeypair = Keypair.fromSecretKey(bs58.decode(masterPK));
+
+      for (let i = 0; i < targetWallets.length; i++) {
+        const wallet = targetWallets[i];
+        try {
+          const transaction = new Transaction().add(
+            SystemProgram.transfer({
+              fromPubkey: masterKeypair.publicKey,
+              toPubkey: new PublicKey(wallet.address),
+              lamports: Math.floor(montoPorWallet * LAMPORTS_PER_SOL),
+            })
+          );
+          await sendAndConfirmTransaction(rpc, transaction, [masterKeypair]);
+          exitosas++;
+        } catch (err) {
+          console.error(`Error fondeando ${wallet.address}:`, err);
+          fallidas++;
+        }
+        if (i % 3 === 0) {
+          try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `💰 Fondeo: ${progressBar(i + 1, totalWallets)}\n✅ ${exitosas} | ❌ ${fallidas}`); } catch {}
+        }
+      }
+
+      const resumen = `✅ *Fondeo Completado*\n\n${progressBar(totalWallets, totalWallets)}\nExitosas: ${exitosas}\nFallidas: ${fallidas}`;
+      await logToGroup(`💰 *FONDEO FINALIZADO*\n${resumen}`);
+      await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, resumen, { parse_mode: 'Markdown' });
+      return ctx.reply('✅ Fondeo terminado.', mainMenu);
+    }
   }
 });
 
