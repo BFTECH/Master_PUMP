@@ -306,7 +306,7 @@ async function buildDashboard(): Promise<string> {
     `⚡ Microtráfico: ${microStatus}\n` +
     `🔥 Burn Rate: ${burnRateStr}\n` +
     `📈 Monitoreo: ${monStatus}\n` +
-    `🧪 Simulacro: ${project?.dryRunEnabled ? '🟡 ACTIVO (sin transacciones reales)' : '⚫ INACTIVO'}\n` +
+    `🧪 Simulacro: ${(project as any)?.dryRunEnabled ? '🟡 ACTIVO (sin transacciones reales)' : '⚫ INACTIVO'}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🕐 _${new Date().toLocaleString('es-ES')}_`;
 }
@@ -597,7 +597,7 @@ bot.hears('💣 CONFIRMAR WIPE TOTAL', async (ctx) => {
 // ─── MODO SIMULACRO (DRY-RUN) ─────────────────────────────────────────────────
 bot.hears('🧪 Modo Simulacro', async (ctx) => {
   const project = await Project.findOne({}) || await new Project().save();
-  const isActive = !!project.dryRunEnabled;
+  const isActive = !!(project as any).dryRunEnabled;
   const label = isActive
     ? '🟡 SIMULACRO ACTIVO\n\nEl bot está ejecutando operaciones *simuladas* (sin transacciones reales).\n\n¿Deseas desactivarlo y volver al modo real?'
     : '⚫ SIMULACRO INACTIVO\n\nActivar el modo Simulacro hará que el bot opere con datos reales de Mainnet (precios, rutas, personas, fatiga) pero *no firmará ni enviará ninguna transacción*.\n\nLos reportes aparecerán en el grupo con la etiqueta 🧪.';
