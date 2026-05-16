@@ -91,15 +91,15 @@ connectDB();
 // ─── CONFIGURACIÓN DE DESCRIPCIÓN OFICIAL ────────────────────────────────────
 const botDescription = `🚀 Master Pump Bot v4.0 (Autonomous Agent Edition)
 
-Sistema de simulación multi-agente para la red de Solana.
+Motor de simulación de mercado y volumen para Solana.
 
-¿Qué incluye la v4.0?
-🤖 Agent Scheduler: Ejecución asíncrona paralela (Desincronización Temporal).
-🎭 Persona Drift: Comportamiento humano mutante para evadir IA de detección.
-💰 Cost Tracking: Estimación de Burn Rate y Gas en tiempo real.
-🌳 Árbol de Fondeo: Ruptura de trazabilidad estructural (Anti-Bubblemaps).
-🛡️ Seguridad Pro: Cifrado autenticado AES-256-GCM.
-🚨 Panic Sell: Salida de emergencia con reintentos y slippage adaptativo.`;
+Mejoras v4.0:
+🤖 Agent Scheduler: Ejecución paralela asíncrona.
+🎭 Persona Drift: Comportamiento mutante anti-heurísticas.
+💰 Cost Tracking: Estimación en tiempo real.
+🌳 Árbol Fondeo: Oculta trazabilidad estructural.
+🛡️ Criptografía: Cifrado AES-256-GCM.
+🚨 Panic Sell: Salida de emergencia prioritaria.`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
 bot.telegram.setMyDescription(botDescription, 'es').catch(err => console.error('Error setMyDescription es:', err));
