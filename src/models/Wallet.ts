@@ -1,5 +1,5 @@
 import mongoose, { Schema, Document } from 'mongoose';
-import { encrypt, decrypt, isEncrypted } from '../utils/crypto';
+import { encrypt, decrypt, isEncrypted, needsMigration } from '../utils/crypto';
 
 export type WalletPersona = 'scalper' | 'hodler' | 'swing' | 'sniper' | 'cold' | 'panic';
 
@@ -40,7 +40,16 @@ WalletSchema.statics.getDecryptedKey = async function (walletId: string): Promis
     await wallet.save();
     return pk;
   }
-  return decrypt(pk);
+  
+  const decrypted = decrypt(pk);
+  
+  // Lazy migration for CTR -> GCM
+  if (needsMigration(pk)) {
+    wallet.privateKey = encrypt(decrypted);
+    await wallet.save();
+  }
+  
+  return decrypted;
 };
 
 // Instance method to get decrypted key

@@ -285,6 +285,17 @@ async function buildDashboard(): Promise<string> {
   const microStatus = project?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
   const monStatus = project?.monitoringInterval ? `⏱️ Cada ${(project.monitoringInterval / 1000)}s` : '⛔ OFF';
 
+  // ── Presupuesto Estimado ──
+  let burnRateStr = '0.00 SOL/h';
+  if (project?.microtrafficEnabled && wallets.length > 0) {
+    const avgDelay = ((project.microtrafficDelayMin + project.microtrafficDelayMax) / 2);
+    // Assuming ~0.0025 SOL per swap (gas + priority) and ~85% of wallets active
+    const swapsPerHourPerWallet = 3600 / avgDelay;
+    const estimatedSwapsPerHour = swapsPerHourPerWallet * (wallets.length * 0.85);
+    const estimatedBurn = estimatedSwapsPerHour * 0.0025;
+    burnRateStr = `~${estimatedBurn.toFixed(3)} SOL/h`;
+  }
+
   return `📊 *DASHBOARD MASTER PUMP*\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🪙 *Token:* ${tName}\n` +
@@ -299,6 +310,7 @@ async function buildDashboard(): Promise<string> {
     `  🪙 Con Token: ${withToken}\n` +
     `  💤 Inactivas: ${inactive}\n\n` +
     `⚡ Microtráfico: ${microStatus}\n` +
+    `🔥 Burn Rate: ${burnRateStr}\n` +
     `📈 Monitoreo: ${monStatus}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🕐 _${new Date().toLocaleString('es-ES')}_`;
@@ -871,10 +883,20 @@ bot.on('message', async (ctx) => {
 
     const walletCount = await Wallet.countDocuments({ type: 'sub' });
     const totalNecesario = monto * walletCount;
+    
+    // Estimación de Presupuesto (Gas)
+    const nodosNecesarios = Math.ceil(walletCount / 10);
+    const totalTransacciones = nodosNecesarios + walletCount; // Master -> Nodos + Nodos -> Subs
+    const estimatedGas = totalTransacciones * 0.00001; // 10000 lamports per tx (base + small priority)
 
     setState(userId, { step: 'confirmando_fondeo', montoPorWallet: monto });
     return ctx.reply(
-      `⚖️ *Confirmación de Fondeo (Funding Tree)*\n\nWallets a fondear: *${walletCount}*\nMonto por wallet: *${monto} SOL*\nTotal a distribuir aprox: *${totalNecesario.toFixed(4)} SOL*\n\n¿Deseas proceder?`,
+      `⚖️ *Confirmación de Fondeo (Funding Tree)*\n\n` +
+      `Wallets a fondear: *${walletCount}*\n` +
+      `Monto por wallet: *${monto} SOL*\n` +
+      `Total a distribuir: *${totalNecesario.toFixed(4)} SOL*\n` +
+      `🔥 *Gas Estimado de Red:* ~${estimatedGas.toFixed(5)} SOL\n\n` +
+      `¿Deseas proceder?`,
       {
         parse_mode: 'Markdown',
         ...Markup.keyboard([

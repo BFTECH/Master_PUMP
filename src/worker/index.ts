@@ -93,10 +93,11 @@ const PERSONA_PROFILES: Record<WalletPersona, PersonaProfile> = {
 // ─── WALLET STATE TRACKING (in-memory, resets on restart) ─────────────────────
 const walletOpsCount = new Map<string, number>();
 const walletSleepUntil = new Map<string, number>(); // cycle number to wake up
+const agentNextExecution = new Map<string, number>(); // timestamp for async scheduler
 let globalCycle = 0;
 
 // ─── ANTI-FINGERPRINT: RANDOMIZED SWAP ────────────────────────────────────────
-async function executeSwap(walletPK: string, tokenMint: string, amountSol: number, isBuy: boolean): Promise<boolean> {
+async function executeSwap(walletPK: string, tokenMint: string, amountSol: number, isBuy: boolean): Promise<{ success: boolean, estimatedCostSol?: number }> {
   try {
     const kp = Keypair.fromSecretKey(bs58.decode(walletPK));
     const inputMint = isBuy
@@ -112,18 +113,22 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
     } else {
       // Sell: get token balance
       const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
-      if (tokAccts.value.length === 0) return false;
+      if (tokAccts.value.length === 0) return { success: false };
       const bal = await rpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
-      if (!bal.value.amount || bal.value.amount === '0') return false;
+      if (!bal.value.amount || bal.value.amount === '0') return { success: false };
       amount = bal.value.amount;
     }
 
-    // Anti-fingerprint: randomize slippage between 300-800 bps per swap
-    const slippageBps = Math.floor(randomBetween(300, 800));
+    // Anti-fingerprint: randomize slippage between 100-350 bps per swap (normal traffic)
+    const slippageBps = Math.floor(randomBetween(100, 350));
+    
+    // Priority fee jitter
+    const priorityFee = Math.floor(randomBetween(1000, 5000));
+    const estimatedCostSol = (5000 + priorityFee) / LAMPORTS_PER_SOL;
 
     const quoteR = await fetch(`https://quote-api.jup.ag/v6/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${slippageBps}`);
     const quote = await quoteR.json();
-    if (!quote || quote.error) return false;
+    if (!quote || quote.error) return { success: false };
 
     const swapR = await fetch('https://quote-api.jup.ag/v6/swap', {
       method: 'POST',
@@ -132,61 +137,61 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
         quoteResponse: quote,
         userPublicKey: kp.publicKey.toBase58(),
         wrapAndUnwrapSol: true,
+        prioritizationFeeLamports: priorityFee,
       }),
     });
     const swap = await swapR.json();
-    if (!swap.swapTransaction) return false;
+    if (!swap.swapTransaction) return { success: false };
 
     const txBuf = Buffer.from(swap.swapTransaction, 'base64');
     const tx = Transaction.from(txBuf);
     tx.sign(kp);
     const sig = await rpc.sendRawTransaction(tx.serialize());
     await rpc.confirmTransaction(sig, 'confirmed');
-    console.log(`[SWAP] ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | sig: ${sig}`);
-    return true;
+    console.log(`[SWAP] ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${estimatedCostSol.toFixed(6)} SOL | sig: ${sig}`);
+    return { success: true, estimatedCostSol };
   } catch (err) {
     // Random Failure Simulation: DO NOT retry. Log and move on.
     console.error('[SWAP FAILED — no retry (human behavior)]', err);
-    return false;
+    return { success: false };
   }
 }
 
 // ─── PANIC SELL: dump everything at a loss ────────────────────────────────────
 async function executePanicSell(walletPK: string, tokenMint: string): Promise<boolean> {
   console.log('[PANIC] Wallet entering panic sell mode — dumping all tokens');
-  return executeSwap(walletPK, tokenMint, 0, false); // amount ignored for sells
+  const res = await executeSwap(walletPK, tokenMint, 0, false); // amount ignored for sells
+  return res.success;
 }
 
 // ─── MICROTRAFFIC LOOP (PERSONA-AWARE) ────────────────────────────────────────
-let lastUsedIndex = -1;
+// ─── MICROTRAFFIC AGENT SCHEDULER (ASYNCHRONOUS) ─────────────────────────────
+function getRandomPersona(): WalletPersona {
+  const p = Object.keys(PERSONA_PROFILES);
+  return p[Math.floor(Math.random() * p.length)] as WalletPersona;
+}
 
-const microtrafficLoop = async () => {
+const executeAgentTurn = async (wallet: any, project: any) => {
+  const walletId = wallet.address;
   try {
-    const project = await Project.findOne({});
-    if (!project || !project.microtrafficEnabled || !project.tokenAddress) return;
-
-    const wallets = await Wallet.find({ type: 'sub' });
-    if (wallets.length === 0) return;
-
     globalCycle++;
 
-    // Anti-Bubble: never pick same wallet consecutively
-    let idx = Math.floor(Math.random() * wallets.length);
-    if (idx === lastUsedIndex && wallets.length > 1) {
-      idx = (idx + 1) % wallets.length;
+    const basePersona: WalletPersona = wallet.persona || 'swing';
+    let persona = basePersona;
+    
+    // ── Persona Drift (15% chance to act as another persona this turn) ──
+    if (Math.random() < 0.15) {
+      persona = getRandomPersona();
+      console.log(`[DRIFT] Wallet ${walletId.slice(0, 8)}... (Dominant: ${basePersona}) acting as ${persona.toUpperCase()} this turn`);
     }
-    lastUsedIndex = idx;
 
-    const wallet = wallets[idx];
-    const persona: WalletPersona = (wallet as any).persona || 'swing';
     const profile = PERSONA_PROFILES[persona];
-    const walletId = wallet.address;
 
     // ── Cold Wallet: NEVER operates ──
     if (persona === 'cold') {
       console.log(`[SKIP] ${walletId.slice(0, 8)}... is COLD — never operates`);
       const delay = randomBetween(project.microtrafficDelayMin, project.microtrafficDelayMax) * 1000;
-      setTimeout(microtrafficLoop, delay);
+      agentNextExecution.set(walletId, Date.now() + delay);
       return;
     }
 
@@ -195,7 +200,7 @@ const microtrafficLoop = async () => {
     if (globalCycle < sleepUntil) {
       console.log(`[SLEEP] ${walletId.slice(0, 8)}... (${persona}) dormant until cycle ${sleepUntil}`);
       const delay = randomBetween(project.microtrafficDelayMin, project.microtrafficDelayMax) * 1000;
-      setTimeout(microtrafficLoop, delay);
+      agentNextExecution.set(walletId, Date.now() + delay);
       return;
     }
 
@@ -203,7 +208,7 @@ const microtrafficLoop = async () => {
     if (Math.random() < profile.skipChance) {
       console.log(`[SKIP] ${walletId.slice(0, 8)}... (${persona}) skipped this turn`);
       const delay = randomBetween(project.microtrafficDelayMin, project.microtrafficDelayMax) * 1000 * profile.delayMultiplier;
-      setTimeout(microtrafficLoop, delay);
+      agentNextExecution.set(walletId, Date.now() + delay);
       return;
     }
 
@@ -221,7 +226,7 @@ const microtrafficLoop = async () => {
       }
       walletSleepUntil.set(walletId, globalCycle + 999999); // Dormant forever
       const delay = randomBetween(project.microtrafficDelayMin, project.microtrafficDelayMax) * 1000;
-      setTimeout(microtrafficLoop, delay);
+      agentNextExecution.set(walletId, Date.now() + delay);
       return;
     }
 
@@ -231,7 +236,7 @@ const microtrafficLoop = async () => {
       walletSleepUntil.set(walletId, globalCycle + profile.sleepCycles);
       walletOpsCount.set(walletId, 0); // Reset counter
       const delay = randomBetween(project.microtrafficDelayMin, project.microtrafficDelayMax) * 1000;
-      setTimeout(microtrafficLoop, delay);
+      agentNextExecution.set(walletId, Date.now() + delay);
       return;
     }
 
@@ -243,26 +248,53 @@ const microtrafficLoop = async () => {
     const jitter = baseAmount * randomBetween(-0.3, 0.3);
     const finalAmount = Math.max(0.0001, baseAmount + jitter);
 
-    // Persona-adjusted buy/sell bias (instead of hardcoded 60/40)
+    // Persona-adjusted buy/sell bias
     const isBuy = Math.random() < profile.buyBias;
 
     console.log(`[MICRO] ${persona.toUpperCase()} | ${isBuy ? 'BUY' : 'SELL'} ${finalAmount.toFixed(4)} SOL | ops: ${opsCount} | wallet: ${walletId.slice(0, 8)}...`);
 
-    const success = await executeSwap(pk, project.tokenAddress, finalAmount, isBuy);
+    const { success, estimatedCostSol } = await executeSwap(pk, project.tokenAddress, finalAmount, isBuy);
 
     if (success) {
-      await sendLog(`⚡ Microswap: ${isBuy ? '🟢 BUY' : '🔴 SELL'} ${finalAmount.toFixed(4)} SOL\n🎭 Persona: ${persona}\n📬 \`${walletId.slice(0, 12)}...\``);
+      await sendLog(`⚡ Microswap: ${isBuy ? '🟢 BUY' : '🔴 SELL'} ${finalAmount.toFixed(4)} SOL\n🎭 Persona: ${persona.toUpperCase()}\n💸 Fee Est: ~${estimatedCostSol?.toFixed(6)} SOL\n📬 \`${walletId.slice(0, 12)}...\``);
     }
-    // If swap failed: NO retry (Random Failure Simulation — human behavior)
 
     // Persona-adjusted delay
     const delay = randomBetween(project.microtrafficDelayMin, project.microtrafficDelayMax) * 1000 * profile.delayMultiplier;
-    setTimeout(microtrafficLoop, delay);
+    agentNextExecution.set(walletId, Date.now() + delay);
   } catch (err) {
-    console.error('Microtraffic error:', err);
-    setTimeout(microtrafficLoop, 30000);
+    console.error(`Agent error ${walletId}:`, err);
+    agentNextExecution.set(walletId, Date.now() + 30000);
   }
 };
+
+const schedulerLoop = async () => {
+  try {
+    const project = await Project.findOne({});
+    if (!project || !project.microtrafficEnabled || !project.tokenAddress) return;
+
+    const wallets = await Wallet.find({ type: 'sub' });
+    if (wallets.length === 0) return;
+
+    const now = Date.now();
+
+    for (const wallet of wallets) {
+      const walletId = wallet.address;
+      const nextExec = agentNextExecution.get(walletId) || 0;
+      
+      // If it's time to execute and it's not currently running
+      if (now >= nextExec) {
+        agentNextExecution.set(walletId, Infinity); // Mark as running to avoid concurrent overlap
+        // Launch agent asynchronously (Desynchronization)
+        Promise.resolve().then(() => executeAgentTurn(wallet, project));
+      }
+    }
+  } catch (err) {
+    console.error('Scheduler error:', err);
+  }
+};
+
+const ataOwnerCache = new Map<string, string>(); // Cache para no saturar RPC
 
 // ─── WHALE ALERT MONITOR ──────────────────────────────────────────────────────
 const whaleAlertLoop = async () => {
@@ -284,14 +316,20 @@ const whaleAlertLoop = async () => {
     for (const acct of largest.value) {
       const pct = (Number(acct.amount) / totalSupply) * 100;
       if (pct >= 1) {
-        // Check if this is NOT one of our wallets
-        try {
-          const acctInfo = await rpc.getParsedAccountInfo(acct.address);
-          const owner = (acctInfo.value?.data as any)?.parsed?.info?.owner;
-          if (owner && !ourAddresses.has(owner)) {
-            await sendLog(`🐋 *WHALE ALERT*\n📬 \`${owner.slice(0, 16)}...\`\n💰 Posee ${pct.toFixed(2)}% del supply (${acct.uiAmount?.toFixed(2)} tokens)`);
-          }
-        } catch {}
+        const acctAddrStr = acct.address.toBase58();
+        // Caching owner
+        let owner = ataOwnerCache.get(acctAddrStr);
+        if (!owner) {
+          try {
+            const acctInfo = await rpc.getParsedAccountInfo(acct.address);
+            owner = (acctInfo.value?.data as any)?.parsed?.info?.owner;
+            if (owner) ataOwnerCache.set(acctAddrStr, owner);
+          } catch {}
+        }
+
+        if (owner && !ourAddresses.has(owner)) {
+          await sendLog(`🐋 *WHALE ALERT*\n📬 \`${owner.slice(0, 16)}...\`\n💰 Posee ${pct.toFixed(2)}% del supply (${acct.uiAmount?.toFixed(2)} tokens)`);
+        }
       }
     }
   } catch (err) {
@@ -300,5 +338,5 @@ const whaleAlertLoop = async () => {
 };
 
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
-setTimeout(microtrafficLoop, 5000);
+setInterval(schedulerLoop, 1000); // Scheduler checks every 1s
 setInterval(whaleAlertLoop, 120000); // Every 2 minutes
