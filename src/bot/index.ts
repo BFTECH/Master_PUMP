@@ -390,33 +390,72 @@ bot.hears('✅ Sí, hacer Refund', async (ctx) => {
   const subs = await Wallet.find({ type: 'sub' });
   if (subs.length === 0) return ctx.reply('❌ No hay wallets sub.', mainMenu);
 
+  let nodes = await Wallet.find({ type: 'node' });
+  if (nodes.length === 0) {
+     const kp = Keypair.generate();
+     const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: bs58.encode(kp.secretKey), type: 'node', label: `Node 1` });
+     await nw.save();
+     nodes.push(nw);
+  }
+
   const masterPK = decryptWalletKey(masterW.privateKey);
   const masterPub = Keypair.fromSecretKey(bs58.decode(masterPK)).publicKey;
-  const statusMsg = await ctx.reply(`⏳ Sweep: ${progressBar(0, subs.length)}`);
-  let ok = 0, fail = 0, totalSol = 0;
+  
+  await ctx.reply(`🔄 Iniciando Refund en Cascada (Subs -> Nodos -> Master)...`);
+  const statusMsg1 = await ctx.reply(`Fase 1/2 (Subs -> Nodos): 0%`);
+
+  let okSub = 0, failSub = 0, procesadas = 0;
 
   for (let i = 0; i < subs.length; i++) {
+    const node = nodes[i % nodes.length];
+    const nodePub = new PublicKey(node.address);
     try {
       const pk = decryptWalletKey(subs[i].privateKey);
       const kp = Keypair.fromSecretKey(bs58.decode(pk));
       const bal = await rpc.getBalance(kp.publicKey);
       if (bal > 5000) {
-        const lamports = bal - 5000; // leave min for fee
+        const lamports = bal - 5000;
+        const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: nodePub, lamports }));
+        await sendAndConfirmTransaction(rpc, tx, [kp]);
+        okSub++;
+      }
+    } catch { failSub++; }
+
+    procesadas++;
+    if (procesadas % 5 === 0) {
+      try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg1.message_id, undefined, `Fase 1/2 (Subs -> Nodos):\n${progressBar(procesadas, subs.length)}\n✅ ${okSub} | ❌ ${failSub}`); } catch {}
+    }
+    // Jitter: 500ms - 1500ms
+    await new Promise(r => setTimeout(r, 500 + Math.random() * 1000));
+  }
+
+  await ctx.reply(`🌳 Fase 1 Completada. Iniciando Fase 2 (Nodos -> Master)...`);
+  const statusMsg2 = await ctx.reply(`Fase 2/2 (Nodos -> Master): 0%`);
+
+  let okNode = 0, failNode = 0, totalSol = 0;
+
+  for (let i = 0; i < nodes.length; i++) {
+    try {
+      const pk = decryptWalletKey(nodes[i].privateKey);
+      const kp = Keypair.fromSecretKey(bs58.decode(pk));
+      const bal = await rpc.getBalance(kp.publicKey);
+      if (bal > 5000) {
+        const lamports = bal - 5000;
         const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: masterPub, lamports }));
         await sendAndConfirmTransaction(rpc, tx, [kp]);
         totalSol += lamports / LAMPORTS_PER_SOL;
-        ok++;
+        okNode++;
       }
-    } catch { fail++; }
-
-    if (i % 5 === 0) {
-      try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `⏳ Sweep: ${progressBar(i + 1, subs.length)}\n✅ ${ok} | ❌ ${fail}`); } catch {}
-    }
+    } catch { failNode++; }
+    
+    try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, `Fase 2/2 (Nodos -> Master):\n${progressBar(i + 1, nodes.length)}\n✅ ${okNode} | ❌ ${failNode}`); } catch {}
+    // Jitter: 1s - 3s
+    await new Promise(r => setTimeout(r, 1000 + Math.random() * 2000));
   }
 
-  const res = `🔄 *Refund Completado*\n\n✅ Exitosas: ${ok}\n❌ Fallidas: ${fail}\n💰 Total recuperado: ${totalSol.toFixed(4)} SOL`;
+  const res = `🔄 *Refund en Cascada Completado*\n\n✅ Subs limpiadas: ${okSub}/${subs.length}\n✅ Nodos vaciados: ${okNode}/${nodes.length}\n💰 Total a Master: ${totalSol.toFixed(4)} SOL`;
   await logToGroup(res);
-  await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, res, { parse_mode: 'Markdown' });
+  await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, res, { parse_mode: 'Markdown' });
   ctx.reply('✅ Sweep finalizado.', mainMenu);
 });
 
@@ -700,12 +739,12 @@ bot.on('message', async (ctx) => {
       return ctx.reply('⚠️ Por favor, envía un monto válido mayor a 0 (ej. 0.1).');
     }
 
-    const walletCount = await Wallet.countDocuments({ type: { $ne: 'master' } });
+    const walletCount = await Wallet.countDocuments({ type: 'sub' });
     const totalNecesario = monto * walletCount;
 
     setState(userId, { step: 'confirmando_fondeo', montoPorWallet: monto });
     return ctx.reply(
-      `⚖️ *Confirmación de Fondeo*\n\nWallets a fondear: *${walletCount}*\nMonto por wallet: *${monto} SOL*\nTotal a distribuir: *${totalNecesario.toFixed(4)} SOL*\n\n¿Deseas proceder?`,
+      `⚖️ *Confirmación de Fondeo (Funding Tree)*\n\nWallets a fondear: *${walletCount}*\nMonto por wallet: *${monto} SOL*\nTotal a distribuir aprox: *${totalNecesario.toFixed(4)} SOL*\n\n¿Deseas proceder?`,
       {
         parse_mode: 'Markdown',
         ...Markup.keyboard([
@@ -716,7 +755,7 @@ bot.on('message', async (ctx) => {
     );
   }
 
-  // ── Paso 7: Ejecutando Fondeo ──────────────────────────────────────────────
+  // ── Paso 7: Ejecutando Fondeo (FUNDING TREE) ─────────────────────────────
   if (state.step === 'confirmando_fondeo') {
     if (text.includes('Sí, fondear')) {
       const { montoPorWallet } = state as any;
@@ -725,42 +764,107 @@ bot.on('message', async (ctx) => {
       const masterWallet = await Wallet.findOne({ type: 'master' });
       if (!masterWallet) return ctx.reply('❌ Error: Wallet Maestra no encontrada.');
 
-      const targetWallets = await Wallet.find({ type: { $ne: 'master' } });
+      const targetWallets = await Wallet.find({ type: 'sub' });
       const totalWallets = targetWallets.length;
 
-      await ctx.reply(`⏳ Iniciando distribución de SOL a ${totalWallets} wallets...`);
-      await logToGroup(`💰 *FONDEO INICIADO*\n👤 *Admin:* ${ctx.from?.first_name}\n📦 ${montoPorWallet} SOL x ${totalWallets} wallets.`);
+      if (totalWallets === 0) return ctx.reply('❌ Error: No hay wallets secundarias.');
 
-      const statusMsg = await ctx.reply(`${progressBar(0, totalWallets)}`);
-      let exitosas = 0;
-      let fallidas = 0;
+      const clusterSize = 10;
+      const numNodes = Math.ceil(totalWallets / clusterSize);
+      
+      await ctx.reply(`⏳ Iniciando Árbol de Fondeo (Funding Tree v3.0)...\nCreando/asignando ${numNodes} nodos intermedios para ofuscar transferencias a ${totalWallets} wallets.`);
+      await logToGroup(`💰 *FONDEO INICIADO (STEALTH)*\n👤 *Admin:* ${ctx.from?.first_name}\n📦 ${montoPorWallet} SOL x ${totalWallets} wallets.\n🌳 Nodos Intermedios: ${numNodes}`);
+
+      const statusMsg = await ctx.reply(`Fase 1/2 (Master -> Nodos): 0%`);
+      
+      // Get or create nodes
+      const existingNodes = await Wallet.find({ type: 'node' });
+      let nodes = [...existingNodes];
+      while (nodes.length < numNodes) {
+        const kp = Keypair.generate();
+        const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: bs58.encode(kp.secretKey), type: 'node', label: `Node ${nodes.length + 1}` });
+        await nw.save();
+        nodes.push(nw);
+      }
+      nodes = nodes.slice(0, numNodes);
+
       const masterPK = decryptWalletKey(masterWallet.privateKey);
       const masterKeypair = Keypair.fromSecretKey(bs58.decode(masterPK));
 
-      for (let i = 0; i < targetWallets.length; i++) {
-        const wallet = targetWallets[i];
+      let exitosasMaster = 0;
+      let fallidasMaster = 0;
+
+      const nodeFunds = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const assignedSubs = targetWallets.slice(i * clusterSize, (i + 1) * clusterSize);
+        // Estimate fees + tiny bit of dust
+        const totalNeeded = (montoPorWallet * assignedSubs.length) + (0.00005 * assignedSubs.length) + 0.002; 
+        
         try {
           const transaction = new Transaction().add(
             SystemProgram.transfer({
               fromPubkey: masterKeypair.publicKey,
-              toPubkey: new PublicKey(wallet.address),
-              lamports: Math.floor(montoPorWallet * LAMPORTS_PER_SOL),
+              toPubkey: new PublicKey(nodes[i].address),
+              lamports: Math.floor(totalNeeded * LAMPORTS_PER_SOL),
             })
           );
           await sendAndConfirmTransaction(rpc, transaction, [masterKeypair]);
-          exitosas++;
+          exitosasMaster++;
         } catch (err) {
-          console.error(`Error fondeando ${wallet.address}:`, err);
-          fallidas++;
+          console.error(`Error fondeando nodo ${nodes[i].address}:`, err);
+          fallidasMaster++;
         }
-        if (i % 3 === 0) {
-          try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `💰 Fondeo: ${progressBar(i + 1, totalWallets)}\n✅ ${exitosas} | ❌ ${fallidas}`); } catch {}
+        nodeFunds.push({ node: nodes[i], subs: assignedSubs });
+        
+        try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `Fase 1/2 (Master -> Nodos):\n${progressBar(i + 1, nodes.length)}\n✅ ${exitosasMaster} | ❌ ${fallidasMaster}`); } catch {}
+        // Jitter: 500ms - 2000ms delay
+        await new Promise(r => setTimeout(r, 500 + Math.random() * 1500));
+      }
+
+      if (exitosasMaster === 0) {
+        const errStr = '❌ Fondeo abortado. Falló la transferencia a todos los Nodos Intermedios.';
+        await logToGroup(errStr);
+        return ctx.reply(errStr, mainMenu);
+      }
+
+      await ctx.reply(`🌳 Fase 1 Completada. Iniciando Fase 2 (Nodos -> Wallets)...`);
+      const statusMsg2 = await ctx.reply(`Fase 2/2 (Nodos -> Subs): 0%`);
+
+      let exitosasSub = 0;
+      let fallidasSub = 0;
+      let procesadas = 0;
+
+      for (const group of nodeFunds) {
+        const nodePK = decryptWalletKey(group.node.privateKey);
+        const nodeKeypair = Keypair.fromSecretKey(bs58.decode(nodePK));
+
+        for (const sub of group.subs) {
+          try {
+            const transaction = new Transaction().add(
+              SystemProgram.transfer({
+                fromPubkey: nodeKeypair.publicKey,
+                toPubkey: new PublicKey(sub.address),
+                lamports: Math.floor(montoPorWallet * LAMPORTS_PER_SOL),
+              })
+            );
+            await sendAndConfirmTransaction(rpc, transaction, [nodeKeypair]);
+            exitosasSub++;
+          } catch (err) {
+            console.error(`Error fondeando sub ${sub.address}:`, err);
+            fallidasSub++;
+          }
+          procesadas++;
+          if (procesadas % 3 === 0) {
+            try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, `Fase 2/2 (Nodos -> Subs):\n${progressBar(procesadas, totalWallets)}\n✅ ${exitosasSub} | ❌ ${fallidasSub}`); } catch {}
+          }
+          // Jitter: 1s - 3s
+          await new Promise(r => setTimeout(r, 1000 + Math.random() * 2000));
         }
       }
 
-      const resumen = `✅ *Fondeo Completado*\n\n${progressBar(totalWallets, totalWallets)}\nExitosas: ${exitosas}\nFallidas: ${fallidas}`;
+      const resumen = `✅ *Fondeo en Cascada Completado*\n\n🌳 Nodos Fondeados: ${exitosasMaster}/${nodes.length}\n🎯 Wallets Fondeadas: ${exitosasSub}/${totalWallets}\n❌ Errores: ${fallidasSub}`;
       await logToGroup(`💰 *FONDEO FINALIZADO*\n${resumen}`);
-      await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, resumen, { parse_mode: 'Markdown' });
+      await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, resumen, { parse_mode: 'Markdown' });
       return ctx.reply('✅ Fondeo terminado.', mainMenu);
     }
   }

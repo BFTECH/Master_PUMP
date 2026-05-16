@@ -4,7 +4,7 @@ import { encrypt, decrypt, isEncrypted } from '../utils/crypto';
 export interface IWallet extends Document {
   address: string;
   privateKey: string;
-  type: 'master' | 'sub';
+  type: 'master' | 'node' | 'sub';
   label?: string;
   createdAt: Date;
 }
@@ -12,7 +12,7 @@ export interface IWallet extends Document {
 const WalletSchema: Schema = new Schema({
   address: { type: String, required: true, unique: true },
   privateKey: { type: String, required: true },
-  type: { type: String, enum: ['master', 'sub'], default: 'sub' },
+  type: { type: String, enum: ['master', 'node', 'sub'], default: 'sub' },
   label: { type: String },
   createdAt: { type: Date, default: Date.now },
 });
