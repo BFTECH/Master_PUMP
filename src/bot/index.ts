@@ -89,16 +89,17 @@ const mainMenu = Markup.keyboard([
 connectDB();
 
 // ─── CONFIGURACIÓN DE DESCRIPCIÓN OFICIAL ────────────────────────────────────
-const botDescription = `🚀 Master Pump Bot v3.0 (Stealth Edition)
+const botDescription = `🚀 Master Pump Bot v4.0 (Autonomous Agent Edition)
 
-Sistema avanzado de gestión algorítmica y market-making para Solana (Pump.fun).
+Sistema de simulación multi-agente para la red de Solana.
 
-¿Qué incluye la v3.0?
-🌳 Árbol de Fondeo: Distribución en cascada para evadir Bubblemaps.
-⚡ Microtráfico Pro: Simulación orgánica de volumen con jitter algorítmico.
-🛡️ Seguridad Grado Militar: Cifrado AES-256-CTR para llaves privadas.
-🐋 Whale Monitoring: Alertas en tiempo real de grandes tenedores.
-🚨 Liquidación Atómica: Venta global de emergencia y recuperación de rent.`;
+¿Qué incluye la v4.0?
+🤖 Agent Scheduler: Ejecución asíncrona paralela (Desincronización Temporal).
+🎭 Persona Drift: Comportamiento humano mutante para evadir IA de detección.
+💰 Cost Tracking: Estimación de Burn Rate y Gas en tiempo real.
+🌳 Árbol de Fondeo: Ruptura de trazabilidad estructural (Anti-Bubblemaps).
+🛡️ Seguridad Pro: Cifrado autenticado AES-256-GCM.
+🚨 Panic Sell: Salida de emergencia con reintentos y slippage adaptativo.`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
 bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
@@ -125,12 +126,12 @@ if (LOG_GROUP_ID) {
 // ─── COMANDOS ─────────────────────────────────────────────────────────────────
 bot.start((ctx) => {
   resetState(ctx.from!.id);
-  const welcomeMsg = `🚀 *Master Pump Bot v3.0*\n\n` +
-    `Bienvenido de nuevo, *${ctx.from?.first_name}*.\n` +
-    `El sistema está listo para operar.\n\n` +
+  const welcomeMsg = `🚀 *Master Pump Bot v4.0*\n\n` +
+    `Bienvenido, *${ctx.from?.first_name}*.\n\n` +
+    `El motor de agentes asíncronos y el *Persona Engine* están operativos.\n\n` +
     `👤 *ID:* \`${ctx.from?.id}\`\n` +
     `📍 *Chat:* \`${ctx.chat?.id}\`\n\n` +
-    `Utiliza el menú inferior para gestionar tus wallets y operaciones.`;
+    `Utiliza el menú inferior para gestionar la orquestación.`;
 
   ctx.reply(welcomeMsg, { parse_mode: 'Markdown', ...mainMenu });
 });
