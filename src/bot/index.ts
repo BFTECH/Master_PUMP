@@ -77,16 +77,16 @@ const mainMenu = Markup.keyboard([
 connectDB();
 
 // ─── CONFIGURACIÓN DE DESCRIPCIÓN OFICIAL ────────────────────────────────────
-const botDescription = `🚀 Master Pump Bot v1.0
+const botDescription = `🚀 Master Pump Bot v3.0 (Stealth Edition)
 
-Este sistema está diseñado para la gestión algorítmica y automatizada de tokens en la red de Solana (Pump.fun).
+Sistema avanzado de gestión algorítmica y market-making para Solana (Pump.fun).
 
-¿Qué puede hacer el sistema?
-🔹 Gestión Masiva: Generación y control de hasta 1300 carteras secundarias.
-🔹 Distribución Inteligente: Fondeo automatizado desde una Cartera Maestra.
-🔹 Generación de Volumen: Simulación de microtráfico para mejorar métricas.
-🔹 Seguimiento Real: Monitoreo de saldos y estado del proyecto.
-🔹 Seguridad Crítica: VENTA DE EMERGENCIA instantánea.`;
+¿Qué incluye la v3.0?
+🌳 Árbol de Fondeo: Distribución en cascada para evadir Bubblemaps.
+⚡ Microtráfico Pro: Simulación orgánica de volumen con jitter algorítmico.
+🛡️ Seguridad Grado Militar: Cifrado AES-256-CTR para llaves privadas.
+🐋 Whale Monitoring: Alertas en tiempo real de grandes tenedores.
+🚨 Liquidación Atómica: Venta global de emergencia y recuperación de rent.`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
 bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
@@ -113,18 +113,12 @@ if (LOG_GROUP_ID) {
 // ─── COMANDOS ─────────────────────────────────────────────────────────────────
 bot.start((ctx) => {
   resetState(ctx.from!.id);
-  const welcomeMsg = `🚀 *Master Pump Bot v1.0*\n\n` +
-    `Este sistema permite la gestión automatizada de tokens en Solana.\n\n` +
-    `*Capacidades principales:*\n` +
-    `🔹 *Gestión Masiva*: Hasta 1300 carteras secundarias.\n` +
-    `🔹 *Distribución*: Fondeo automatizado desde la Cartera Maestra.\n` +
-    `🔹 *Volumen*: Generación de microtráfico algorítmico.\n` +
-    `🔹 *Monitoreo*: Saldo y estado en tiempo real.\n` +
-    `🔹 *Seguridad*: VENTA DE EMERGENCIA global.\n\n` +
-    `👤 *Admin:* ${ctx.from?.first_name}\n` +
-    `🆔 *Tu ID:* \`${ctx.from?.id}\`\n` +
-    `📍 *Chat ID:* \`${ctx.chat?.id}\`\n\n` +
-    `Elija una opción del menú para comenzar:`;
+  const welcomeMsg = `🚀 *Master Pump Bot v3.0*\n\n` +
+    `Bienvenido de nuevo, *${ctx.from?.first_name}*.\n` +
+    `El sistema está listo para operar.\n\n` +
+    `👤 *ID:* \`${ctx.from?.id}\`\n` +
+    `📍 *Chat:* \`${ctx.chat?.id}\`\n\n` +
+    `Utiliza el menú inferior para gestionar tus wallets y operaciones.`;
 
   ctx.reply(welcomeMsg, { parse_mode: 'Markdown', ...mainMenu });
 });
