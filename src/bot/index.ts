@@ -23,8 +23,13 @@ const isAdmin = (ctx: Context): boolean => {
 
 // Middleware global de autorización
 bot.use(async (ctx, next) => {
-  if (!isAdmin(ctx)) {
-    await ctx.reply('🚫 Acceso denegado. No tienes permisos para usar este bot.');
+  if (ctx.from && !isAdmin(ctx)) {
+    await ctx.reply(
+      `🚫 *ACCESO PRIVADO*\n\n` +
+      `Lo sentimos, este bot es de uso exclusivo y privado.\n\n` +
+      `Para solicitar acceso o adquirir una licencia, por favor comunícate vía Telegram con: *@Okmaya_888*`,
+      { parse_mode: 'Markdown' }
+    );
     return;
   }
   return next();
