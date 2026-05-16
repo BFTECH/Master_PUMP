@@ -663,7 +663,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   const masterW = await Wallet.findOne({ type: 'master' });
   if (!masterW) return ctx.reply('❌ Master Wallet no configurada.', mainMenu);
 
-  const isDryRun = !!project.dryRunEnabled;
+  const isDryRun = !!(project as any).dryRunEnabled;
   const statusMsg = await ctx.reply(`💥 Liquidando: ${progressBar(0, subs.length)}${isDryRun ? '\n*(Simulacro)*' : ''}`);
   let ok = 0, fail = 0;
 
