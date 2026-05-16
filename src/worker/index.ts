@@ -96,6 +96,11 @@ const walletSleepUntil = new Map<string, number>(); // cycle number to wake up
 const agentNextExecution = new Map<string, number>(); // timestamp for async scheduler
 let globalCycle = 0;
 
+// ─── CONCURRENCY CONTROL ──────────────────────────────────────────────────────
+let activeConcurrentSwaps = 0;
+const MAX_CONCURRENT_SWAPS = 15; // RPC burst storm protection
+
+
 // ─── ANTI-FINGERPRINT: RANDOMIZED SWAP ────────────────────────────────────────
 async function executeSwap(walletPK: string, tokenMint: string, amountSol: number, isBuy: boolean): Promise<{ success: boolean, estimatedCostSol?: number }> {
   try {
@@ -284,9 +289,26 @@ const schedulerLoop = async () => {
       
       // If it's time to execute and it's not currently running
       if (now >= nextExec) {
+        if (activeConcurrentSwaps >= MAX_CONCURRENT_SWAPS) {
+          // RPC Protection: Token Bucket / Semaphore logic
+          // If we hit the concurrency limit, we don't just wait, we jitter the retry 
+          // to prevent the "storm" from hitting all at once on the very next second.
+          const congestionDelay = randomBetween(1500, 4500);
+          agentNextExecution.set(walletId, now + congestionDelay);
+          continue; // Skip execution this tick
+        }
+
+        activeConcurrentSwaps++;
         agentNextExecution.set(walletId, Infinity); // Mark as running to avoid concurrent overlap
+        
         // Launch agent asynchronously (Desynchronization)
-        Promise.resolve().then(() => executeAgentTurn(wallet, project));
+        Promise.resolve().then(async () => {
+          try {
+            await executeAgentTurn(wallet, project);
+          } finally {
+            activeConcurrentSwaps--; // Release semaphore token
+          }
+        });
       }
     }
   } catch (err) {
