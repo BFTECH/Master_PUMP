@@ -7,6 +7,7 @@ import { connectDB } from '../utils/db';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import Project from '../models/Project';
 import type { WalletPersona } from '../models/Wallet';
+import { isDryRunActive } from '../utils/dryRun';
 
 dotenv.config();
 
@@ -15,7 +16,7 @@ const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
 const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
 
 connectDB();
-console.log('🚀 Token Worker v3.5 (Personas Engine) operativo');
+console.log('🚀 Token Worker v4.0.2 (Agent Edition) operativo');
 
 // ─── HELPERS ───────────────────────────────────────────────────────────────────
 function randomBetween(min: number, max: number): number {
@@ -102,7 +103,7 @@ const MAX_CONCURRENT_SWAPS = 15; // RPC burst storm protection
 
 
 // ─── ANTI-FINGERPRINT: RANDOMIZED SWAP ────────────────────────────────────────
-async function executeSwap(walletPK: string, tokenMint: string, amountSol: number, isBuy: boolean): Promise<{ success: boolean, estimatedCostSol?: number }> {
+async function executeSwap(walletPK: string, tokenMint: string, amountSol: number, isBuy: boolean): Promise<{ success: boolean, estimatedCostSol?: number, isDryRun?: boolean }> {
   try {
     const kp = Keypair.fromSecretKey(bs58.decode(walletPK));
     const inputMint = isBuy
@@ -150,6 +151,16 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
 
     const txBuf = Buffer.from(swap.swapTransaction, 'base64');
     const tx = Transaction.from(txBuf);
+
+    // ─── DRY-RUN INTERCEPTION ──────────────────────────────────────────────
+    if (isDryRunActive()) {
+      const simulatedFee = (5000 + priorityFee) / LAMPORTS_PER_SOL;
+      const outAmount = Number(quote.outAmount || 0);
+      console.log(`[DRY-RUN] 🧪 ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${simulatedFee.toFixed(6)} SOL | sim-out: ${outAmount}`);
+      return { success: true, estimatedCostSol: simulatedFee, isDryRun: true };
+    }
+    // ───────────────────────────────────────────────────────────
+
     tx.sign(kp);
     const sig = await rpc.sendRawTransaction(tx.serialize());
     await rpc.confirmTransaction(sig, 'confirmed');
@@ -285,7 +296,8 @@ const executeAgentTurn = async (wallet: any, project: any) => {
     const { success, estimatedCostSol } = await executeSwap(pk, project.tokenAddress, finalAmount, isBuy);
 
     if (success) {
-      await sendLog(`⚡ Microswap: ${isBuy ? '🟢 BUY' : '🔴 SELL'} ${finalAmount.toFixed(4)} SOL\n🎭 Persona: ${persona.toUpperCase()}\n💸 Fee Est: ~${estimatedCostSol?.toFixed(6)} SOL\n📬 \`${walletId.slice(0, 12)}...\``);
+      const dryLabel = isDryRunActive() ? '🧪 *[SIMULACRO]* ' : '';
+      await sendLog(`${dryLabel}⚡ Microswap: ${isBuy ? '🟢 BUY' : '🔴 SELL'} ${finalAmount.toFixed(4)} SOL\n🎭 Persona: ${persona.toUpperCase()}\n💸 Fee Est: ~${estimatedCostSol?.toFixed(6)} SOL\n📬 \`${walletId.slice(0, 12)}...\``);
     }
 
     // Persona-adjusted delay

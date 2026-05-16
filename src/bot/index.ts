@@ -8,6 +8,7 @@ import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import type { WalletPersona } from '../models/Wallet';
 import { encrypt } from '../utils/crypto';
+import { isDryRunActive, toggleDryRun } from '../utils/dryRun';
 
 // ─── GENERADOR DE PERSONAS ───────────────────────────────────────────────────
 function getRandomPersona(): WalletPersona {
@@ -83,7 +84,8 @@ const mainMenu = Markup.keyboard([
   ['🚨 Vender Todo', '📈 Auto-Monitoreo'],
   ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
   ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
-  ['💣 Wipe DB', '❓ Ayuda'],
+  ['💣 Wipe DB', '🧪 Modo Simulacro'],
+  ['❓ Ayuda'],
 ]).resize();
 
 connectDB();
@@ -314,6 +316,7 @@ async function buildDashboard(): Promise<string> {
     `⚡ Microtráfico: ${microStatus}\n` +
     `🔥 Burn Rate: ${burnRateStr}\n` +
     `📈 Monitoreo: ${monStatus}\n` +
+    `🧪 Simulacro: ${isDryRunActive() ? '🟡 ACTIVO (sin transacciones reales)' : '⚫ INACTIVO'}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🕐 _${new Date().toLocaleString('es-ES')}_`;
 }
@@ -601,7 +604,41 @@ bot.hears('💣 CONFIRMAR WIPE TOTAL', async (ctx) => {
   } catch { ctx.reply('❌ Error al hacer wipe.', mainMenu); }
 });
 
-// ─── AUTO-MONITOREO ──────────────────────────────────────────────────────────
+// ─── MODO SIMULACRO (DRY-RUN) ─────────────────────────────────────────────────
+bot.hears('🧪 Modo Simulacro', async (ctx) => {
+  const isActive = isDryRunActive();
+  const label = isActive
+    ? '🟡 SIMULACRO ACTIVO\n\nEl bot está ejecutando operaciones *simuladas* (sin transacciones reales).\n\n¿Deseas desactivarlo y volver al modo real?'
+    : '⚫ SIMULACRO INACTIVO\n\nActivar el modo Simulacro hará que el bot opere con datos reales de Mainnet (precios, rutas, personas, fatiga) pero *no firmará ni enviará ninguna transacción*.\n\nLos reportes aparecerán en el grupo con la etiqueta 🧪.';
+
+  ctx.reply(label, {
+    parse_mode: 'Markdown',
+    ...Markup.keyboard([
+      [isActive ? '✅ Desactivar Simulacro' : '🧪 Activar Simulacro'],
+      ['❌ Cancelar'],
+    ]).resize(),
+  });
+});
+
+bot.hears('🧪 Activar Simulacro', async (ctx) => {
+  toggleDryRun(); // sets to true
+  await logToGroup(`🧪 *MODO SIMULACRO ACTIVADO* por ${ctx.from?.first_name}\n⚠️ El worker NO enviará transacciones reales hasta que se desactive.`);
+  ctx.reply(
+    '🧪 *Modo Simulacro ACTIVADO*\n\nEl bot simulará operaciones de todos los agentes con datos reales de Mainnet.\n\nCada swap simulado aparecerá en el grupo con el prefijo 🧪.\n\n_Para desactivar, presiona el botón de Modo Simulacro nuevamente._',
+    { parse_mode: 'Markdown', ...mainMenu }
+  );
+});
+
+bot.hears('✅ Desactivar Simulacro', async (ctx) => {
+  toggleDryRun(); // sets to false
+  await logToGroup(`✅ *MODO SIMULACRO DESACTIVADO* por ${ctx.from?.first_name}\n🔴 El worker ahora opera en MAINNET REAL.`);
+  ctx.reply(
+    '✅ *Modo Simulacro DESACTIVADO*\n\n⚠️ El bot ahora opera en Mainnet real. Las transacciones *SÍ* se firman y envían a la red Solana.',
+    { parse_mode: 'Markdown', ...mainMenu }
+  );
+});
+
+// ─── AUTO-MONITOREO ───────────────────────────────────────────────────────────
 bot.hears('📈 Auto-Monitoreo', (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_intervalo_monitoreo' });
   ctx.reply(
