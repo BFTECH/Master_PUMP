@@ -8,7 +8,6 @@ import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import type { WalletPersona } from '../models/Wallet';
 import { encrypt } from '../utils/crypto';
-import { isDryRunActive, toggleDryRun } from '../utils/dryRun';
 
 // ─── GENERADOR DE PERSONAS ───────────────────────────────────────────────────
 function getRandomPersona(): WalletPersona {
@@ -273,29 +272,20 @@ async function buildDashboard(): Promise<string> {
   }
 
   // Wallet network status
-  const wallets = await Wallet.find({ type: 'sub' }).lean();
-  let withSol = 0, withToken = 0, inactive = 0;
-  for (const w of wallets) {
-    try {
-      const bal = await rpc.getBalance(new PublicKey(w.address));
-      if (bal > 0) withSol++; else inactive++;
-      if (project?.tokenAddress) {
-        const tas = await rpc.getTokenAccountsByOwner(new PublicKey(w.address), { programId: TOKEN_PROGRAM_ID });
-        if (tas.value.length > 0) withToken++;
-      }
-    } catch { inactive++; }
-  }
+  const walletsCount = await Wallet.countDocuments({ type: 'sub' });
+  const retiredCount = await Wallet.countDocuments({ type: 'sub', retired: true });
+  const activeCount = walletsCount - retiredCount;
 
   const microStatus = project?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
   const monStatus = project?.monitoringInterval ? `⏱️ Cada ${(project.monitoringInterval / 1000)}s` : '⛔ OFF';
 
   // ── Presupuesto Estimado ──
   let burnRateStr = '0.00 SOL/h';
-  if (project?.microtrafficEnabled && wallets.length > 0) {
+  if (project?.microtrafficEnabled && activeCount > 0) {
     const avgDelay = ((project.microtrafficDelayMin + project.microtrafficDelayMax) / 2);
-    // Assuming ~0.0025 SOL per swap (gas + priority) and ~85% of wallets active
+    // Assuming ~0.0025 SOL per swap (gas + priority) and ~85% of active wallets operating
     const swapsPerHourPerWallet = 3600 / avgDelay;
-    const estimatedSwapsPerHour = swapsPerHourPerWallet * (wallets.length * 0.85);
+    const estimatedSwapsPerHour = swapsPerHourPerWallet * (activeCount * 0.85);
     const estimatedBurn = estimatedSwapsPerHour * 0.0025;
     burnRateStr = `~${estimatedBurn.toFixed(3)} SOL/h`;
   }
@@ -309,14 +299,14 @@ async function buildDashboard(): Promise<string> {
     `💧 *Liquidez:* ${liq}\n` +
     `🔄 *Vol 24h:* ${vol}\n\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `🌐 *Estado de Red* (${wallets.length} wallets)\n` +
-    `  💰 Con SOL: ${withSol}\n` +
-    `  🪙 Con Token: ${withToken}\n` +
-    `  💤 Inactivas: ${inactive}\n\n` +
+    `🌐 *Estado de Red*\n` +
+    `  👛 Wallets Totales: ${walletsCount}\n` +
+    `  🟢 Activas: ${activeCount}\n` +
+    `  🪦 Jubiladas: ${retiredCount}\n\n` +
     `⚡ Microtráfico: ${microStatus}\n` +
     `🔥 Burn Rate: ${burnRateStr}\n` +
     `📈 Monitoreo: ${monStatus}\n` +
-    `🧪 Simulacro: ${isDryRunActive() ? '🟡 ACTIVO (sin transacciones reales)' : '⚫ INACTIVO'}\n` +
+    `🧪 Simulacro: ${project?.dryRunEnabled ? '🟡 ACTIVO (sin transacciones reales)' : '⚫ INACTIVO'}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🕐 _${new Date().toLocaleString('es-ES')}_`;
 }
@@ -606,7 +596,8 @@ bot.hears('💣 CONFIRMAR WIPE TOTAL', async (ctx) => {
 
 // ─── MODO SIMULACRO (DRY-RUN) ─────────────────────────────────────────────────
 bot.hears('🧪 Modo Simulacro', async (ctx) => {
-  const isActive = isDryRunActive();
+  const project = await Project.findOne({}) || await new Project().save();
+  const isActive = !!project.dryRunEnabled;
   const label = isActive
     ? '🟡 SIMULACRO ACTIVO\n\nEl bot está ejecutando operaciones *simuladas* (sin transacciones reales).\n\n¿Deseas desactivarlo y volver al modo real?'
     : '⚫ SIMULACRO INACTIVO\n\nActivar el modo Simulacro hará que el bot opere con datos reales de Mainnet (precios, rutas, personas, fatiga) pero *no firmará ni enviará ninguna transacción*.\n\nLos reportes aparecerán en el grupo con la etiqueta 🧪.';
@@ -621,7 +612,7 @@ bot.hears('🧪 Modo Simulacro', async (ctx) => {
 });
 
 bot.hears('🧪 Activar Simulacro', async (ctx) => {
-  toggleDryRun(); // sets to true
+  await Project.updateOne({}, { dryRunEnabled: true }, { upsert: true });
   await logToGroup(`🧪 *MODO SIMULACRO ACTIVADO* por ${ctx.from?.first_name}\n⚠️ El worker NO enviará transacciones reales hasta que se desactive.`);
   ctx.reply(
     '🧪 *Modo Simulacro ACTIVADO*\n\nEl bot simulará operaciones de todos los agentes con datos reales de Mainnet.\n\nCada swap simulado aparecerá en el grupo con el prefijo 🧪.\n\n_Para desactivar, presiona el botón de Modo Simulacro nuevamente._',
@@ -630,7 +621,7 @@ bot.hears('🧪 Activar Simulacro', async (ctx) => {
 });
 
 bot.hears('✅ Desactivar Simulacro', async (ctx) => {
-  toggleDryRun(); // sets to false
+  await Project.updateOne({}, { dryRunEnabled: false }, { upsert: true });
   await logToGroup(`✅ *MODO SIMULACRO DESACTIVADO* por ${ctx.from?.first_name}\n🔴 El worker ahora opera en MAINNET REAL.`);
   ctx.reply(
     '✅ *Modo Simulacro DESACTIVADO*\n\n⚠️ El bot ahora opera en Mainnet real. Las transacciones *SÍ* se firman y envían a la red Solana.',
