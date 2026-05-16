@@ -782,22 +782,30 @@ bot.on('message', async (ctx) => {
       resetState(userId);
       await ctx.reply(`⏳ Generando ${cantidad} wallet(s), por favor espera...`);
       try {
-        const creadas: string[] = [];
+        // Build all keypairs in memory first (fast, no DB yet)
+        const docs = [];
         for (let i = 0; i < cantidad; i++) {
           const keypair = Keypair.generate();
           const address = keypair.publicKey.toBase58();
           const privateKey = bs58.encode(keypair.secretKey);
           const persona = getRandomPersona();
-          await Wallet.create({ address, privateKey, type: 'sub', persona, label: `wallet-${Date.now()}-${i}` });
-          creadas.push(address);
+          docs.push({ address, privateKey, type: 'sub', persona, label: `wallet-${Date.now()}-${i}` });
         }
+
+        // Single bulk write — 100x faster than sequential creates
+        await Wallet.insertMany(docs, { ordered: false });
+
         await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n📂 Generó *${cantidad}* nuevas wallets secundarias.`);
-        let resumen = `✅ *${cantidad} Wallet(s) creada(s) exitosamente:*\n\n`;
-        creadas.forEach((addr, i) => {
-          resumen += `${i + 1}. \`${addr}\`\n`;
-        });
+
+        // Compact summary — no giant address list that overflows Telegram
+        const resumen =
+          `✅ *${cantidad} Wallet(s) creada(s) exitosamente*\n\n` +
+          `📦 Total en DB: ${await Wallet.countDocuments({ type: 'sub' })} wallets\n` +
+          `\n_Usa 👛 Ver wallets para consultar las direcciones._`;
+
         await ctx.reply(resumen, { parse_mode: 'Markdown', ...mainMenu });
-      } catch (error) {
+      } catch (error: any) {
+        console.error('Error creating wallets:', error?.message || error);
         await ctx.reply('❌ Error al crear las wallets. Intenta nuevamente.', mainMenu);
       }
       return;
