@@ -66,7 +66,7 @@ const mainMenu = Markup.keyboard([
   ['🚨 Vender Todo', '📈 Auto-Monitoreo'],
   ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
   ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
-  ['💣 Wipe DB'],
+  ['💣 Wipe DB', '❓ Ayuda'],
 ]).resize();
 
 connectDB();
@@ -134,6 +134,97 @@ bot.command('id', (ctx) => {
 bot.command('menu', (ctx) => {
   resetState(ctx.from!.id);
   ctx.reply('📋 Menú principal:', mainMenu);
+});
+
+// ─── SISTEMA DE AYUDA / INFO ──────────────────────────────────────────────────
+bot.hears('❓ Ayuda', (ctx) => {
+  ctx.reply(
+    '❓ *CENTRO DE AYUDA MASTER PUMP*\n\n' +
+    'Selecciona un módulo para ver detalles técnicos de su funcionamiento:',
+    {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('🛡️ Seguridad y Cifrado', 'help_security')],
+        [Markup.button.callback('🌳 Árbol de Fondeo (Stealth)', 'help_funding')],
+        [Markup.button.callback('⚡ Microtráfico (Volumen)', 'help_micro')],
+        [Markup.button.callback('🐋 Whale Alert y Monitor', 'help_monitor')],
+        [Markup.button.callback('🚨 Venta de Emergencia', 'help_emergency')],
+      ]),
+    }
+  );
+});
+
+bot.action('help_security', (ctx) => {
+  ctx.editMessageText(
+    '🛡️ *SEGURIDAD Y CIFRADO*\n\n' +
+    '• *AES-256-CTR:* Todas las llaves privadas se cifran antes de tocar la base de datos.\n' +
+    '• *IV Único:* Cada wallet tiene un vector de inicialización distinto para evitar patrones en el cifrado.\n' +
+    '• *Lazy Migration:* El sistema detecta llaves antiguas y las cifra automáticamente al usarlas.\n' +
+    '• *No-Custodial:* El bot solo almacena las llaves cifradas con tu `DB_ENCRYPTION_KEY`.',
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
+  );
+});
+
+bot.action('help_funding', (ctx) => {
+  ctx.editMessageText(
+    '🌳 *ÁRBOL DE FONDEO (STEALTH)*\n\n' +
+    'Evita que herramientas como Bubblemaps vinculen tus wallets a la Master Wallet.\n\n' +
+    '• *Fase 1:* Master envía fondos a Nodos Intermedios (1 nodo por cada 10 wallets).\n' +
+    '• *Fase 2:* Los Nodos distribuyen a las wallets de trading finales.\n' +
+    '• *Jitter:* Retrasos aleatorios de 1-3s para que las transacciones no caigan en el mismo bloque.\n' +
+    '• *Refund:* Proceso inverso (Subs -> Nodos -> Master) para mantener el anonimato.',
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
+  );
+});
+
+bot.action('help_micro', (ctx) => {
+  ctx.editMessageText(
+    '⚡ *MICROTRÁFICO (VOLUMEN)*\n\n' +
+    'Simulación de actividad humana para inflar métricas de forma orgánica.\n\n' +
+    '• *Anti-Bubble:* Nunca usa la misma wallet dos veces seguidas.\n' +
+    '• *Monto Jitter:* Varía los montos un ±30% sobre tu configuración.\n' +
+    '• *Ratios:* 60% compras / 40% ventas para mantener presión de compra.\n' +
+    '• *Jupiter V6:* Usa el mejor agregador para evitar slippage alto.',
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
+  );
+});
+
+bot.action('help_monitor', (ctx) => {
+  ctx.editMessageText(
+    '🐋 *MONITOREO Y WHALES*\n\n' +
+    '• *Dashboard:* Precio, Market Cap y Liquidez en tiempo real vía DexScreener.\n' +
+    '• *Whale Alert:* Notifica si una billetera externa acumula >1% del supply.\n' +
+    '• *Estado de Red:* Resumen de cuántas wallets tienen SOL y cuántas tokens.\n' +
+    '• *Auditoría:* Todos los movimientos críticos se reportan al grupo de socios.',
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
+  );
+});
+
+bot.action('help_emergency', (ctx) => {
+  ctx.editMessageText(
+    '🚨 *VENTA DE EMERGENCIA / SWEEP*\n\n' +
+    '• *Liquidación:* Vende el 100% de los tokens en todas las sub-wallets en segundos.\n' +
+    '• *Sweep total:* Recupera el SOL sobrante de todas las wallets secundarias.\n' +
+    '• *Rent Recovery:* Al hacer el sweep, el bot cierra las cuentas de token para recuperar la renta de Solana (~0.002 SOL por wallet).',
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
+  );
+});
+
+bot.action('help_main', (ctx) => {
+  ctx.editMessageText(
+    '❓ *CENTRO DE AYUDA MASTER PUMP*\n\n' +
+    'Selecciona un módulo para ver detalles técnicos de su funcionamiento:',
+    {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('🛡️ Seguridad y Cifrado', 'help_security')],
+        [Markup.button.callback('🌳 Árbol de Fondeo (Stealth)', 'help_funding')],
+        [Markup.button.callback('⚡ Microtráfico (Volumen)', 'help_micro')],
+        [Markup.button.callback('🐋 Whale Alert y Monitor', 'help_monitor')],
+        [Markup.button.callback('🚨 Venta de Emergencia', 'help_emergency')],
+      ]),
+    }
+  );
 });
 
 // ─── DASHBOARD ────────────────────────────────────────────────────────────────
