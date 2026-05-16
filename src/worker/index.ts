@@ -112,16 +112,19 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
       ? tokenMint
       : 'So11111111111111111111111111111111111111112';
 
-    let amount: string;
+    let finalAmountRaw: string;
     if (isBuy) {
-      amount = Math.floor(amountSol * LAMPORTS_PER_SOL).toString();
+      finalAmountRaw = Math.floor(amountSol * LAMPORTS_PER_SOL).toString();
     } else {
-      // Sell: get token balance
-      const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
-      if (tokAccts.value.length === 0) return { success: false };
-      const bal = await rpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
-      if (!bal.value.amount || bal.value.amount === '0') return { success: false };
-      amount = bal.value.amount;
+      if (isDryRun) {
+        finalAmountRaw = Math.floor(amountSol * LAMPORTS_PER_SOL).toString();
+      } else {
+        const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
+        if (!tokAccts.value.length) return { success: false };
+        const bal = await rpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
+        if (!bal.value.amount || bal.value.amount === '0') return { success: false };
+        finalAmountRaw = bal.value.amount;
+      }
     }
 
     // Anti-fingerprint: randomize slippage between 100-350 bps per swap (normal traffic)
@@ -131,9 +134,18 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
     const priorityFee = Math.floor(randomBetween(1000, 5000));
     const estimatedCostSol = (5000 + priorityFee) / LAMPORTS_PER_SOL;
 
-    const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amount}&slippageBps=${slippageBps}`);
+    const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${finalAmountRaw}&slippageBps=${slippageBps}`);
     const quote = await quoteR.json();
     if (!quote || quote.error) return { success: false };
+
+    // ─── DRY-RUN INTERCEPTION (Optimized) ──────────────────────────────────
+    if (isDryRun) {
+      const simulatedFee = (5000 + priorityFee) / LAMPORTS_PER_SOL;
+      const outAmount = Number(quote.outAmount || 0) / (isBuy ? 1 : LAMPORTS_PER_SOL);
+      console.log(`[DRY-RUN] 🧪 ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${simulatedFee.toFixed(6)} SOL | sim-out: ${outAmount}`);
+      return { success: true, estimatedCostSol: simulatedFee, isDryRun: true };
+    }
+    // ───────────────────────────────────────────────────────────
 
     const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
       method: 'POST',
@@ -150,15 +162,6 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
 
     const txBuf = Buffer.from(swap.swapTransaction, 'base64');
     const tx = Transaction.from(txBuf);
-
-    // ─── DRY-RUN INTERCEPTION ──────────────────────────────────────────────
-    if (isDryRun) {
-      const simulatedFee = (5000 + priorityFee) / LAMPORTS_PER_SOL;
-      const outAmount = Number(quote.outAmount || 0);
-      console.log(`[DRY-RUN] 🧪 ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${simulatedFee.toFixed(6)} SOL | sim-out: ${outAmount}`);
-      return { success: true, estimatedCostSol: simulatedFee, isDryRun: true };
-    }
-    // ───────────────────────────────────────────────────────────
 
     tx.sign(kp);
     const sig = await rpc.sendRawTransaction(tx.serialize());
@@ -319,7 +322,14 @@ const schedulerLoop = async () => {
 
     for (const wallet of wallets) {
       const walletId = wallet.address;
-      const nextExec = agentNextExecution.get(walletId) || 0;
+      let nextExec = agentNextExecution.get(walletId);
+
+      if (nextExec === undefined) {
+        // [STAGGERED STARTUP] 
+        const staggerDelay = randomBetween(1000, project.microtrafficDelayMax * 1000);
+        nextExec = Date.now() + staggerDelay;
+        agentNextExecution.set(walletId, nextExec);
+      }
       
       // If it's time to execute and it's not currently running
       if (now >= nextExec) {
