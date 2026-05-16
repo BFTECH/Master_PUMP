@@ -149,6 +149,7 @@ bot.hears('❓ Ayuda', (ctx) => {
         [Markup.button.callback('⚡ Microtráfico (Volumen)', 'help_micro')],
         [Markup.button.callback('🐋 Whale Alert y Monitor', 'help_monitor')],
         [Markup.button.callback('🚨 Venta de Emergencia', 'help_emergency')],
+        [Markup.button.callback('🔄 Refund vs 🚨 Venta', 'help_refund_vs_sell')],
       ]),
     }
   );
@@ -210,6 +211,17 @@ bot.action('help_emergency', (ctx) => {
   );
 });
 
+bot.action('help_refund_vs_sell', (ctx) => {
+  ctx.editMessageText(
+    '🔄 *REFUND MASTER vs 🚨 VENDER TODO*\n\n' +
+    'Es importante entender que actúan sobre activos distintos:\n\n' +
+    '• *🚨 Vender Todo:* Actúa sobre los **TOKENS**. Convierte tus tokens del proyecto a SOL usando el agregador de Jupiter. Se usa para salir del mercado o en emergencias.\n\n' +
+    '• *🔄 Refund Master:* Actúa sobre el **SOL**. Recoge el balance de SOL de todas las wallets (incluyendo lo obtenido tras vender) y lo consolida en la Master Wallet.\n\n' +
+    '💡 *Flujo ideal:* Primero ejecutas Vender Todo y luego Refund Master.',
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
+  );
+});
+
 bot.action('help_main', (ctx) => {
   ctx.editMessageText(
     '❓ *CENTRO DE AYUDA MASTER PUMP*\n\n' +
@@ -222,6 +234,7 @@ bot.action('help_main', (ctx) => {
         [Markup.button.callback('⚡ Microtráfico (Volumen)', 'help_micro')],
         [Markup.button.callback('🐋 Whale Alert y Monitor', 'help_monitor')],
         [Markup.button.callback('🚨 Venta de Emergencia', 'help_emergency')],
+        [Markup.button.callback('🔄 Refund vs 🚨 Venta', 'help_refund_vs_sell')],
       ]),
     }
   );
