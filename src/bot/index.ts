@@ -89,18 +89,17 @@ const mainMenu = Markup.keyboard([
 
 connectDB();
 
-// ─── CONFIGURACIÓN DE DESCRIPCIÓN OFICIAL ────────────────────────────────────
 const botDescription = `🚀 Master Pump Bot v4.0 (Autonomous Agent Edition)
 
-Motor de simulación de mercado y volumen para Solana.
+Motor de pumpeo para Solana.
 
-Mejoras v4.0:
 🤖 Agent Scheduler: Ejecución paralela asíncrona.
 🎭 Persona Drift: Comportamiento mutante anti-heurísticas.
 💰 Cost Tracking: Estimación en tiempo real.
 🌳 Árbol Fondeo: Oculta trazabilidad estructural.
 🛡️ Criptografía: Cifrado AES-256-GCM.
-🚨 Panic Sell: Salida de emergencia prioritaria.`;
+🚨 Panic Sell: Salida de emergencia prioritaria.
+👤 Propietario: @okmaya_888`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
 bot.telegram.setMyDescription(botDescription, 'es').catch(err => console.error('Error setMyDescription es:', err));
