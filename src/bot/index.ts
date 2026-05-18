@@ -33,6 +33,8 @@ const isAdmin = (ctx: Context): boolean => {
   return !!userId && ADMIN_IDS.includes(userId);
 };
 
+const inviteLinkCache = new Map<number, { url: string, expiry: number }>();
+
 // Middleware global de autorización
 bot.use(async (ctx, next) => {
   if (!ctx.from) return;
@@ -56,15 +58,69 @@ bot.use(async (ctx, next) => {
   }
 
   if (!isAuthorized) {
-    await ctx.reply(
-      `🚫 *ACCESO PRIVADO*\n\n` +
-      `Lo sentimos, este bot es de uso exclusivo para los miembros del grupo de socios.\n\n` +
-      `Para solicitar acceso o adquirir una licencia, por favor comunícate vía Telegram con: *@okmaya_888*`,
-      { parse_mode: 'Markdown' }
-    );
+    if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
+      await ctx.answerCbQuery('⏳ Aún no has sido aprobado en el grupo o no te has unido.', { show_alert: true });
+      return;
+    }
+
+    let inviteUrl = '';
+    if (logGroupId) {
+      const cached = inviteLinkCache.get(userId);
+      if (cached && cached.expiry > Date.now()) {
+        inviteUrl = cached.url;
+      } else {
+        try {
+          // Attempt to create a join request link
+          const invite = await ctx.telegram.createChatInviteLink(logGroupId, { 
+            creates_join_request: true,
+            name: `Auth: ${ctx.from.first_name}`
+          });
+          inviteUrl = invite.invite_link;
+          inviteLinkCache.set(userId, { url: inviteUrl, expiry: Date.now() + 1000 * 60 * 60 * 24 }); // Cache for 24h
+        } catch (e) {
+          // Fallback if bot lacks permissions
+        }
+      }
+    }
+
+    if (inviteUrl) {
+      await ctx.reply(
+        `🚫 <b>ACCESO PRIVADO</b>\n\n` +
+        `Este sistema es de uso exclusivo para socios.\n\n` +
+        `Paso 1: Solicita acceso al grupo privado.\n` +
+        `Paso 2: Espera a que un administrador te apruebe.\n` +
+        `Paso 3: Toca el botón para validar tu acceso.`,
+        { 
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔗 Solicitar acceso al Grupo', url: inviteUrl }],
+              [{ text: '✅ Ya me uní, validar mi acceso', callback_data: 'validate_access' }]
+            ]
+          }
+        }
+      );
+    } else {
+      await ctx.reply(
+        `🚫 *ACCESO PRIVADO*\n\n` +
+        `Lo sentimos, este bot es de uso exclusivo para los miembros del grupo de socios.\n\n` +
+        `Para solicitar acceso o adquirir una licencia, por favor comunícate vía Telegram con: *@okmaya_888*`,
+        { parse_mode: 'Markdown' }
+      );
+    }
     return;
   }
   return next();
+});
+
+bot.action('validate_access', async (ctx) => {
+  await ctx.deleteMessage().catch(() => {});
+  const welcomeMsg = `🚀 *Master Pump Bot v4.0*\n\n` +
+    `Bienvenido, *${ctx.from?.first_name}*.\n\n` +
+    `Tu acceso ha sido validado exitosamente.\n\n` +
+    `Utiliza el menú inferior para gestionar la orquestación.`;
+
+  ctx.reply(welcomeMsg, { parse_mode: 'Markdown', ...mainMenu });
 });
 
 // ─── ESTADO DE CONVERSACIÓN POR USUARIO ──────────────────────────────────────
