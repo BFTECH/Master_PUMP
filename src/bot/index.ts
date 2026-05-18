@@ -35,11 +35,31 @@ const isAdmin = (ctx: Context): boolean => {
 
 // Middleware global de autorización
 bot.use(async (ctx, next) => {
-  if (ctx.from && !isAdmin(ctx)) {
+  if (!ctx.from) return;
+  const userId = ctx.from.id;
+  
+  // 1. Check if user is in hardcoded admins list
+  let isAuthorized = ADMIN_IDS.includes(userId);
+
+  // 2. Check if user is in the monitoring group (socios)
+  const logGroupId = process.env.LOG_GROUP_ID;
+  if (!isAuthorized && logGroupId) {
+    try {
+      const member = await ctx.telegram.getChatMember(logGroupId, userId);
+      // Valid statuses for an active member
+      if (['member', 'administrator', 'creator', 'restricted'].includes(member.status)) {
+        isAuthorized = true;
+      }
+    } catch (err) {
+      // User is not in the group or bot is not in the group
+    }
+  }
+
+  if (!isAuthorized) {
     await ctx.reply(
       `🚫 *ACCESO PRIVADO*\n\n` +
-      `Lo sentimos, este bot es de uso exclusivo y privado.\n\n` +
-      `Para solicitar acceso o adquirir una licencia, por favor comunícate vía Telegram con: *@Okmaya_888*`,
+      `Lo sentimos, este bot es de uso exclusivo para los miembros del grupo de socios.\n\n` +
+      `Para solicitar acceso o adquirir una licencia, por favor comunícate vía Telegram con: *@okmaya_888*`,
       { parse_mode: 'Markdown' }
     );
     return;
