@@ -179,9 +179,9 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
     console.log(`[SWAP] ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${estimatedCostSol.toFixed(6)} SOL | sig: ${sig}`);
     return { success: true, estimatedCostSol };
   } catch (err: any) {
-    // Register 429s for the health monitor dashboard
+    // Register 429s in MongoDB so both bot and worker share the same counter
     if (String(err?.message || err).includes('429')) {
-      register429Error();
+      register429Error().catch(() => {}); // async, fire and forget
     }
     console.error('[SWAP FAILED — no retry (human behavior)]', err);
     return { success: false };

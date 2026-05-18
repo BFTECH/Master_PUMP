@@ -8,7 +8,7 @@ import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import type { WalletPersona } from '../models/Wallet';
 import { encrypt } from '../utils/crypto';
-import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling, getDelayRecommendation } from '../utils/rpcHealth';
 
 // ─── GENERADOR DE PERSONAS ───────────────────────────────────────────────────
 function getRandomPersona(): WalletPersona {
@@ -262,54 +262,63 @@ function latencyBar(ms: number | null): string {
 async function buildHealthPanel(): Promise<string> {
   const pub     = getPublicRpcStatus();
   const hel     = getHeliusRpcStatus();
-  const err429  = getErrors429Last60s();
+  const err429  = await getErrors429Last60s();   // ← lee de MongoDB (compartido con worker)
   const credits = await getHeliusCredits();
+  const rec     = getDelayRecommendation(err429, pub.latencyMs);
 
-  // Si aún no hubo primer chequeo, mostramos mensaje esperando
+  // Si aún no hubo primer chequeo
   const neverChecked = pub.lastChecked.getTime() === 0;
   const secsSince = neverChecked
     ? null
     : Math.round((Date.now() - pub.lastChecked.getTime()) / 1000);
 
-  // Formatear créditos con color semántico
+  // Créditos Helius
   let creditsLine: string;
   if (credits.remaining === null) {
-    creditsLine = `💳 Créditos: \`calculando...\``;
+    creditsLine = `💳 Créditos: \`sin datos\``;
   } else if (credits.remaining < 50000) {
     creditsLine = `💳 Créditos: \`${credits.remaining.toLocaleString()}\` ⚠️ BAJOS`;
   } else {
     creditsLine = `💳 Créditos: \`${credits.remaining.toLocaleString()}\` ✅`;
   }
-
   const usedLine = credits.used !== null
-    ? `📊 Usados: \`${credits.used.toLocaleString()}\` / ciclo actual`
+    ? `\n  📊 Usados: \`${credits.used.toLocaleString()}\` en este ciclo`
     : '';
 
-  const alertLine = err429 > 5
-    ? `\n🚨 *¡SOBRECARGA!* ${err429} errores 429 en los últimos 60s`
-    : err429 > 0
-    ? `\n⚠️ ${err429} error(es) 429 en los últimos 60s`
-    : `\n✅ Sin errores 429 recientes`;
+  // Errores 429 + recomendación concreta
+  let err429Block: string;
+  if (err429 === 0) {
+    err429Block =
+      `*📊 Errores de Sobrecarga*\n` +
+      `  ✅ Sin errores 429 recientes\n` +
+      `  ${rec.label}\n` +
+      `  ⏱️ Delay óptimo actual: \`${rec.minSec}s – ${rec.maxSec}s\``;
+  } else {
+    const bar = err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥';
+    err429Block =
+      `*📊 Errores de Sobrecarga*\n` +
+      `  ${bar} *${err429}* errores 429 en los últimos 60s\n` +
+      `  ${rec.label}\n\n` +
+      `  ⚠️ *Ajusta el delay a:*\n` +
+      `  ⏱️ Mínimo: \`${rec.minSec}s\` — Máximo: \`${rec.maxSec}s\`\n` +
+      `  _(Dashboard → ⚙️ Microtráfico → Delay)_`;
+  }
 
   const timeFooter = neverChecked
-    ? `🕐 _Realizando primer chequeo..._`
+    ? `🕐 _Primer chequeo en progreso..._`
     : `🕐 _Actualizado hace ${secsSince}s_`;
 
   return (
     `🩺 *ESTADO DEL SISTEMA*\n` +
     `${'━'.repeat(26)}\n\n` +
     `*🌐 RPC Público (Solana)*\n` +
-    `  ${statusEmoji(pub.status)} Estado: *${pub.status.toUpperCase()}*\n` +
-    `  ${latencyBar(pub.latencyMs)}${pub.latencyMs !== null ? ` (${pub.latencyMs}ms)` : ''}\n` +
-    `  📦 Bloque: \`${pub.blockHeight ?? 'esperando...'}\`\n\n` +
+    `  ${statusEmoji(pub.status)} ${pub.status.toUpperCase()} | ${latencyBar(pub.latencyMs)}${pub.latencyMs !== null ? ` (${pub.latencyMs}ms)` : ''}\n` +
+    `  📦 Bloque: \`${pub.blockHeight?.toLocaleString() ?? 'esperando...'}\`\n\n` +
     `*🔑 RPC Emergencia (Helius)*\n` +
-    `  ${statusEmoji(hel.status)} Estado: *${hel.status.toUpperCase()}*\n` +
-    `  ${latencyBar(hel.latencyMs)}${hel.latencyMs !== null ? ` (${hel.latencyMs}ms)` : ''}\n` +
-    `  📦 Bloque: \`${hel.blockHeight ?? 'esperando...'}\`\n` +
-    `  ${creditsLine}\n` +
-    `  ${usedLine}\n\n` +
-    `*📊 Errores de Sobrecarga*` +
-    alertLine + `\n\n` +
+    `  ${statusEmoji(hel.status)} ${hel.status.toUpperCase()} | ${latencyBar(hel.latencyMs)}${hel.latencyMs !== null ? ` (${hel.latencyMs}ms)` : ''}\n` +
+    `  📦 Bloque: \`${hel.blockHeight?.toLocaleString() ?? 'esperando...'}\`\n` +
+    `  ${creditsLine}${usedLine}\n\n` +
+    err429Block + `\n\n` +
     timeFooter
   );
 }
