@@ -71,27 +71,32 @@ export async function getErrors429Last60s(): Promise<number> {
 }
 
 // ─── DELAY RECOMMENDATION ENGINE ─────────────────────────────────────────────
+// Ranges MUST match the exact presets available in the bot dashboard.
 export function getDelayRecommendation(err429Count: number, latencyMs: number | null): {
   label: string;
+  buttonLabel: string; // Exact button name visible in dashboard
   minSec: number;
   maxSec: number;
   severity: 'ok' | 'warn' | 'critical';
 } {
-  // Slow RPC + no 429s yet: preemptive increase
+  // RPC lento sin errores aún: prevención
   if (latencyMs !== null && latencyMs > 2000 && err429Count === 0) {
-    return { label: '🐢 RPC lento — aumenta como precaución', minSec: 120, maxSec: 300, severity: 'warn' };
+    return { label: '🐢 RPC lento, ajusta como precaución', buttonLabel: '⏱️ 120-300s (Seguro)', minSec: 120, maxSec: 300, severity: 'warn' };
   }
+  // 0 errores: operación normal
   if (err429Count === 0) {
-    return { label: '✅ Operando dentro de los límites', minSec: 60, maxSec: 120, severity: 'ok' };
+    return { label: '✅ Dentro del límite — delay actual es óptimo', buttonLabel: '⏱️ 60-120s (RPC Público)', minSec: 60, maxSec: 120, severity: 'ok' };
   }
+  // 1–3: presión leve
   if (err429Count <= 3) {
-    return { label: '⚠️ Presión leve — ajuste moderado recomendado', minSec: 120, maxSec: 300, severity: 'warn' };
+    return { label: '⚠️ Presión leve — sube al preset Seguro', buttonLabel: '⏱️ 120-300s (Seguro)', minSec: 120, maxSec: 300, severity: 'warn' };
   }
+  // 4–8: presión alta
   if (err429Count <= 8) {
-    return { label: '🚨 Presión alta — aumenta el delay urgente', minSec: 300, maxSec: 600, severity: 'critical' };
+    return { label: '🚨 Sobrecarga — usa el preset Sobrecarga', buttonLabel: '⏱️ 300-600s (Sobrecarga)', minSec: 300, maxSec: 600, severity: 'critical' };
   }
-  // 9+
-  return { label: '🔴 SOBRECARGA CRÍTICA — pausa o sube al máximo', minSec: 600, maxSec: 800, severity: 'critical' };
+  // 9+: crítico
+  return { label: '🔴 CRÍTICO — usa el preset de emergencia máximo', buttonLabel: '⏱️ 600-800s (Crítico)', minSec: 600, maxSec: 800, severity: 'critical' };
 }
 
 // ─── HELIUS CREDITS ───────────────────────────────────────────────────────────
@@ -125,21 +130,21 @@ export async function getHeliusCredits(): Promise<{ remaining: number | null; us
         continue;
       }
       const data = await res.json() as Record<string, unknown>;
-      console.log('[HEALTH] Helius usage API response:', JSON.stringify(data));
+      console.log('[HEALTH] Helius credits raw response:', JSON.stringify(data));
 
       // Cover all known field names across Helius API versions
       const remaining =
-        (data.remainingCredits as number) ??
-        (data.remaining_credits as number) ??
-        (data.creditsRemaining as number) ??
-        (data.credits_remaining as number) ??
+        (typeof data.remainingCredits === 'number' ? data.remainingCredits : null) ??
+        (typeof data.remaining_credits === 'number' ? data.remaining_credits : null) ??
+        (typeof data.creditsRemaining === 'number' ? data.creditsRemaining : null) ??
+        (typeof data.credits_remaining === 'number' ? data.credits_remaining : null) ??
         (typeof data.remaining === 'number' ? data.remaining : null) ??
         null;
       const used =
-        (data.usedCredits as number) ??
-        (data.used_credits as number) ??
-        (data.creditsUsed as number) ??
-        (data.credits_used as number) ??
+        (typeof data.usedCredits === 'number' ? data.usedCredits : null) ??
+        (typeof data.used_credits === 'number' ? data.used_credits : null) ??
+        (typeof data.creditsUsed === 'number' ? data.creditsUsed : null) ??
+        (typeof data.credits_used === 'number' ? data.credits_used : null) ??
         (typeof data.used === 'number' ? data.used : null) ??
         null;
 

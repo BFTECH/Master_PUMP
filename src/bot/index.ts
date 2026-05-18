@@ -285,23 +285,23 @@ async function buildHealthPanel(): Promise<string> {
     ? `\n  📊 Usados: \`${credits.used.toLocaleString()}\` en este ciclo`
     : '';
 
-  // Errores 429 + recomendación concreta
+  // Errores 429 + recomendación coherente con los botones del dashboard
   let err429Block: string;
   if (err429 === 0) {
     err429Block =
       `*📊 Errores de Sobrecarga*\n` +
       `  ✅ Sin errores 429 recientes\n` +
       `  ${rec.label}\n` +
-      `  ⏱️ Delay óptimo actual: \`${rec.minSec}s – ${rec.maxSec}s\``;
+      `  ⏱️ Delay actual: \`${rec.minSec}s – ${rec.maxSec}s\` _(óptimo)_`;
   } else {
     const bar = err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥';
     err429Block =
       `*📊 Errores de Sobrecarga*\n` +
       `  ${bar} *${err429}* errores 429 en los últimos 60s\n` +
       `  ${rec.label}\n\n` +
-      `  ⚠️ *Ajusta el delay a:*\n` +
-      `  ⏱️ Mínimo: \`${rec.minSec}s\` — Máximo: \`${rec.maxSec}s\`\n` +
-      `  _(Dashboard → ⚙️ Microtráfico → Delay)_`;
+      `  🔧 *Selecciona este preset en el Dashboard:*\n` +
+      `  \`${rec.buttonLabel}\`\n` +
+      `  _(⚡ Microtráfico → /dashboard → el botón de arriba)_`;
   }
 
   const timeFooter = neverChecked
@@ -553,6 +553,7 @@ bot.action('config_micro', async (ctx) => {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
         [Markup.button.callback('⏱️ 60-120s (RPC Público)', 'set_delay_60_120'), Markup.button.callback('⏱️ 120-300s (Seguro)', 'set_delay_120_300')],
+        [Markup.button.callback('⏱️ 300-600s (Sobrecarga)', 'set_delay_300_600'), Markup.button.callback('⏱️ 600-800s (Crítico)', 'set_delay_600_800')],
         [Markup.button.callback('⏱️ 30-90s (RPC Privado)', 'set_delay_30_90'), Markup.button.callback('⏱️ 10-30s (RPC Premium)', 'set_delay_10_30')],
         [Markup.button.callback('💰 0.001-0.005', 'set_range_1_5'), Markup.button.callback('💰 0.005-0.01', 'set_range_5_10')],
         [Markup.button.callback('💰 0.01-0.05', 'set_range_10_50'), Markup.button.callback('💰 0.05-0.1', 'set_range_50_100')],
