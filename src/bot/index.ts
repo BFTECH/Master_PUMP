@@ -772,95 +772,98 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   const statusMsg = await ctx.reply(`💥 Liquidando: ${progressBar(0, subs.length)}${isDryRun ? '\n*(Simulacro)*' : ''}`);
   let ok = 0, fail = 0;
 
-  // ── RPC-safe: 5 wallets por chunk, 3s entre chunks (compatible con nodo público) ──
-  const chunkSize = 5;
-  for (let i = 0; i < subs.length; i += chunkSize) {
-    const chunk = subs.slice(i, i + chunkSize);
-    
-    // Procesamos SECUENCIALMENTE dentro del chunk para no saturar el RPC
-    for (const wallet of chunk) {
-      try {
-        const pk = decryptWalletKey(wallet.privateKey);
-        const kp = Keypair.fromSecretKey(bs58.decode(pk));
-        
-        let tokenBalance = '0';
-        if (isDryRun) {
-          tokenBalance = '1000000000'; // 1000 tokens for simulation
-        } else {
-          const tokAccts = await panicRpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
-          if (!tokAccts.value.length) { fail++; continue; }
-          const balance = await panicRpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
-          if (!balance.value.uiAmount || balance.value.uiAmount <= 0) { fail++; continue; }
-          tokenBalance = balance.value.amount;
-        }
-
-        let sold = false;
-        const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% escalating for panic exit
-        
-        for (const slip of slippages) {
-          try {
-            const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${tokenBalance}&slippageBps=${slip}`);
-            const quote = await quoteR.json();
-            if (!quote || quote.error) continue;
-
-            if (isDryRun) {
-              sold = true;
-              ok++;
-              break;
-            }
-
-            const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
-              method: 'POST', 
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ 
-                quoteResponse: quote, 
-                userPublicKey: kp.publicKey.toBase58(), 
-                wrapAndUnwrapSol: true,
-                prioritizationFeeLamports: 50000 // Force high priority for emergency
-              }),
-            });
-            const swap = await swapR.json();
-            if (swap.swapTransaction) {
-              const txBuf = Buffer.from(swap.swapTransaction, 'base64');
-              const tx = Transaction.from(txBuf);
-              tx.sign(kp);
-              const sig = await panicRpc.sendRawTransaction(tx.serialize());
-              await panicRpc.confirmTransaction(sig, 'confirmed');
-              ok++;
-              sold = true;
-              break; 
-            }
-          } catch (e) {
-            console.error(`Retry exit failed with slippage ${slip}:`, e);
+  // ── DESACOPLAMOS EL BUCLE PARA EVITAR EL TIMEOUT DE 90s DE TELEGRAF ──
+  (async () => {
+    // ── RPC-safe: 5 wallets por chunk, 3s entre chunks (compatible con nodo público) ──
+    const chunkSize = 5;
+    for (let i = 0; i < subs.length; i += chunkSize) {
+      const chunk = subs.slice(i, i + chunkSize);
+      
+      // Procesamos SECUENCIALMENTE dentro del chunk para no saturar el RPC
+      for (const wallet of chunk) {
+        try {
+          const pk = decryptWalletKey(wallet.privateKey);
+          const kp = Keypair.fromSecretKey(bs58.decode(pk));
+          
+          let tokenBalance = '0';
+          if (isDryRun) {
+            tokenBalance = '1000000000'; // 1000 tokens for simulation
+          } else {
+            const tokAccts = await panicRpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
+            if (!tokAccts.value.length) { fail++; continue; }
+            const balance = await panicRpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
+            if (!balance.value.uiAmount || balance.value.uiAmount <= 0) { fail++; continue; }
+            tokenBalance = balance.value.amount;
           }
-        }
-        if (!sold && !isDryRun) fail++;
 
-        // 800ms jitter entre wallets del mismo chunk (RPC público)
-        await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
-      } catch { fail++; }
+          let sold = false;
+          const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% escalating for panic exit
+          
+          for (const slip of slippages) {
+            try {
+              const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${tokenBalance}&slippageBps=${slip}`);
+              const quote = await quoteR.json();
+              if (!quote || quote.error) continue;
+
+              if (isDryRun) {
+                sold = true;
+                ok++;
+                break;
+              }
+
+              const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
+                method: 'POST', 
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                  quoteResponse: quote, 
+                  userPublicKey: kp.publicKey.toBase58(), 
+                  wrapAndUnwrapSol: true,
+                  prioritizationFeeLamports: 50000 // Force high priority for emergency
+                }),
+              });
+              const swap = await swapR.json();
+              if (swap.swapTransaction) {
+                const txBuf = Buffer.from(swap.swapTransaction, 'base64');
+                const tx = Transaction.from(txBuf);
+                tx.sign(kp);
+                const sig = await panicRpc.sendRawTransaction(tx.serialize());
+                await panicRpc.confirmTransaction(sig, 'confirmed');
+                ok++;
+                sold = true;
+                break; 
+              }
+            } catch (e) {
+              console.error(`Retry exit failed with slippage ${slip}:`, e);
+            }
+          }
+          if (!sold && !isDryRun) fail++;
+
+          // 800ms jitter entre wallets del mismo chunk (RPC público)
+          await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
+        } catch { fail++; }
+      }
+
+      // Update progress message moderately to prevent Telegram 429 errors
+      if (i % 20 === 0 || i + chunkSize >= subs.length) {
+        bot.telegram.editMessageText(
+          ctx.chat!.id, 
+          statusMsg.message_id, 
+          undefined, 
+          `💥 Liquidando: ${progressBar(Math.min(i + chunkSize, subs.length), subs.length)}\n✅ ${ok} | ❌ ${fail}${isDryRun ? '\n🧪 (Modo Simulacro Activo)' : ''}`
+        ).catch(() => {}); // Fire and forget, don't await to avoid blocking if Telegram 429s
+      }
+
+      // 3s de pausa entre chunks para proteger nodo RPC
+      if (i + chunkSize < subs.length) {
+        await new Promise(r => setTimeout(r, 3000));
+      }
     }
 
-    // Update progress message every chunk
-    try { 
-      await bot.telegram.editMessageText(
-        ctx.chat!.id, 
-        statusMsg.message_id, 
-        undefined, 
-        `💥 Liquidando: ${progressBar(Math.min(i + chunkSize, subs.length), subs.length)}\n✅ ${ok} | ❌ ${fail}${isDryRun ? '\n🧪 (Modo Simulacro Activo)' : ''}`
-      ); 
-    } catch {}
-
-    // 3s de pausa entre chunks para proteger nodo RPC público
-    if (i + chunkSize < subs.length) {
-      await new Promise(r => setTimeout(r, 3000));
-    }
-  }
-
-  const res = `🚨 *Venta Completada${isDryRun ? ' (SIMULADA)' : ''}*\n✅ ${ok} ventas exitosas\n❌ ${fail} fallidas`;
-  await logToGroup(res);
-  await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, res, { parse_mode: 'Markdown' });
-  ctx.reply(`✅ Liquidación finalizada${isDryRun ? ' (Solo Simulación)' : ''}.`, mainMenu);
+    const res = `🚨 *Venta Completada${isDryRun ? ' (SIMULADA)' : ''}*\n✅ ${ok} ventas exitosas\n❌ ${fail} fallidas`;
+    await logToGroup(res);
+    await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, res, { parse_mode: 'Markdown' }).catch(() => {});
+    await bot.telegram.sendMessage(ctx.chat!.id, `✅ Liquidación finalizada${isDryRun ? ' (Solo Simulación)' : ''}.`);
+  })();
 });
 
 // ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
