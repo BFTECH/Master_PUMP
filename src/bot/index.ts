@@ -883,7 +883,7 @@ bot.hears('🚨 Vender Todo', async (ctx) => {
   });
 });
 
-bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\u003e {
+bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) => {
   await logToGroup(`⚠️ *VENTA DE EMERGENCIA* iniciada por ${ctx.from?.first_name}`);
   const subs = await Wallet.find({ type: 'sub' });
   const project = await Project.findOne({});
@@ -904,23 +904,23 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\
   );
 
   let cancelled = false;
-  bot.action('cancel_panic', async (c) =\u003e { cancelled = true; await c.answerCbQuery('🛑 Cancelando...'); });
+  bot.action('cancel_panic', async (c) => { cancelled = true; await c.answerCbQuery('🛑 Cancelando...'); });
 
   // ── DESACOPLAMOS PARA EVITAR TIMEOUT 90s DE TELEGRAF ──────────────────────
-  (async () =\u003e {
+  (async () => {
     let ok = 0;
     let fail = 0;
     const errors: { wallet: string; cause: string }[] = [];
     const startTime = Date.now();
 
-    const buildPanel = (currentIdx: number, currentAddr?: string): string =\u003e {
+    const buildPanel = (currentIdx: number, currentAddr?: string): string => {
       const done = ok + fail;
       const elapsed = Math.round((Date.now() - startTime) / 1000);
-      const speed = done \u003e 0 ? (done / elapsed).toFixed(2) : '—';
+      const speed = done > 0 ? (done / elapsed).toFixed(2) : '—';
       const remaining = total - done;
-      const etaSec = done \u003e 0 ? Math.round(remaining / (done / elapsed)) : '—';
+      const etaSec = done > 0 ? Math.round(remaining / (done / elapsed)) : '—';
 
-      const errorLines = errors.slice(-5).map(e =\u003e
+      const errorLines = errors.slice(-5).map(e =>
         `  ❌ \`${e.wallet.slice(0, 10)}…\` — ${e.cause}`
       ).join('\n');
 
@@ -933,29 +933,29 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\
         `*⚡ Velocidad:* \`${speed} wallets/s\`\n` +
         `*⏱️ Tiempo:* \`${elapsed}s\` transcurridos${etaSec !== '—' ? ` | ETA: ~\`${etaSec}s\`` : ''}\n\n` +
         (currentAddr ? `*🔄 Procesando:* \`${currentAddr.slice(0, 14)}…\` (#${currentIdx + 1})\n` : '') +
-        (errors.length \u003e 0
+        (errors.length > 0
           ? `\n*🚫 Últimos errores (${errors.length} total):*\n${errorLines}`
           : `\n✅ _Sin errores hasta ahora_`)
       );
     };
 
     let lastEditTime = 0;
-    const safeEdit = (text: string) =\u003e {
+    const safeEdit = (text: string) => {
       const now = Date.now();
-      if (now - lastEditTime \u003c 3000) return; // Máximo 1 edición cada 3s (anti-429 Telegram)
+      if (now - lastEditTime < 3000) return; // Máximo 1 edición cada 3s (anti-429 Telegram)
       lastEditTime = now;
       bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, text, {
         parse_mode: 'Markdown',
         ...Markup.inlineKeyboard([[Markup.button.callback('🛑 Cancelar', 'cancel_panic')]]),
-      }).catch(() =\u003e {});
+      }).catch(() => {});
     };
 
     const chunkSize = 5;
-    for (let i = 0; i \u003c subs.length; i += chunkSize) {
+    for (let i = 0; i < subs.length; i += chunkSize) {
       if (cancelled) break;
       const chunk = subs.slice(i, i + chunkSize);
 
-      for (let j = 0; j \u003c chunk.length; j++) {
+      for (let j = 0; j < chunk.length; j++) {
         if (cancelled) break;
         const wallet = chunk[j];
         const walletIdx = i + j;
@@ -978,7 +978,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\
               continue;
             }
             const balance = await panicRpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
-            if (!balance.value.uiAmount || balance.value.uiAmount \u003c= 0) {
+            if (!balance.value.uiAmount || balance.value.uiAmount <= 0) {
               fail++;
               errors.push({ wallet: wallet.address, cause: 'Balance = 0' });
               continue;
@@ -1042,7 +1042,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\
           }
           if (!sold && !isDryRun) fail++;
 
-          await new Promise(r =\u003e setTimeout(r, 600 + Math.random() * 400));
+          await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
         } catch (e: any) {
           fail++;
           errors.push({ wallet: wallet.address, cause: String(e?.message || e).slice(0, 30) });
@@ -1050,17 +1050,17 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\
       }
 
       // Pausa entre chunks
-      if (i + chunkSize \u003c subs.length && !cancelled) {
-        await new Promise(r =\u003e setTimeout(r, 3000));
+      if (i + chunkSize < subs.length && !cancelled) {
+        await new Promise(r => setTimeout(r, 3000));
       }
     }
 
     // Panel final
     const elapsed = Math.round((Date.now() - startTime) / 1000);
-    const errorDetail = errors.length \u003e 0
+    const errorDetail = errors.length > 0
       ? `\n\n*🚫 Wallets con error (${errors.length}):*\n` +
-        errors.slice(0, 10).map(e =\u003e `  ❌ \`${e.wallet.slice(0, 12)}…\` — ${e.cause}`).join('\n') +
-        (errors.length \u003e 10 ? `\n  _...y ${errors.length - 10} más_` : '')
+        errors.slice(0, 10).map(e => `  ❌ \`${e.wallet.slice(0, 12)}…\` — ${e.cause}`).join('\n') +
+        (errors.length > 10 ? `\n  _...y ${errors.length - 10} más_` : '')
       : `\n\n✅ _Ningún error registrado._`;
 
     const summary =
@@ -1075,7 +1075,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\
       errorDetail;
 
     await logToGroup(summary);
-    await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() =\u003e {});
+    await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() => {});
   })();
 });
 
