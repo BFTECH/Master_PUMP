@@ -459,21 +459,30 @@ bot.hears('👛 Ver wallets', async (ctx) => {
       `🟢 Sub activas: ${subs.length - retired.length}\n` +
       `🪦 Jubiladas: ${retired.length}\n` +
       `📦 Total: ${wallets.length}\n\n` +
-      `_Mostrando primeras 20 direcciones..._`,
+      `_Mostrando todas las direcciones en lotes..._`,
       { parse_mode: 'Markdown' }
     );
 
-    // Show first 20 without any RPC call
-    const preview = wallets.slice(0, 20);
-    let mensaje = '';
-    for (let i = 0; i < preview.length; i++) {
-      const w = preview[i] as any;
-      const tipo = w.type === 'master' ? '👑 Master' : (w.retired ? '🪦' : `#${i}`);
-      mensaje += `${tipo} \`${w.address}\`\n`;
+    const BATCH_SIZE = 60;
+    for (let i = 0; i < wallets.length; i += BATCH_SIZE) {
+      const batch = wallets.slice(i, i + BATCH_SIZE);
+      let mensaje = '';
+      for (let j = 0; j < batch.length; j++) {
+        const globalIndex = i + j;
+        const w = batch[j] as any;
+        const tipo = w.type === 'master' ? '👑 Master' : (w.retired ? '🪦' : `#${globalIndex}`);
+        mensaje += `${tipo} <code>${w.address}</code>\n`;
+      }
+      
+      const isLast = (i + BATCH_SIZE) >= wallets.length;
+      await ctx.reply(mensaje, { 
+        parse_mode: 'HTML', 
+        ...(isLast ? mainMenu : {}) 
+      });
+      
+      // Anti-flood delay
+      if (!isLast) await new Promise(r => setTimeout(r, 600));
     }
-    if (wallets.length > 20) mensaje += `\n_...y ${wallets.length - 20} más_`;
-
-    await ctx.reply(mensaje, { parse_mode: 'Markdown', ...mainMenu });
   } catch (error) {
     ctx.reply('❌ Error al consultar wallets.', mainMenu);
   }
