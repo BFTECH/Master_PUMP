@@ -1,6 +1,6 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
-import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, Transaction, SystemProgram, sendAndConfirmTransaction } from '@solana/web3.js';
+import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, Transaction, VersionedTransaction, SystemProgram, sendAndConfirmTransaction } from '@solana/web3.js';
 import { TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import bs58 from 'bs58';
 import { connectDB } from '../utils/db';
@@ -883,111 +883,202 @@ bot.hears('🚨 Vender Todo', async (ctx) => {
   });
 });
 
-bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) => {
-  await logToGroup(`⚠️ *VENTA DE EMERGENCIA* por ${ctx.from?.first_name}`);
+bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =\u003e {
+  await logToGroup(`⚠️ *VENTA DE EMERGENCIA* iniciada por ${ctx.from?.first_name}`);
   const subs = await Wallet.find({ type: 'sub' });
   const project = await Project.findOne({});
   if (!project?.tokenAddress) return ctx.reply('❌ No hay token configurado.', mainMenu);
-  const masterW = await Wallet.findOne({ type: 'master' });
-  if (!masterW) return ctx.reply('❌ Master Wallet no configurada.', mainMenu);
 
   const isDryRun = !!(project as any).dryRunEnabled;
-  const statusMsg = await ctx.reply(`💥 Liquidando: ${progressBar(0, subs.length)}${isDryRun ? '\n*(Simulacro)*' : ''}`);
-  let ok = 0, fail = 0;
+  const total = subs.length;
 
-  // ── DESACOPLAMOS EL BUCLE PARA EVITAR EL TIMEOUT DE 90s DE TELEGRAF ──
-  (async () => {
-    // ── RPC-safe: 5 wallets por chunk, 3s entre chunks (compatible con nodo público) ──
+  // Panel de estado inicial
+  const statusMsg = await ctx.reply(
+    `🚨 *VENTA DE EMERGENCIA${isDryRun ? ' — SIMULACRO' : ''}*\n` +
+    `${'━'.repeat(28)}\n` +
+    `⏳ Iniciando liquidación de *${total}* wallets...\n\n` +
+    `${progressBar(0, total)}\n` +
+    `✅ Exitosas: \`0\`  ❌ Fallidas: \`0\`\n` +
+    `🔄 Procesando wallet #1...`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('🛑 Cancelar', 'cancel_panic')]]) }
+  );
+
+  let cancelled = false;
+  bot.action('cancel_panic', async (c) =\u003e { cancelled = true; await c.answerCbQuery('🛑 Cancelando...'); });
+
+  // ── DESACOPLAMOS PARA EVITAR TIMEOUT 90s DE TELEGRAF ──────────────────────
+  (async () =\u003e {
+    let ok = 0;
+    let fail = 0;
+    const errors: { wallet: string; cause: string }[] = [];
+    const startTime = Date.now();
+
+    const buildPanel = (currentIdx: number, currentAddr?: string): string =\u003e {
+      const done = ok + fail;
+      const elapsed = Math.round((Date.now() - startTime) / 1000);
+      const speed = done \u003e 0 ? (done / elapsed).toFixed(2) : '—';
+      const remaining = total - done;
+      const etaSec = done \u003e 0 ? Math.round(remaining / (done / elapsed)) : '—';
+
+      const errorLines = errors.slice(-5).map(e =\u003e
+        `  ❌ \`${e.wallet.slice(0, 10)}…\` — ${e.cause}`
+      ).join('\n');
+
+      return (
+        `🚨 *VENTA DE EMERGENCIA${isDryRun ? ' — SIMULACRO' : ''}*\n` +
+        `${'━'.repeat(28)}\n` +
+        `${progressBar(Math.min(done, total), total)}\n\n` +
+        `*📊 Progreso:* \`${done}/${total}\` wallets\n` +
+        `✅ Exitosas: \`${ok}\`  ❌ Fallidas: \`${fail}\`\n\n` +
+        `*⚡ Velocidad:* \`${speed} wallets/s\`\n` +
+        `*⏱️ Tiempo:* \`${elapsed}s\` transcurridos${etaSec !== '—' ? ` | ETA: ~\`${etaSec}s\`` : ''}\n\n` +
+        (currentAddr ? `*🔄 Procesando:* \`${currentAddr.slice(0, 14)}…\` (#${currentIdx + 1})\n` : '') +
+        (errors.length \u003e 0
+          ? `\n*🚫 Últimos errores (${errors.length} total):*\n${errorLines}`
+          : `\n✅ _Sin errores hasta ahora_`)
+      );
+    };
+
+    let lastEditTime = 0;
+    const safeEdit = (text: string) =\u003e {
+      const now = Date.now();
+      if (now - lastEditTime \u003c 3000) return; // Máximo 1 edición cada 3s (anti-429 Telegram)
+      lastEditTime = now;
+      bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, text, {
+        parse_mode: 'Markdown',
+        ...Markup.inlineKeyboard([[Markup.button.callback('🛑 Cancelar', 'cancel_panic')]]),
+      }).catch(() =\u003e {});
+    };
+
     const chunkSize = 5;
-    for (let i = 0; i < subs.length; i += chunkSize) {
+    for (let i = 0; i \u003c subs.length; i += chunkSize) {
+      if (cancelled) break;
       const chunk = subs.slice(i, i + chunkSize);
-      
-      // Procesamos SECUENCIALMENTE dentro del chunk para no saturar el RPC
-      for (const wallet of chunk) {
+
+      for (let j = 0; j \u003c chunk.length; j++) {
+        if (cancelled) break;
+        const wallet = chunk[j];
+        const walletIdx = i + j;
+
+        // Actualizar panel en cada wallet
+        safeEdit(buildPanel(walletIdx, wallet.address));
+
         try {
           const pk = decryptWalletKey(wallet.privateKey);
           const kp = Keypair.fromSecretKey(bs58.decode(pk));
-          
+
           let tokenBalance = '0';
           if (isDryRun) {
-            tokenBalance = '1000000000'; // 1000 tokens for simulation
+            tokenBalance = '1000000000';
           } else {
             const tokAccts = await panicRpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
-            if (!tokAccts.value.length) { fail++; continue; }
+            if (!tokAccts.value.length) {
+              fail++;
+              errors.push({ wallet: wallet.address, cause: 'Sin cuenta de token' });
+              continue;
+            }
             const balance = await panicRpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
-            if (!balance.value.uiAmount || balance.value.uiAmount <= 0) { fail++; continue; }
+            if (!balance.value.uiAmount || balance.value.uiAmount \u003c= 0) {
+              fail++;
+              errors.push({ wallet: wallet.address, cause: 'Balance = 0' });
+              continue;
+            }
             tokenBalance = balance.value.amount;
           }
 
           let sold = false;
-          const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% escalating for panic exit
-          
+          const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% — escalating panic exit
+
           for (const slip of slippages) {
             try {
               const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${tokenBalance}&slippageBps=${slip}`);
               const quote = await quoteR.json();
               if (!quote || quote.error) continue;
 
-              if (isDryRun) {
-                sold = true;
-                ok++;
-                break;
-              }
+              if (isDryRun) { ok++; sold = true; break; }
 
               const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
-                method: 'POST', 
+                method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                  quoteResponse: quote, 
-                  userPublicKey: kp.publicKey.toBase58(), 
+                body: JSON.stringify({
+                  quoteResponse: quote,
+                  userPublicKey: kp.publicKey.toBase58(),
                   wrapAndUnwrapSol: true,
-                  prioritizationFeeLamports: 50000 // Force high priority for emergency
+                  prioritizationFeeLamports: 100000, // Alta prioridad para emergencia
                 }),
               });
               const swap = await swapR.json();
-              if (swap.swapTransaction) {
-                const txBuf = Buffer.from(swap.swapTransaction, 'base64');
+              if (!swap.swapTransaction) continue;
+
+              // Fix: Jupiter v1 retorna VersionedTransaction
+              const txBuf = Buffer.from(swap.swapTransaction, 'base64');
+              let sig: string;
+              try {
+                const vTx = VersionedTransaction.deserialize(txBuf);
+                vTx.sign([kp]);
+                sig = await panicRpc.sendRawTransaction(vTx.serialize(), { maxRetries: 3 });
+              } catch {
                 const tx = Transaction.from(txBuf);
                 tx.sign(kp);
-                const sig = await panicRpc.sendRawTransaction(tx.serialize());
-                await panicRpc.confirmTransaction(sig, 'confirmed');
-                ok++;
-                sold = true;
-                break; 
+                sig = await panicRpc.sendRawTransaction(tx.serialize(), { maxRetries: 3 });
               }
-            } catch (e) {
-              console.error(`Retry exit failed with slippage ${slip}:`, e);
+
+              const bh = await panicRpc.getLatestBlockhash('confirmed');
+              await panicRpc.confirmTransaction({ signature: sig, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }, 'confirmed');
+
+              ok++;
+              sold = true;
+              break;
+            } catch (e: any) {
+              console.error(`Panic retry slip ${slip}:`, e);
+              if (slip === 4000) {
+                // Último intento fallido — registrar causa real
+                const cause = String(e?.message || e).includes('429')
+                  ? 'RPC 429'
+                  : String(e?.message || e).slice(0, 30);
+                errors.push({ wallet: wallet.address, cause });
+              }
             }
           }
           if (!sold && !isDryRun) fail++;
 
-          // 800ms jitter entre wallets del mismo chunk (RPC público)
-          await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
-        } catch { fail++; }
+          await new Promise(r =\u003e setTimeout(r, 600 + Math.random() * 400));
+        } catch (e: any) {
+          fail++;
+          errors.push({ wallet: wallet.address, cause: String(e?.message || e).slice(0, 30) });
+        }
       }
 
-      // Update progress message moderately to prevent Telegram 429 errors
-      if (i % 20 === 0 || i + chunkSize >= subs.length) {
-        bot.telegram.editMessageText(
-          ctx.chat!.id, 
-          statusMsg.message_id, 
-          undefined, 
-          `💥 Liquidando: ${progressBar(Math.min(i + chunkSize, subs.length), subs.length)}\n✅ ${ok} | ❌ ${fail}${isDryRun ? '\n🧪 (Modo Simulacro Activo)' : ''}`
-        ).catch(() => {}); // Fire and forget, don't await to avoid blocking if Telegram 429s
-      }
-
-      // 3s de pausa entre chunks para proteger nodo RPC
-      if (i + chunkSize < subs.length) {
-        await new Promise(r => setTimeout(r, 3000));
+      // Pausa entre chunks
+      if (i + chunkSize \u003c subs.length && !cancelled) {
+        await new Promise(r =\u003e setTimeout(r, 3000));
       }
     }
 
-    const res = `🚨 *Venta Completada${isDryRun ? ' (SIMULADA)' : ''}*\n✅ ${ok} ventas exitosas\n❌ ${fail} fallidas`;
-    await logToGroup(res);
-    await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, res, { parse_mode: 'Markdown' }).catch(() => {});
-    await bot.telegram.sendMessage(ctx.chat!.id, `✅ Liquidación finalizada${isDryRun ? ' (Solo Simulación)' : ''}.`);
+    // Panel final
+    const elapsed = Math.round((Date.now() - startTime) / 1000);
+    const errorDetail = errors.length \u003e 0
+      ? `\n\n*🚫 Wallets con error (${errors.length}):*\n` +
+        errors.slice(0, 10).map(e =\u003e `  ❌ \`${e.wallet.slice(0, 12)}…\` — ${e.cause}`).join('\n') +
+        (errors.length \u003e 10 ? `\n  _...y ${errors.length - 10} más_` : '')
+      : `\n\n✅ _Ningún error registrado._`;
+
+    const summary =
+      `🚨 *VENTA DE EMERGENCIA — COMPLETADA${isDryRun ? ' (SIMULACRO)' : ''}*\n` +
+      `${'━'.repeat(28)}\n` +
+      `${progressBar(total, total)}\n\n` +
+      `✅ *Exitosas:* \`${ok}/${total}\`\n` +
+      `❌ *Fallidas:* \`${fail}/${total}\`\n` +
+      `⏱️ *Tiempo total:* \`${elapsed}s\`\n` +
+      `⚡ *Velocidad prom:* \`${(total / elapsed).toFixed(2)} wallets/s\`` +
+      (cancelled ? `\n\n🛑 _Cancelado por el usuario en wallet ${ok + fail}/${total}_` : '') +
+      errorDetail;
+
+    await logToGroup(summary);
+    await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() =\u003e {});
   })();
 });
+
 
 // ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
 bot.hears('🔑 Wallet Maestra', (ctx) => {
