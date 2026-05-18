@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-import { Connection, Keypair, Transaction, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { Connection, Keypair, Transaction, VersionedTransaction, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import { Telegraf } from 'telegraf';
 import bs58 from 'bs58';
@@ -171,11 +171,34 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
     if (!swap.swapTransaction) return { success: false };
 
     const txBuf = Buffer.from(swap.swapTransaction, 'base64');
-    const tx = Transaction.from(txBuf);
+    
+    // Jupiter v1 returns VersionedTransactions — must use VersionedTransaction.deserialize()
+    let sig: string;
+    try {
+      const vTx = VersionedTransaction.deserialize(txBuf);
+      vTx.sign([kp]);
+      sig = await activeRpc.sendRawTransaction(vTx.serialize(), {
+        skipPreflight: false,
+        maxRetries: 2, // Limit retries to reduce RPC hammering
+      });
+    } catch {
+      // Fallback to legacy Transaction format for older swap responses
+      const tx = Transaction.from(txBuf);
+      tx.sign(kp);
+      sig = await activeRpc.sendRawTransaction(tx.serialize(), {
+        skipPreflight: false,
+        maxRetries: 2,
+      });
+    }
 
-    tx.sign(kp);
-    const sig = await activeRpc.sendRawTransaction(tx.serialize());
-    await activeRpc.confirmTransaction(sig, 'confirmed');
+    // Use a single confirmation with timeout instead of aggressive polling
+    const latestBlockhash = await activeRpc.getLatestBlockhash('confirmed');
+    await activeRpc.confirmTransaction({
+      signature: sig,
+      blockhash: latestBlockhash.blockhash,
+      lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
+    }, 'confirmed');
+
     console.log(`[SWAP] ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${estimatedCostSol.toFixed(6)} SOL | sig: ${sig}`);
     return { success: true, estimatedCostSol };
   } catch (err: any) {
