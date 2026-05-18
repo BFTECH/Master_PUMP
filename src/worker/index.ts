@@ -402,10 +402,10 @@ const whaleAlertLoop = async () => {
     const project = await Project.findOne({});
     if (!project?.tokenAddress) return;
 
-    // Get largest token accounts
+    // Get largest token accounts — uses Helius (panicRpc) to not compete with microtraffic on public RPC
     const mint = new PublicKey(project.tokenAddress);
-    const largest = await rpc.getTokenLargestAccounts(mint);
-    const supply = await rpc.getTokenSupply(mint);
+    const largest = await panicRpc.getTokenLargestAccounts(mint);
+    const supply = await panicRpc.getTokenSupply(mint);
     const totalSupply = Number(supply.value.amount);
     if (totalSupply === 0) return;
 
@@ -421,7 +421,7 @@ const whaleAlertLoop = async () => {
         let owner = ataOwnerCache.get(acctAddrStr);
         if (!owner) {
           try {
-            const acctInfo = await rpc.getParsedAccountInfo(acct.address);
+            const acctInfo = await panicRpc.getParsedAccountInfo(acct.address);
             owner = (acctInfo.value?.data as any)?.parsed?.info?.owner;
             if (owner) ataOwnerCache.set(acctAddrStr, owner);
           } catch {}
