@@ -490,6 +490,7 @@ async function buildDashboard(): Promise<string> {
 
   const microStatus = project?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
   const monStatus = project?.monitoringInterval ? `⏱️ Cada ${(project.monitoringInterval / 1000)}s` : '⛔ OFF';
+  const whaleStatus = project?.whaleAlertsEnabled !== false ? '🟢 ACTIVO' : '🔴 INACTIVO';
 
   // ── Presupuesto Estimado ──
   let burnRateStr = '0.00 SOL/h';
@@ -520,6 +521,7 @@ async function buildDashboard(): Promise<string> {
     `Jubiladas:       ${retiredCount}\n` +
     `</pre>\n` +
     `⚡ <b>Microtráfico:</b> <code>${microStatus}</code>\n` +
+    `🐳 <b>Whale Alerts:</b>  <code>${whaleStatus}</code>\n` +
     `🔥 <b>Burn Rate:</b>    <code>${burnRateStr}</code>\n` +
     `📈 <b>Monitoreo:</b>    <code>${monStatus}</code>\n` +
     `🧪 <b>Simulacro:</b>    ${(project as any)?.dryRunEnabled ? '🟡 ACTIVO (sin txs)' : '⚫ INACTIVO'}\n` +
@@ -533,7 +535,7 @@ bot.command('dashboard', async (ctx) => {
     parse_mode: 'HTML',
     ...Markup.inlineKeyboard([
       [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
-      [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro')],
+      [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
     ]),
   });
 });
@@ -545,10 +547,29 @@ bot.action('refresh_dashboard', async (ctx) => {
       parse_mode: 'HTML',
       ...Markup.inlineKeyboard([
         [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
-        [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro')],
+        [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
       ]),
     });
     await ctx.answerCbQuery('✅ Actualizado');
+  } catch { await ctx.answerCbQuery('⚠️ Error'); }
+});
+
+bot.action('toggle_whales', async (ctx) => {
+  try {
+    const project = await Project.findOne({});
+    const current = project?.whaleAlertsEnabled !== false;
+    const newVal = !current;
+    await Project.findOneAndUpdate({}, { whaleAlertsEnabled: newVal }, { upsert: true });
+
+    const text = await buildDashboard();
+    await ctx.editMessageText(text, {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
+        [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
+      ]),
+    });
+    await ctx.answerCbQuery(`🐳 Whale Alerts: ${newVal ? '🟢 ACTIVADAS' : '🔴 DESACTIVADAS'}`);
   } catch { await ctx.answerCbQuery('⚠️ Error'); }
 });
 
