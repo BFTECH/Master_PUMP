@@ -266,6 +266,13 @@ async function buildHealthPanel(): Promise<string> {
   const credits = await getHeliusCredits();
   const rec     = getDelayRecommendation(err429, pub.latencyMs);
 
+  // Lee el delay actual configurado en la BD
+  const project = await Project.findOne({}).lean() as any;
+  const currentDelayMin: number = project?.microtrafficDelayMin ?? 60;
+  const currentDelayMax: number = project?.microtrafficDelayMax ?? 120;
+  // El usuario ya tiene un preset igual o más alto → no necesita cambiar nada
+  const alreadyCovered = currentDelayMin >= rec.minSec;
+
   // Si aún no hubo primer chequeo
   const neverChecked = pub.lastChecked.getTime() === 0;
   const secsSince = neverChecked
@@ -292,16 +299,25 @@ async function buildHealthPanel(): Promise<string> {
       `*📊 Errores de Sobrecarga*\n` +
       `  ✅ Sin errores 429 recientes\n` +
       `  ${rec.label}\n` +
-      `  ⏱️ Delay actual: \`${rec.minSec}s – ${rec.maxSec}s\` _(óptimo)_`;
+      `  ⏱️ Delay configurado: \`${currentDelayMin}s – ${currentDelayMax}s\` _(óptimo)_`;
+  } else if (alreadyCovered) {
+    // El delay actual ya es suficiente — no pedirle que cambie nada
+    const bar = err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥';
+    err429Block =
+      `*📊 Errores de Sobrecarga*\n` +
+      `  ${bar} *${err429}* errores 429 en los últimos 60s\n` +
+      `  ✅ Tu preset actual \`${currentDelayMin}s – ${currentDelayMax}s\` ya es adecuado\n` +
+      `  _Los errores restantes son residuales — desaparecerán solos._`;
   } else {
+    // El delay actual es insuficiente — recomendar subir
     const bar = err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥';
     err429Block =
       `*📊 Errores de Sobrecarga*\n` +
       `  ${bar} *${err429}* errores 429 en los últimos 60s\n` +
       `  ${rec.label}\n\n` +
-      `  🔧 *Selecciona este preset en el Dashboard:*\n` +
+      `  🔧 *Sube al siguiente preset:*\n` +
       `  \`${rec.buttonLabel}\`\n` +
-      `  _(⚡ Microtráfico → /dashboard → el botón de arriba)_`;
+      `  _(⚡ Microtráfico → /dashboard)_`;
   }
 
   const timeFooter = neverChecked
