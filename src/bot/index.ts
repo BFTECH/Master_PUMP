@@ -40,12 +40,24 @@ bot.use(async (ctx, next) => {
   if (!ctx.from) return;
   const userId = ctx.from.id;
   
-  // 1. Check if user is in hardcoded admins list
-  let isAuthorized = ADMIN_IDS.includes(userId);
+  // 1. Verificación Estricta: Si no es uno de los dos ADMIN_IDS, bloqueamos de inmediato.
+  const isHardcodedAdmin = ADMIN_IDS.includes(userId);
+  
+  if (!isHardcodedAdmin) {
+    if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
+      await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true });
+      return;
+    }
+    await ctx.reply(`🚫 *ACCESO DENEGADO*\n\nEste bot es privado y no estás autorizado.`, { parse_mode: 'Markdown' });
+    return;
+  }
 
-  // 2. Check if user is in the monitoring group (socios)
+  // 2. Sabemos que el usuario es un ADMIN_ID.
+  // Ahora verificamos que obligatoriamente esté dentro del grupo de socios.
+  let isAuthorized = false;
   const logGroupId = process.env.LOG_GROUP_ID;
-  if (!isAuthorized && logGroupId) {
+
+  if (logGroupId) {
     try {
       const member = await ctx.telegram.getChatMember(logGroupId, userId);
       // Valid statuses for an active member
@@ -54,7 +66,11 @@ bot.use(async (ctx, next) => {
       }
     } catch (err) {
       // User is not in the group or bot is not in the group
+      isAuthorized = false;
     }
+  } else {
+    // Si no hay LOG_GROUP_ID, dejamos pasar al admin
+    isAuthorized = true;
   }
 
   if (!isAuthorized) {
@@ -85,11 +101,10 @@ bot.use(async (ctx, next) => {
 
     if (inviteUrl) {
       await ctx.reply(
-        `🚫 <b>ACCESO PRIVADO</b>\n\n` +
-        `Este sistema es de uso exclusivo para socios.\n\n` +
-        `Paso 1: Solicita acceso al grupo privado.\n` +
-        `Paso 2: Espera a que un administrador te apruebe.\n` +
-        `Paso 3: Toca el botón para validar tu acceso.`,
+        `🚫 <b>ACCESO PRIVADO REQUERIDO</b>\n\n` +
+        `Hola Administrador. Para usar el bot debes pertenecer al grupo de socios.\n\n` +
+        `Paso 1: Únete al grupo privado usando el botón.\n` +
+        `Paso 2: Toca el botón para validar tu acceso.`,
         { 
           parse_mode: 'HTML',
           reply_markup: {
@@ -102,9 +117,8 @@ bot.use(async (ctx, next) => {
       );
     } else {
       await ctx.reply(
-        `🚫 *ACCESO PRIVADO*\n\n` +
-        `Lo sentimos, este bot es de uso exclusivo para los miembros del grupo de socios.\n\n` +
-        `Para solicitar acceso o adquirir una licencia, por favor comunícate vía Telegram con: *@okmaya_888*`,
+        `🚫 *ERROR DE CONFIGURACIÓN*\n\n` +
+        `No se pudo verificar tu acceso al grupo de socios (LOG_GROUP_ID inválido).`,
         { parse_mode: 'Markdown' }
       );
     }
