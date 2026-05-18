@@ -313,18 +313,18 @@ async function buildDashboard(): Promise<string> {
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🪙 *Token:* ${tName}\n` +
     `🏷️ \`${token}\`\n\n` +
-    `💵 *Precio:* ${price}\n` +
-    `📊 *Market Cap:* ${mcap}\n` +
-    `💧 *Liquidez:* ${liq}\n` +
-    `🔄 *Vol 24h:* ${vol}\n\n` +
+    `💵 *Precio:* \`${price}\`\n` +
+    `📊 *Market Cap:* \`${mcap}\`\n` +
+    `💧 *Liquidez:* \`${liq}\`\n` +
+    `🔄 *Vol 24h:* \`${vol}\`\n\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🌐 *Estado de Red*\n` +
-    `  👛 Wallets Totales: ${walletsCount}\n` +
-    `  🟢 Activas: ${activeCount}\n` +
-    `  🪦 Jubiladas: ${retiredCount}\n\n` +
-    `⚡ Microtráfico: ${microStatus}\n` +
-    `🔥 Burn Rate: ${burnRateStr}\n` +
-    `📈 Monitoreo: ${monStatus}\n` +
+    `  👛 Wallets Totales: \`${walletsCount}\`\n` +
+    `  🟢 Activas: \`${activeCount}\`\n` +
+    `  🪦 Jubiladas: \`${retiredCount}\`\n\n` +
+    `⚡ Microtráfico: \`${microStatus}\`\n` +
+    `🔥 Burn Rate: \`${burnRateStr}\`\n` +
+    `📈 Monitoreo: \`${monStatus}\`\n` +
     `🧪 Simulacro: ${(project as any)?.dryRunEnabled ? '🟡 ACTIVO (sin transacciones reales)' : '⚫ INACTIVO'}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `🕐 _${new Date().toLocaleString('es-ES')}_`;
@@ -1131,10 +1131,10 @@ setInterval(async () => {
         if (data && data.pairs && data.pairs.length > 0) {
           const pair = data.pairs[0];
           tokenInfoText += `🪙 *Token:* ${pair.baseToken.name} (${pair.baseToken.symbol})\n`;
-          tokenInfoText += `💵 *Precio:* $${pair.priceUsd}\n`;
-          tokenInfoText += `📊 *Market Cap:* $${pair.marketCap ? pair.marketCap.toLocaleString('en-US') : 'N/A'}\n`;
-          tokenInfoText += `🔄 *Volumen 24h:* $${pair.volume?.h24 ? pair.volume.h24.toLocaleString('en-US') : 'N/A'}\n`;
-          tokenInfoText += `💧 *Liquidez:* $${pair.liquidity?.usd ? pair.liquidity.usd.toLocaleString('en-US') : 'N/A'}\n`;
+          tokenInfoText += `💵 *Precio:* \`$${pair.priceUsd}\`\n`;
+          tokenInfoText += `📊 *Market Cap:* \`$${pair.marketCap ? pair.marketCap.toLocaleString('en-US') : 'N/A'}\`\n`;
+          tokenInfoText += `🔄 *Volumen 24h:* \`$${pair.volume?.h24 ? pair.volume.h24.toLocaleString('en-US') : 'N/A'}\`\n`;
+          tokenInfoText += `💧 *Liquidez:* \`$${pair.liquidity?.usd ? pair.liquidity.usd.toLocaleString('en-US') : 'N/A'}\`\n`;
         } else {
           tokenInfoText += `⚠️ Token no encontrado en DexScreener.\n`;
         }
