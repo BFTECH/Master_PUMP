@@ -8,7 +8,7 @@ import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import type { WalletPersona } from '../models/Wallet';
 import { encrypt } from '../utils/crypto';
-import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling } from '../utils/rpcHealth';
 
 // ─── GENERADOR DE PERSONAS ───────────────────────────────────────────────────
 function getRandomPersona(): WalletPersona {
@@ -181,6 +181,11 @@ const mainMenu = Markup.keyboard([
 
 connectDB();
 
+// ─── RPC HEALTH: arranca polling en el proceso del bot ────────────────────────
+// Sin callback de alertas: las alertas las gestiona el worker para evitar duplicados.
+// El bot sólo necesita los datos de latencia y créditos para el panel visual.
+startRpcHealthPolling(undefined, 30000);
+
 const botDescription = `🚀 Master Pump Bot v4.0 (Autonomous Agent Edition)
 
 Motor de pumpeo para Solana.
@@ -255,15 +260,30 @@ function latencyBar(ms: number | null): string {
 }
 
 async function buildHealthPanel(): Promise<string> {
-  const pub    = getPublicRpcStatus();
-  const hel    = getHeliusRpcStatus();
-  const err429 = getErrors429Last60s();
+  const pub     = getPublicRpcStatus();
+  const hel     = getHeliusRpcStatus();
+  const err429  = getErrors429Last60s();
   const credits = await getHeliusCredits();
 
-  const secsSince = (d: Date) => Math.round((Date.now() - d.getTime()) / 1000);
-  const creditsLine = credits.remaining !== null
-    ? `💳 Créditos: \`${credits.remaining.toLocaleString()}\` restantes`
-    : `💳 Créditos: _sin datos_`;
+  // Si aún no hubo primer chequeo, mostramos mensaje esperando
+  const neverChecked = pub.lastChecked.getTime() === 0;
+  const secsSince = neverChecked
+    ? null
+    : Math.round((Date.now() - pub.lastChecked.getTime()) / 1000);
+
+  // Formatear créditos con color semántico
+  let creditsLine: string;
+  if (credits.remaining === null) {
+    creditsLine = `💳 Créditos: \`calculando...\``;
+  } else if (credits.remaining < 50000) {
+    creditsLine = `💳 Créditos: \`${credits.remaining.toLocaleString()}\` ⚠️ BAJOS`;
+  } else {
+    creditsLine = `💳 Créditos: \`${credits.remaining.toLocaleString()}\` ✅`;
+  }
+
+  const usedLine = credits.used !== null
+    ? `📊 Usados: \`${credits.used.toLocaleString()}\` / ciclo actual`
+    : '';
 
   const alertLine = err429 > 5
     ? `\n🚨 *¡SOBRECARGA!* ${err429} errores 429 en los últimos 60s`
@@ -271,21 +291,26 @@ async function buildHealthPanel(): Promise<string> {
     ? `\n⚠️ ${err429} error(es) 429 en los últimos 60s`
     : `\n✅ Sin errores 429 recientes`;
 
+  const timeFooter = neverChecked
+    ? `🕐 _Realizando primer chequeo..._`
+    : `🕐 _Actualizado hace ${secsSince}s_`;
+
   return (
     `🩺 *ESTADO DEL SISTEMA*\n` +
     `${'━'.repeat(26)}\n\n` +
     `*🌐 RPC Público (Solana)*\n` +
     `  ${statusEmoji(pub.status)} Estado: *${pub.status.toUpperCase()}*\n` +
     `  ${latencyBar(pub.latencyMs)}${pub.latencyMs !== null ? ` (${pub.latencyMs}ms)` : ''}\n` +
-    `  📦 Bloque: \`${pub.blockHeight ?? 'N/A'}\`\n\n` +
+    `  📦 Bloque: \`${pub.blockHeight ?? 'esperando...'}\`\n\n` +
     `*🔑 RPC Emergencia (Helius)*\n` +
     `  ${statusEmoji(hel.status)} Estado: *${hel.status.toUpperCase()}*\n` +
     `  ${latencyBar(hel.latencyMs)}${hel.latencyMs !== null ? ` (${hel.latencyMs}ms)` : ''}\n` +
-    `  📦 Bloque: \`${hel.blockHeight ?? 'N/A'}\`\n` +
-    `  ${creditsLine}\n\n` +
+    `  📦 Bloque: \`${hel.blockHeight ?? 'esperando...'}\`\n` +
+    `  ${creditsLine}\n` +
+    `  ${usedLine}\n\n` +
     `*📊 Errores de Sobrecarga*` +
     alertLine + `\n\n` +
-    `🕐 _Actualizado hace ${secsSince(pub.lastChecked)}s_`
+    timeFooter
   );
 }
 

@@ -67,29 +67,52 @@ let heliusCreditsCache: { remaining: number | null; used: number | null; cachedA
 };
 
 export async function getHeliusCredits(): Promise<{ remaining: number | null; used: number | null }> {
-  const CACHE_TTL = 5 * 60 * 1000; // 5 min cache (Helius updates once per billing cycle)
+  const CACHE_TTL = 3 * 60 * 1000; // 3 min cache
   if (Date.now() - heliusCreditsCache.cachedAt < CACHE_TTL) {
     return { remaining: heliusCreditsCache.remaining, used: heliusCreditsCache.used };
   }
 
-  const apiKey = (process.env.HELIUS_RPC_URL || '').split('api-key=')[1];
+  const heliusUrl = process.env.HELIUS_RPC_URL || '';
+  const apiKey = heliusUrl.split('api-key=')[1]?.split('&')[0];
   if (!apiKey) return { remaining: null, used: null };
 
-  try {
-    const res = await fetch(`https://api.helius.xyz/v0/users/usage?api-key=${apiKey}`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return { remaining: null, used: null };
-    const data = await res.json() as { remainingCredits?: number; usedCredits?: number };
-    heliusCreditsCache = {
-      remaining: data.remainingCredits ?? null,
-      used: data.usedCredits ?? null,
-      cachedAt: Date.now(),
-    };
-    return { remaining: heliusCreditsCache.remaining, used: heliusCreditsCache.used };
-  } catch {
-    return { remaining: null, used: null };
+  // Try the Helius dashboard API endpoint (v1 format used by the web dashboard)
+  const endpoints = [
+    `https://api.helius.xyz/v0/users/usage?api-key=${apiKey}`,
+    `https://api.helius.xyz/v1/usage?api-key=${apiKey}`,
+  ];
+
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) continue;
+      const data = await res.json() as Record<string, unknown>;
+
+      // Try multiple field name conventions Helius has used across versions
+      const remaining =
+        (data.remainingCredits as number) ??
+        (data.remaining_credits as number) ??
+        (data.creditsRemaining as number) ??
+        null;
+      const used =
+        (data.usedCredits as number) ??
+        (data.used_credits as number) ??
+        (data.creditsUsed as number) ??
+        null;
+
+      if (remaining !== null || used !== null) {
+        heliusCreditsCache = { remaining, used, cachedAt: Date.now() };
+        return { remaining, used };
+      }
+    } catch {
+      // Try next endpoint
+    }
   }
+
+  return { remaining: null, used: null };
 }
 
 // ─── PING A SINGLE RPC ────────────────────────────────────────────────────────
