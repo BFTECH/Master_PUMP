@@ -400,7 +400,7 @@ const ataOwnerCache = new Map<string, string>(); // Cache para no saturar RPC
 const whaleAlertLoop = async () => {
   try {
     const project = await Project.findOne({});
-    if (!project?.tokenAddress) return;
+    if (!project?.tokenAddress || project.whaleAlertsEnabled === false) return;
 
     // Get largest token accounts — uses Helius (panicRpc) to not compete with microtraffic on public RPC
     const mint = new PublicKey(project.tokenAddress);

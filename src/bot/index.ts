@@ -906,12 +906,30 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   let cancelled = false;
   bot.action('cancel_panic', async (c) => { cancelled = true; await c.answerCbQuery('🛑 Cancelando...'); });
 
+  // ── DETENER PROCESOS EN SEGUNDO PLANO ─────────────────────────────────────
+  await Project.findOneAndUpdate({}, {
+    microtrafficEnabled: false,
+    monitoringInterval: 0,
+    whaleAlertsEnabled: false
+  });
+  await logToGroup(`⚠️ *SISTEMA EN MODO PÁNICO*\nMicrotráfico, Monitoreo y Whale Alerts detenidos automáticamente.`);
+
   // ── DESACOPLAMOS PARA EVITAR TIMEOUT 90s DE TELEGRAF ──────────────────────
   (async () => {
     let ok = 0;
     let fail = 0;
+    let totalTokensSoldRaw = 0;
+    let totalSolanaCollected = 0;
+    let totalRetries = 0;
     const errors: { wallet: string; cause: string }[] = [];
     const startTime = Date.now();
+
+    // Obtener decimales del token para el reporte final
+    let decimals = 6;
+    try {
+      const mintInfo = await panicRpc.getParsedAccountInfo(new PublicKey(project.tokenAddress!));
+      decimals = (mintInfo.value?.data as any)?.parsed?.info?.decimals ?? 6;
+    } catch {}
 
     const buildPanel = (currentIdx: number, currentAddr?: string): string => {
       const done = ok + fail;
@@ -990,12 +1008,21 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% — escalating panic exit
 
           for (const slip of slippages) {
+            totalRetries++; // Contar el intento/reintento
             try {
               const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${tokenBalance}&slippageBps=${slip}`);
               const quote = await quoteR.json();
               if (!quote || quote.error) continue;
 
-              if (isDryRun) { ok++; sold = true; break; }
+              const expectedSol = Number(quote.outAmount) / LAMPORTS_PER_SOL;
+
+              if (isDryRun) {
+                ok++; 
+                sold = true; 
+                totalTokensSoldRaw += Number(tokenBalance);
+                totalSolanaCollected += expectedSol;
+                break; 
+              }
 
               const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
                 method: 'POST',
@@ -1028,6 +1055,8 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
               ok++;
               sold = true;
+              totalTokensSoldRaw += Number(tokenBalance);
+              totalSolanaCollected += expectedSol;
               break;
             } catch (e: any) {
               console.error(`Panic retry slip ${slip}:`, e);
@@ -1055,24 +1084,25 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       }
     }
 
-    // Panel final
+    // Panel final (Para Empleados y Administrador)
     const elapsed = Math.round((Date.now() - startTime) / 1000);
-    const errorDetail = errors.length > 0
-      ? `\n\n*🚫 Wallets con error (${errors.length}):*\n` +
-        errors.slice(0, 10).map(e => `  ❌ \`${e.wallet.slice(0, 12)}…\` — ${e.cause}`).join('\n') +
-        (errors.length > 10 ? `\n  _...y ${errors.length - 10} más_` : '')
-      : `\n\n✅ _Ningún error registrado._`;
+    const finalTokensSold = totalTokensSoldRaw / Math.pow(10, decimals);
+    // El primer intento no es un reintento, calculamos cuántos fueron reintentos extra
+    const extraRetries = Math.max(0, totalRetries - (ok + fail)); 
 
     const summary =
-      `🚨 *VENTA DE EMERGENCIA — COMPLETADA${isDryRun ? ' (SIMULACRO)' : ''}*\n` +
+      `🚨 *REPORTE FINAL: VENTA DE EMERGENCIA${isDryRun ? ' (SIMULACRO)' : ''}*\n` +
       `${'━'.repeat(28)}\n` +
-      `${progressBar(total, total)}\n\n` +
-      `✅ *Exitosas:* \`${ok}/${total}\`\n` +
-      `❌ *Fallidas:* \`${fail}/${total}\`\n` +
-      `⏱️ *Tiempo total:* \`${elapsed}s\`\n` +
-      `⚡ *Velocidad prom:* \`${(total / elapsed).toFixed(2)} wallets/s\`` +
-      (cancelled ? `\n\n🛑 _Cancelado por el usuario en wallet ${ok + fail}/${total}_` : '') +
-      errorDetail;
+      `✅ *Wallets Exitosas:* \`${ok}/${total}\`\n` +
+      `❌ *Wallets Fallidas:* \`${fail}/${total}\`\n\n` +
+      `🪙 *Tokens Vendidos:* \`${finalTokensSold.toLocaleString(undefined, { maximumFractionDigits: 2 })}\`\n` +
+      `💰 *Solana Recaudada:* \`~${totalSolanaCollected.toFixed(4)} SOL\`\n\n` +
+      `⏱️ *Tiempo Empleado:* \`${elapsed}s\`\n` +
+      `⚡ *Velocidad:* \`${(total / elapsed).toFixed(2)} w/s\`\n` +
+      `🔄 *Reintentos:* \`${extraRetries}\`\n` +
+      `🚫 *Errores:* \`${errors.length}\`\n` +
+      (cancelled ? `\n🛑 _Cancelado por el usuario en wallet ${ok + fail}/${total}_` : '') +
+      `\n⚠️ _Microtráfico, Monitoreo y Whale Alerts continúan DETENIDOS._`;
 
     await logToGroup(summary);
     await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() => {});

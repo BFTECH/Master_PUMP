@@ -14,6 +14,7 @@ export interface IProject extends Document {
   microtrafficBuyMin: number;    // SOL
   microtrafficBuyMax: number;    // SOL
   dryRunEnabled?: boolean;
+  whaleAlertsEnabled?: boolean;
 
   // Partner
   partnerGroupId?: string;
@@ -33,6 +34,7 @@ const ProjectSchema: Schema = new Schema({
   microtrafficBuyMin: { type: Number, default: 0.001 },
   microtrafficBuyMax: { type: Number, default: 0.01 },
   dryRunEnabled: { type: Boolean, default: false },
+  whaleAlertsEnabled: { type: Boolean, default: true },
   partnerGroupId: { type: String, default: '' },
   updatedAt: { type: Date, default: Date.now },
 });
