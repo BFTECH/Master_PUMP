@@ -892,6 +892,10 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   const isDryRun = !!(project as any).dryRunEnabled;
   const total = subs.length;
 
+  // Ocultar el teclado inferior de confirmación
+  const hideMsg = await ctx.reply('⏳ Preparando sistema...', Markup.removeKeyboard());
+  setTimeout(() => ctx.deleteMessage(hideMsg.message_id).catch(() => {}), 2000);
+
   // Panel de estado inicial
   const statusMsg = await ctx.reply(
     `🚨 *VENTA DE EMERGENCIA${isDryRun ? ' — SIMULACRO' : ''}*\n` +
