@@ -13,6 +13,8 @@ export interface IProject extends Document {
   microtrafficDelayMax: number;  // segundos
   microtrafficBuyMin: number;    // SOL
   microtrafficBuyMax: number;    // SOL
+  dryRunEnabled?: boolean;
+
   // Partner
   partnerGroupId?: string;
   updatedAt: Date;
@@ -26,10 +28,11 @@ const ProjectSchema: Schema = new Schema({
   monitoringInterval: { type: Number, default: 0 },
   lastMonitorRun: { type: Date, default: new Date(0) },
   microtrafficEnabled: { type: Boolean, default: false },
-  microtrafficDelayMin: { type: Number, default: 10 },
-  microtrafficDelayMax: { type: Number, default: 60 },
+  microtrafficDelayMin: { type: Number, default: 60 },  // 60s mínimo (RPC público safe)
+  microtrafficDelayMax: { type: Number, default: 120 }, // 120s máximo (RPC público safe)
   microtrafficBuyMin: { type: Number, default: 0.001 },
   microtrafficBuyMax: { type: Number, default: 0.01 },
+  dryRunEnabled: { type: Boolean, default: false },
   partnerGroupId: { type: String, default: '' },
   updatedAt: { type: Date, default: Date.now },
 });

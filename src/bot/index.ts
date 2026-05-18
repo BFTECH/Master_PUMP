@@ -439,12 +439,14 @@ bot.action('config_micro', async (ctx) => {
     `⚙️ *Configuración de Microtráfico*\n\n` +
     `Estado: ${status}\n` +
     `⏱️ Delay: ${delay}\n` +
-    `💰 Rango: ${range}`,
+    `💰 Rango: ${range}\n\n` +
+    `⚠️ *RPC Público:* Usa delay ≥ 60s\n` +
+    `🔑 *RPC Privado:* Usa delay ≥ 10s`,
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('⏱️ Delay: 5-15s', 'set_delay_5_15'), Markup.button.callback('⏱️ Delay: 10-30s', 'set_delay_10_30')],
-        [Markup.button.callback('⏱️ Delay: 30-90s', 'set_delay_30_90'), Markup.button.callback('⏱️ Delay: 60-180s', 'set_delay_60_180')],
+        [Markup.button.callback('⏱️ 60-120s (RPC Público)', 'set_delay_60_120'), Markup.button.callback('⏱️ 120-300s (Seguro)', 'set_delay_120_300')],
+        [Markup.button.callback('⏱️ 30-90s (RPC Privado)', 'set_delay_30_90'), Markup.button.callback('⏱️ 10-30s (RPC Premium)', 'set_delay_10_30')],
         [Markup.button.callback('💰 0.001-0.005', 'set_range_1_5'), Markup.button.callback('💰 0.005-0.01', 'set_range_5_10')],
         [Markup.button.callback('💰 0.01-0.05', 'set_range_10_50'), Markup.button.callback('💰 0.05-0.1', 'set_range_50_100')],
         [Markup.button.callback(p?.microtrafficEnabled ? '⏹ Desactivar' : '▶️ Activar', 'toggle_micro')],
@@ -769,11 +771,13 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   const statusMsg = await ctx.reply(`💥 Liquidando: ${progressBar(0, subs.length)}${isDryRun ? '\n*(Simulacro)*' : ''}`);
   let ok = 0, fail = 0;
 
-  const chunkSize = 15; // concurrency limit to prevent 429s
+  // ── RPC-safe: 5 wallets por chunk, 3s entre chunks (compatible con nodo público) ──
+  const chunkSize = 5;
   for (let i = 0; i < subs.length; i += chunkSize) {
     const chunk = subs.slice(i, i + chunkSize);
     
-    await Promise.all(chunk.map(async (wallet) => {
+    // Procesamos SECUENCIALMENTE dentro del chunk para no saturar el RPC
+    for (const wallet of chunk) {
       try {
         const pk = decryptWalletKey(wallet.privateKey);
         const kp = Keypair.fromSecretKey(bs58.decode(pk));
@@ -783,14 +787,14 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           tokenBalance = '1000000000'; // 1000 tokens for simulation
         } else {
           const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
-          if (!tokAccts.value.length) { fail++; return; }
+          if (!tokAccts.value.length) { fail++; continue; }
           const balance = await rpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
-          if (!balance.value.uiAmount || balance.value.uiAmount <= 0) { fail++; return; }
+          if (!balance.value.uiAmount || balance.value.uiAmount <= 0) { fail++; continue; }
           tokenBalance = balance.value.amount;
         }
 
         let sold = false;
-        const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% for panic exit
+        const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% escalating for panic exit
         
         for (const slip of slippages) {
           try {
@@ -830,8 +834,11 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           }
         }
         if (!sold && !isDryRun) fail++;
+
+        // 800ms jitter entre wallets del mismo chunk (RPC público)
+        await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
       } catch { fail++; }
-    }));
+    }
 
     // Update progress message every chunk
     try { 
@@ -843,8 +850,10 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       ); 
     } catch {}
 
-    // 1-second pause between chunks to protect RPC node from 429
-    await new Promise(r => setTimeout(r, 1000));
+    // 3s de pausa entre chunks para proteger nodo RPC público
+    if (i + chunkSize < subs.length) {
+      await new Promise(r => setTimeout(r, 3000));
+    }
   }
 
   const res = `🚨 *Venta Completada${isDryRun ? ' (SIMULADA)' : ''}*\n✅ ${ok} ventas exitosas\n❌ ${fail} fallidas`;

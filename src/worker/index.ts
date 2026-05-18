@@ -98,7 +98,7 @@ let globalCycle = 0;
 
 // ─── CONCURRENCY CONTROL ──────────────────────────────────────────────────────
 let activeConcurrentSwaps = 0;
-const MAX_CONCURRENT_SWAPS = 15; // RPC burst storm protection
+const MAX_CONCURRENT_SWAPS = 3; // RPC público: máximo 3 swaps paralelos simultáneos
 
 
 // ─── ANTI-FINGERPRINT: RANDOMIZED SWAP ────────────────────────────────────────
@@ -334,12 +334,10 @@ const schedulerLoop = async () => {
       // If it's time to execute and it's not currently running
       if (now >= nextExec) {
         if (activeConcurrentSwaps >= MAX_CONCURRENT_SWAPS) {
-          // RPC Protection: Token Bucket / Semaphore logic
-          // If we hit the concurrency limit, we don't just wait, we jitter the retry 
-          // to prevent the "storm" from hitting all at once on the very next second.
-          const congestionDelay = randomBetween(1500, 4500);
-          agentNextExecution.set(walletId, now + congestionDelay);
-          continue; // Skip execution this tick
+    // Congestion jitter
+      const congestionDelay = randomBetween(3000, 8000);
+      agentNextExecution.set(walletId, now + congestionDelay);
+      continue; // Skip execution this tick
         }
 
         activeConcurrentSwaps++;
@@ -404,5 +402,5 @@ const whaleAlertLoop = async () => {
 };
 
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
-setInterval(schedulerLoop, 1000); // Scheduler checks every 1s
+setInterval(schedulerLoop, 2000); // Scheduler checks every 2s (reduce RPC polling rate)
 setInterval(whaleAlertLoop, 600000); // Every 10 minutes (RPC protection)
