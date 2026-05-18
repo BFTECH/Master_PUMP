@@ -309,31 +309,35 @@ async function buildDashboard(): Promise<string> {
     burnRateStr = `~${estimatedBurn.toFixed(3)} SOL/h`;
   }
 
-  return `📊 *DASHBOARD MASTER PUMP*\n` +
+  return `<b>📊 DASHBOARD MASTER PUMP</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `🪙 *Token:* ${tName}\n` +
-    `🏷️ \`${token}\`\n\n` +
-    `💵 *Precio:* \`${price}\`\n` +
-    `📊 *Market Cap:* \`${mcap}\`\n` +
-    `💧 *Liquidez:* \`${liq}\`\n` +
-    `🔄 *Vol 24h:* \`${vol}\`\n\n` +
+    `🪙 <b>Token:</b> ${tName}\n` +
+    `🏷️ <code>${token}</code>\n\n` +
+    `<pre>` +
+    `Precio:     ${price}\n` +
+    `Market Cap: ${mcap}\n` +
+    `Liquidez:   ${liq}\n` +
+    `Vol 24h:    ${vol}\n` +
+    `</pre>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `🌐 *Estado de Red*\n` +
-    `  👛 Wallets Totales: \`${walletsCount}\`\n` +
-    `  🟢 Activas: \`${activeCount}\`\n` +
-    `  🪦 Jubiladas: \`${retiredCount}\`\n\n` +
-    `⚡ Microtráfico: \`${microStatus}\`\n` +
-    `🔥 Burn Rate: \`${burnRateStr}\`\n` +
-    `📈 Monitoreo: \`${monStatus}\`\n` +
-    `🧪 Simulacro: ${(project as any)?.dryRunEnabled ? '🟡 ACTIVO (sin transacciones reales)' : '⚫ INACTIVO'}\n` +
+    `🌐 <b>Estado de Red</b>\n` +
+    `<pre>` +
+    `Wallets Totales: ${walletsCount}\n` +
+    `Activas:         ${activeCount}\n` +
+    `Jubiladas:       ${retiredCount}\n` +
+    `</pre>\n` +
+    `⚡ <b>Microtráfico:</b> <code>${microStatus}</code>\n` +
+    `🔥 <b>Burn Rate:</b>    <code>${burnRateStr}</code>\n` +
+    `📈 <b>Monitoreo:</b>    <code>${monStatus}</code>\n` +
+    `🧪 <b>Simulacro:</b>    ${(project as any)?.dryRunEnabled ? '🟡 ACTIVO (sin txs)' : '⚫ INACTIVO'}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `🕐 _${new Date().toLocaleString('es-ES')}_`;
+    `🕐 <i>${new Date().toLocaleString('es-ES')}</i>`;
 }
 
 bot.command('dashboard', async (ctx) => {
   const text = await buildDashboard();
   ctx.reply(text, {
-    parse_mode: 'Markdown',
+    parse_mode: 'HTML',
     ...Markup.inlineKeyboard([
       [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
       [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro')],
@@ -345,7 +349,7 @@ bot.action('refresh_dashboard', async (ctx) => {
   try {
     const text = await buildDashboard();
     await ctx.editMessageText(text, {
-      parse_mode: 'Markdown',
+      parse_mode: 'HTML',
       ...Markup.inlineKeyboard([
         [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
         [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro')],
@@ -1123,18 +1127,25 @@ setInterval(async () => {
     if (now - lastRun >= project.monitoringInterval) {
       // Es hora de monitorear
       const address = project.tokenAddress;
-      let tokenInfoText = `📊 *REPORTE AUTOMÁTICO DE MONITOREO*\n🏷️ Token: \`${address}\`\n\n`;
+      let tokenInfoText = `<b>📊 REPORTE AUTOMÁTICO DE MONITOREO</b>\n🎯 Token: <code>${address}</code>\n\n`;
       
       try {
         const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
         const data = await response.json();
         if (data && data.pairs && data.pairs.length > 0) {
           const pair = data.pairs[0];
-          tokenInfoText += `🪙 *Token:* ${pair.baseToken.name} (${pair.baseToken.symbol})\n`;
-          tokenInfoText += `💵 *Precio:* \`$${pair.priceUsd}\`\n`;
-          tokenInfoText += `📊 *Market Cap:* \`$${pair.marketCap ? pair.marketCap.toLocaleString('en-US') : 'N/A'}\`\n`;
-          tokenInfoText += `🔄 *Volumen 24h:* \`$${pair.volume?.h24 ? pair.volume.h24.toLocaleString('en-US') : 'N/A'}\`\n`;
-          tokenInfoText += `💧 *Liquidez:* \`$${pair.liquidity?.usd ? pair.liquidity.usd.toLocaleString('en-US') : 'N/A'}\`\n`;
+          const precio = `$${pair.priceUsd}`;
+          const mc = pair.marketCap ? `$${pair.marketCap.toLocaleString('en-US')}` : 'N/A';
+          const vol = pair.volume?.h24 ? `$${pair.volume.h24.toLocaleString('en-US')}` : 'N/A';
+          const liquidez = pair.liquidity?.usd ? `$${pair.liquidity.usd.toLocaleString('en-US')}` : 'N/A';
+
+          tokenInfoText += `🪙 <b>Token:</b> ${pair.baseToken.name} (${pair.baseToken.symbol})\n`;
+          tokenInfoText += `<pre>\n`;
+          tokenInfoText += `Precio:     ${precio}\n`;
+          tokenInfoText += `Market Cap: ${mc}\n`;
+          tokenInfoText += `Volumen 24h:${vol}\n`;
+          tokenInfoText += `Liquidez:   ${liquidez}\n`;
+          tokenInfoText += `</pre>\n`;
         } else {
           tokenInfoText += `⚠️ Token no encontrado en DexScreener.\n`;
         }
@@ -1145,7 +1156,7 @@ setInterval(async () => {
       // Update last run immediately to avoid race conditions
       await Project.updateOne({ _id: project._id }, { lastMonitorRun: new Date() });
 
-      await bot.telegram.sendMessage(LOG_GROUP_ID, tokenInfoText, { parse_mode: 'Markdown' }).catch(console.error);
+      await bot.telegram.sendMessage(LOG_GROUP_ID, tokenInfoText, { parse_mode: 'HTML' }).catch(console.error);
     }
   } catch (err) {
     console.error('Error en el loop de monitoreo:', err);
