@@ -7,6 +7,7 @@ import { connectDB } from '../utils/db';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import Project from '../models/Project';
 import type { WalletPersona } from '../models/Wallet';
+import { register429Error, startRpcHealthPolling } from '../utils/rpcHealth';
 
 dotenv.config();
 
@@ -17,6 +18,13 @@ const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
 
 connectDB();
 console.log('🚀 Token Worker v4.0.2 (Agent Edition) operativo');
+
+// Start RPC health monitor — alerts go to the Telegram log group
+startRpcHealthPolling((msg) => {
+  if (LOG_GROUP_ID) {
+    bot.telegram.sendMessage(LOG_GROUP_ID, msg, { parse_mode: 'Markdown' }).catch(() => {});
+  }
+}, 30000);
 
 // ─── HELPERS ───────────────────────────────────────────────────────────────────
 function randomBetween(min: number, max: number): number {
@@ -170,8 +178,11 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
     await activeRpc.confirmTransaction(sig, 'confirmed');
     console.log(`[SWAP] ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${estimatedCostSol.toFixed(6)} SOL | sig: ${sig}`);
     return { success: true, estimatedCostSol };
-  } catch (err) {
-    // Random Failure Simulation: DO NOT retry. Log and move on.
+  } catch (err: any) {
+    // Register 429s for the health monitor dashboard
+    if (String(err?.message || err).includes('429')) {
+      register429Error();
+    }
     console.error('[SWAP FAILED — no retry (human behavior)]', err);
     return { success: false };
   }

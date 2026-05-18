@@ -8,6 +8,7 @@ import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import type { WalletPersona } from '../models/Wallet';
 import { encrypt } from '../utils/crypto';
+import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits } from '../utils/rpcHealth';
 
 // ─── GENERADOR DE PERSONAS ───────────────────────────────────────────────────
 function getRandomPersona(): WalletPersona {
@@ -175,7 +176,7 @@ const mainMenu = Markup.keyboard([
   ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
   ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
   ['💣 Wipe DB', '🧪 Modo Simulacro'],
-  ['❓ Ayuda'],
+  ['🩺 Estado del Sistema', '❓ Ayuda'],
 ]).resize();
 
 connectDB();
@@ -238,6 +239,77 @@ bot.command('id', (ctx) => {
 bot.command('menu', (ctx) => {
   resetState(ctx.from!.id);
   ctx.reply('📋 Menú principal:', mainMenu);
+});
+
+// ─── RPC HEALTH PANEL ─────────────────────────────────────────────────────────
+function statusEmoji(s: 'ok' | 'slow' | 'down'): string {
+  return s === 'ok' ? '🟢' : s === 'slow' ? '🟡' : '🔴';
+}
+function latencyBar(ms: number | null): string {
+  if (ms === null) return '⬛⬛⬛⬛⬛ N/A';
+  if (ms < 200)  return '🟩🟩🟩🟩🟩 EXCELENTE';
+  if (ms < 600)  return '🟩🟩🟩🟨🟨 BUENA';
+  if (ms < 1500) return '🟨🟨🟨🟧🟧 ACEPTABLE';
+  if (ms < 3000) return '🟧🟧🟧🟥🟥 LENTA';
+  return '🟥🟥🟥🟥🟥 CRÍTICA';
+}
+
+async function buildHealthPanel(): Promise<string> {
+  const pub    = getPublicRpcStatus();
+  const hel    = getHeliusRpcStatus();
+  const err429 = getErrors429Last60s();
+  const credits = await getHeliusCredits();
+
+  const secsSince = (d: Date) => Math.round((Date.now() - d.getTime()) / 1000);
+  const creditsLine = credits.remaining !== null
+    ? `💳 Créditos: \`${credits.remaining.toLocaleString()}\` restantes`
+    : `💳 Créditos: _sin datos_`;
+
+  const alertLine = err429 > 5
+    ? `\n🚨 *¡SOBRECARGA!* ${err429} errores 429 en los últimos 60s`
+    : err429 > 0
+    ? `\n⚠️ ${err429} error(es) 429 en los últimos 60s`
+    : `\n✅ Sin errores 429 recientes`;
+
+  return (
+    `🩺 *ESTADO DEL SISTEMA*\n` +
+    `${'━'.repeat(26)}\n\n` +
+    `*🌐 RPC Público (Solana)*\n` +
+    `  ${statusEmoji(pub.status)} Estado: *${pub.status.toUpperCase()}*\n` +
+    `  ${latencyBar(pub.latencyMs)}${pub.latencyMs !== null ? ` (${pub.latencyMs}ms)` : ''}\n` +
+    `  📦 Bloque: \`${pub.blockHeight ?? 'N/A'}\`\n\n` +
+    `*🔑 RPC Emergencia (Helius)*\n` +
+    `  ${statusEmoji(hel.status)} Estado: *${hel.status.toUpperCase()}*\n` +
+    `  ${latencyBar(hel.latencyMs)}${hel.latencyMs !== null ? ` (${hel.latencyMs}ms)` : ''}\n` +
+    `  📦 Bloque: \`${hel.blockHeight ?? 'N/A'}\`\n` +
+    `  ${creditsLine}\n\n` +
+    `*📊 Errores de Sobrecarga*` +
+    alertLine + `\n\n` +
+    `🕐 _Actualizado hace ${secsSince(pub.lastChecked)}s_`
+  );
+}
+
+bot.hears('🩺 Estado del Sistema', async (ctx) => {
+  const panel = await buildHealthPanel();
+  await ctx.reply(panel, {
+    parse_mode: 'Markdown',
+    ...Markup.inlineKeyboard([
+      [Markup.button.callback('🔄 Actualizar ahora', 'rpc_health_refresh')],
+    ]),
+  });
+});
+
+bot.action('rpc_health_refresh', async (ctx) => {
+  await ctx.answerCbQuery('🔄 Actualizando…');
+  try {
+    const panel = await buildHealthPanel();
+    await ctx.editMessageText(panel, {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('🔄 Actualizar ahora', 'rpc_health_refresh')],
+      ]),
+    });
+  } catch { /* message unchanged if data is the same */ }
 });
 
 // ─── SISTEMA DE AYUDA / INFO ──────────────────────────────────────────────────
