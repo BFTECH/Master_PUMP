@@ -24,6 +24,7 @@ dotenv.config();
 
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
 const rpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
+const panicRpc = new Connection(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
 
 // ─── ADMINS AUTORIZADOS ───────────────────────────────────────────────────────
 const ADMIN_IDS = [1068071475, 1100961095];
@@ -786,9 +787,9 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
         if (isDryRun) {
           tokenBalance = '1000000000'; // 1000 tokens for simulation
         } else {
-          const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
+          const tokAccts = await panicRpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
           if (!tokAccts.value.length) { fail++; continue; }
-          const balance = await rpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
+          const balance = await panicRpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
           if (!balance.value.uiAmount || balance.value.uiAmount <= 0) { fail++; continue; }
           tokenBalance = balance.value.amount;
         }
@@ -823,8 +824,8 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
               const txBuf = Buffer.from(swap.swapTransaction, 'base64');
               const tx = Transaction.from(txBuf);
               tx.sign(kp);
-              const sig = await rpc.sendRawTransaction(tx.serialize());
-              await rpc.confirmTransaction(sig, 'confirmed');
+              const sig = await panicRpc.sendRawTransaction(tx.serialize());
+              await panicRpc.confirmTransaction(sig, 'confirmed');
               ok++;
               sold = true;
               break; 

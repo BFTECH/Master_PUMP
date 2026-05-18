@@ -11,6 +11,7 @@ import type { WalletPersona } from '../models/Wallet';
 dotenv.config();
 
 const rpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
+const panicRpc = new Connection(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
 const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
 
@@ -102,7 +103,8 @@ const MAX_CONCURRENT_SWAPS = 3; // RPC público: máximo 3 swaps paralelos simul
 
 
 // ─── ANTI-FINGERPRINT: RANDOMIZED SWAP ────────────────────────────────────────
-async function executeSwap(walletPK: string, tokenMint: string, amountSol: number, isBuy: boolean, isDryRun: boolean): Promise<{ success: boolean, estimatedCostSol?: number, isDryRun?: boolean }> {
+async function executeSwap(walletPK: string, tokenMint: string, amountSol: number, isBuy: boolean, isDryRun: boolean, isPanic = false): Promise<{ success: boolean, estimatedCostSol?: number, isDryRun?: boolean }> {
+  const activeRpc = isPanic ? panicRpc : rpc;
   try {
     const kp = Keypair.fromSecretKey(bs58.decode(walletPK));
     const inputMint = isBuy
@@ -119,9 +121,9 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
       if (isDryRun) {
         finalAmountRaw = Math.floor(amountSol * LAMPORTS_PER_SOL).toString();
       } else {
-        const tokAccts = await rpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
+        const tokAccts = await activeRpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
         if (!tokAccts.value.length) return { success: false };
-        const bal = await rpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
+        const bal = await activeRpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
         if (!bal.value.amount || bal.value.amount === '0') return { success: false };
         finalAmountRaw = bal.value.amount;
       }
@@ -164,8 +166,8 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
     const tx = Transaction.from(txBuf);
 
     tx.sign(kp);
-    const sig = await rpc.sendRawTransaction(tx.serialize());
-    await rpc.confirmTransaction(sig, 'confirmed');
+    const sig = await activeRpc.sendRawTransaction(tx.serialize());
+    await activeRpc.confirmTransaction(sig, 'confirmed');
     console.log(`[SWAP] ${isBuy ? 'BUY' : 'SELL'} ${amountSol.toFixed(4)} SOL | slip: ${slippageBps}bps | fee: ~${estimatedCostSol.toFixed(6)} SOL | sig: ${sig}`);
     return { success: true, estimatedCostSol };
   } catch (err) {
@@ -178,7 +180,7 @@ async function executeSwap(walletPK: string, tokenMint: string, amountSol: numbe
 // ─── PANIC SELL: dump everything at a loss ────────────────────────────────────
 async function executePanicSell(walletPK: string, tokenMint: string, isDryRun: boolean): Promise<boolean> {
   console.log('[PANIC] Wallet entering panic sell mode — dumping all tokens');
-  const res = await executeSwap(walletPK, tokenMint, 0, false, isDryRun); // amount ignored for sells
+  const res = await executeSwap(walletPK, tokenMint, 0, false, isDryRun, true); // amount ignored for sells, isPanic = true
   return res.success;
 }
 
