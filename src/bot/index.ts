@@ -275,7 +275,7 @@ async function buildHealthPanel(): Promise<string> {
   // Créditos Helius
   let creditsLine: string;
   if (credits.remaining === null) {
-    creditsLine = `💳 Créditos: \`sin datos\``;
+    creditsLine = `💳 Créditos: [Ver en Dashboard](${credits.dashboardUrl})`;
   } else if (credits.remaining < 50000) {
     creditsLine = `💳 Créditos: \`${credits.remaining.toLocaleString()}\` ⚠️ BAJOS`;
   } else {

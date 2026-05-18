@@ -104,60 +104,60 @@ let heliusCreditsCache: { remaining: number | null; used: number | null; cachedA
   remaining: null, used: null, cachedAt: 0,
 };
 
-export async function getHeliusCredits(): Promise<{ remaining: number | null; used: number | null }> {
+export async function getHeliusCredits(): Promise<{ remaining: number | null; used: number | null; dashboardUrl: string }> {
   const CACHE_TTL = 3 * 60 * 1000;
   if (Date.now() - heliusCreditsCache.cachedAt < CACHE_TTL) {
-    return { remaining: heliusCreditsCache.remaining, used: heliusCreditsCache.used };
+    return { remaining: heliusCreditsCache.remaining, used: heliusCreditsCache.used, dashboardUrl: 'https://dashboard.helius.dev' };
   }
 
   const heliusUrl = process.env.HELIUS_RPC_URL || '';
   const apiKey = heliusUrl.split('api-key=')[1]?.split('&')[0];
-  if (!apiKey) return { remaining: null, used: null };
+  if (!apiKey) return { remaining: null, used: null, dashboardUrl: 'https://dashboard.helius.dev' };
 
-  const endpoints = [
+  // Helius does NOT expose a public REST endpoint for credit balance as of 2026.
+  // We try 3 known patterns — if all fail, we fall back to showing the dashboard link.
+  const attempts = [
     `https://api.helius.xyz/v0/users/usage?api-key=${apiKey}`,
+    `https://api.helius.xyz/v0/api-keys/${apiKey}/usage`,
     `https://api.helius.xyz/v1/usage?api-key=${apiKey}`,
   ];
 
-  for (const url of endpoints) {
+  for (const url of attempts) {
     try {
       const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
         signal: AbortSignal.timeout(6000),
       });
-      if (!res.ok) {
-        console.log(`[HEALTH] Helius credits endpoint ${url} → HTTP ${res.status}`);
-        continue;
-      }
-      const data = await res.json() as Record<string, unknown>;
-      console.log('[HEALTH] Helius credits raw response:', JSON.stringify(data));
+      console.log(`[HEALTH] Helius credits ${url} → HTTP ${res.status}`);
+      if (!res.ok) continue;
 
-      // Cover all known field names across Helius API versions
+      const text = await res.text();
+      console.log('[HEALTH] Helius credits body:', text.slice(0, 400));
+      const data = JSON.parse(text) as Record<string, unknown>;
+
       const remaining =
         (typeof data.remainingCredits === 'number' ? data.remainingCredits : null) ??
         (typeof data.remaining_credits === 'number' ? data.remaining_credits : null) ??
         (typeof data.creditsRemaining === 'number' ? data.creditsRemaining : null) ??
-        (typeof data.credits_remaining === 'number' ? data.credits_remaining : null) ??
         (typeof data.remaining === 'number' ? data.remaining : null) ??
         null;
       const used =
         (typeof data.usedCredits === 'number' ? data.usedCredits : null) ??
         (typeof data.used_credits === 'number' ? data.used_credits : null) ??
         (typeof data.creditsUsed === 'number' ? data.creditsUsed : null) ??
-        (typeof data.credits_used === 'number' ? data.credits_used : null) ??
         (typeof data.used === 'number' ? data.used : null) ??
         null;
 
       if (remaining !== null || used !== null) {
         heliusCreditsCache = { remaining, used, cachedAt: Date.now() };
-        return { remaining, used };
+        return { remaining, used, dashboardUrl: 'https://dashboard.helius.dev' };
       }
     } catch (e) {
-      console.log(`[HEALTH] Helius credits fetch error:`, e);
+      console.log(`[HEALTH] Helius credits error:`, String(e).slice(0, 80));
     }
   }
 
-  return { remaining: null, used: null };
+  return { remaining: null, used: null, dashboardUrl: 'https://dashboard.helius.dev' };
 }
 
 // ─── PING A SINGLE RPC ────────────────────────────────────────────────────────
