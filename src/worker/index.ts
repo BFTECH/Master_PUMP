@@ -439,4 +439,4 @@ const whaleAlertLoop = async () => {
 
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
 setInterval(schedulerLoop, 2000); // Scheduler checks every 2s (reduce RPC polling rate)
-setInterval(whaleAlertLoop, 600000); // Every 10 minutes (RPC protection)
+setInterval(whaleAlertLoop, 180000); // Every 3 minutes (uses Helius RPC)
