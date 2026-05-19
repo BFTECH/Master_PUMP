@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import { Connection, PublicKey } from '@solana/web3.js';
 import { Telegraf } from 'telegraf';
+import { getAssociatedTokenAddressSync, AccountLayout } from '@solana/spl-token';
 import { connectDB } from '../utils/db';
 import Wallet from '../models/Wallet';
 import Project from '../models/Project';
@@ -69,5 +70,77 @@ const whaleAlertLoop = async () => {
   }
 };
 
+// ─── BALANCE CACHE LOOP ────────────────────────────────────────────────────────
+const balanceCacheLoop = async () => {
+  try {
+    const project = await Project.findOne({});
+    if (!project?.tokenAddress) return;
+
+    const mint = new PublicKey(project.tokenAddress);
+    const subWallets = await Wallet.find({ type: 'sub', retired: { $ne: true } });
+    if (!subWallets.length) return;
+
+    // Process wallets in small batches of 20 to avoid RPC 429
+    const batchSize = 20;
+    for (let i = 0; i < subWallets.length; i += batchSize) {
+      const batch = subWallets.slice(i, i + batchSize);
+      const updates = [];
+
+      for (const wallet of batch) {
+        let tokenAta = wallet.tokenAta;
+        if (!tokenAta) {
+          try {
+            tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(wallet.address)).toBase58();
+          } catch {
+            continue;
+          }
+        }
+
+        let balanceStr = '0';
+        try {
+          const balanceRes = await panicRpc.getTokenAccountBalance(new PublicKey(tokenAta));
+          balanceStr = balanceRes.value.amount || '0';
+        } catch (err: any) {
+          // If ATA does not exist on chain, it is 0
+          if (String(err?.message || err).includes('could not find account') || String(err?.message || err).includes('does not exist')) {
+            balanceStr = '0';
+          } else {
+            // Log other RPC errors but keep going
+            console.error(`Error updating balance for wallet ${wallet.address}:`, err?.message || err);
+            continue; 
+          }
+        }
+
+        updates.push({
+          updateOne: {
+            filter: { _id: wallet._id },
+            update: {
+              $set: {
+                tokenAta,
+                lastKnownBalance: balanceStr,
+                lastKnownBalanceUpdatedAt: new Date(),
+              }
+            }
+          }
+        });
+      }
+
+      if (updates.length > 0) {
+        await Wallet.bulkWrite(updates, { ordered: false });
+      }
+
+      // Small throttle sleep between batches (e.g. 500ms)
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  } catch (err) {
+    console.error('Balance cache loop error:', err);
+  }
+};
+
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
 setInterval(whaleAlertLoop, 180000); // Every 3 minutes (uses Helius RPC)
+setInterval(balanceCacheLoop, 60000); // Every 60 seconds (updates cache in DB)
+
+// Initial runs
+setTimeout(whaleAlertLoop, 5000);
+setTimeout(balanceCacheLoop, 10000);

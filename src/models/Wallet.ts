@@ -10,6 +10,9 @@ export interface IWallet extends Document {
   persona?: WalletPersona;
   retired?: boolean;
   label?: string;
+  tokenAta?: string;
+  lastKnownBalance?: string;
+  lastKnownBalanceUpdatedAt?: Date;
   createdAt: Date;
 }
 
@@ -20,6 +23,9 @@ const WalletSchema: Schema = new Schema({
   persona: { type: String, enum: ['scalper', 'hodler', 'swing', 'sniper', 'cold', 'panic'], default: 'swing' },
   retired: { type: Boolean, default: false },
   label: { type: String },
+  tokenAta: { type: String },
+  lastKnownBalance: { type: String, default: '0' },
+  lastKnownBalanceUpdatedAt: { type: Date },
   createdAt: { type: Date, default: Date.now },
 });
 

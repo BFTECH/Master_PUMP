@@ -1,7 +1,7 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
 import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, Transaction, VersionedTransaction, SystemProgram, sendAndConfirmTransaction } from '@solana/web3.js';
-import { TOKEN_PROGRAM_ID } from '@solana/spl-token';
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import bs58 from 'bs58';
 import { connectDB } from '../utils/db';
 import Project from '../models/Project';
@@ -16,6 +16,48 @@ dotenv.config();
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
 const rpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
 const panicRpc = new Connection(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
+
+// ─── ROLLING BLOCKHASH POOL ──────────────────────────────────────────────────
+interface BlockhashEntry {
+  blockhash: string;
+  lastValidBlockHeight: number;
+  fetchedAt: number;
+  usageCount: number;
+}
+
+const blockhashPool: BlockhashEntry[] = [];
+const MAX_BLOCKHASH_USAGE = 25;
+const MAX_BLOCKHASH_AGE_MS = 6000;
+
+async function getHotBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+  const now = Date.now();
+  for (let i = blockhashPool.length - 1; i >= 0; i--) {
+    const entry = blockhashPool[i];
+    if (now - entry.fetchedAt > MAX_BLOCKHASH_AGE_MS || entry.usageCount >= MAX_BLOCKHASH_USAGE) {
+      blockhashPool.splice(i, 1);
+    }
+  }
+  if (blockhashPool.length > 0) {
+    blockhashPool.sort((a, b) => a.usageCount - b.usageCount);
+    blockhashPool[0].usageCount++;
+    return {
+      blockhash: blockhashPool[0].blockhash,
+      lastValidBlockHeight: blockhashPool[0].lastValidBlockHeight,
+    };
+  }
+  const bh = await panicRpc.getLatestBlockhash('confirmed');
+  const newEntry: BlockhashEntry = {
+    blockhash: bh.blockhash,
+    lastValidBlockHeight: bh.lastValidBlockHeight,
+    fetchedAt: Date.now(),
+    usageCount: 1,
+  };
+  blockhashPool.push(newEntry);
+  return {
+    blockhash: bh.blockhash,
+    lastValidBlockHeight: bh.lastValidBlockHeight,
+  };
+}
 
 // ─── ADMINS AUTORIZADOS ───────────────────────────────────────────────────────
 const ADMIN_IDS = [1068071475, 1100961095];
@@ -755,12 +797,14 @@ bot.hears('🚨 Vender Todo', async (ctx) => {
 
 bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) => {
   await logToGroup(`⚠️ *VENTA DE EMERGENCIA* iniciada por ${ctx.from?.first_name}`);
-  const subs = await Wallet.find({ type: 'sub' });
-  const project = await Project.findOne({});
+  
+  // ── 1. PANIC SNAPSHOT FREEZE (RAM Hot Path) ────────────────────────────────
+  const subsRaw = await Wallet.find({ type: 'sub', retired: { $ne: true } }).lean();
+  const project = await Project.findOne({}).lean();
   if (!project?.tokenAddress) return ctx.reply('❌ No hay token configurado.', mainMenu);
 
   const isDryRun = !!(project as any).dryRunEnabled;
-  const total = subs.length;
+  const total = subsRaw.length;
 
   // Ocultar el teclado inferior de confirmación
   const hideMsg = await ctx.reply('⏳ Preparando sistema...', Markup.removeKeyboard());
@@ -770,24 +814,24 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   const statusMsg = await ctx.reply(
     `🚨 *VENTA DE EMERGENCIA${isDryRun ? ' — SIMULACRO' : ''}*\n` +
     `${'━'.repeat(28)}\n` +
-    `⏳ Iniciando liquidación de *${total}* wallets...\n\n` +
-    `${progressBar(0, total)}\n` +
-    `✅ Exitosas: \`0\`  ❌ Fallidas: \`0\`\n` +
-    `🔄 Procesando wallet #1...`,
+    `⏳ Iniciando liquidación en RAM de *${total}* wallets...\n\n` +
+    `📥 _Caché de balances y blockhashes preparada. Ejecutando de forma silenciosa para máxima velocidad..._`,
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('🛑 Cancelar', 'cancel_panic')]]) }
   );
 
   let cancelled = false;
   bot.action('cancel_panic', async (c) => { cancelled = true; await c.answerCbQuery('🛑 Cancelando...'); });
 
-  // ── DETENER PROCESOS EN SEGUNDO PLANO ─────────────────────────────────────
-  await Project.findOneAndUpdate({}, {
-    monitoringInterval: 0,
-    whaleAlertsEnabled: false
+  // ── 2. CORTAFUEGOS DE SUBPROCESOS (Worker aborta de inmediato) ────────────
+  await Project.updateOne({}, {
+    $set: {
+      monitoringInterval: 0,
+      whaleAlertsEnabled: false
+    }
   });
-  await logToGroup(`⚠️ *SISTEMA EN MODO PÁNICO*\nMonitoreo y Whale Alerts detenidos automáticamente.`);
+  await logToGroup(`⚠️ *SISTEMA EN MODO PÁNICO*\nMonitoreo y Whale Alerts detenidos para liberar recursos RPC.`);
 
-  // ── DESACOPLAMOS PARA EVITAR TIMEOUT 90s DE TELEGRAF ──────────────────────
+  // ── 3. EJECUCIÓN DEL PIPELINE (Desacoplado) ───────────────────────────────
   (async () => {
     let ok = 0;
     let fail = 0;
@@ -804,164 +848,170 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       decimals = (mintInfo.value?.data as any)?.parsed?.info?.decimals ?? 6;
     } catch {}
 
-    const buildPanel = (currentIdx: number, currentAddr?: string): string => {
-      const done = ok + fail;
-      const elapsed = Math.round((Date.now() - startTime) / 1000);
-      const speed = done > 0 ? (done / elapsed).toFixed(2) : '—';
-      const remaining = total - done;
-      const etaSec = done > 0 ? Math.round(remaining / (done / elapsed)) : '—';
-
-      const errorLines = errors.slice(-5).map(e =>
-        `  ❌ \`${e.wallet.slice(0, 10)}…\` — ${e.cause}`
-      ).join('\n');
-
-      return (
-        `🚨 *VENTA DE EMERGENCIA${isDryRun ? ' — SIMULACRO' : ''}*\n` +
-        `${'━'.repeat(28)}\n` +
-        `${progressBar(Math.min(done, total), total)}\n\n` +
-        `*📊 Progreso:* \`${done}/${total}\` wallets\n` +
-        `✅ Exitosas: \`${ok}\`  ❌ Fallidas: \`${fail}\`\n\n` +
-        `*⚡ Velocidad:* \`${speed} wallets/s\`\n` +
-        `*⏱️ Tiempo:* \`${elapsed}s\` transcurridos${etaSec !== '—' ? ` | ETA: ~\`${etaSec}s\`` : ''}\n\n` +
-        (currentAddr ? `*🔄 Procesando:* \`${currentAddr.slice(0, 14)}…\` (#${currentIdx + 1})\n` : '') +
-        (errors.length > 0
-          ? `\n*🚫 Últimos errores (${errors.length} total):*\n${errorLines}`
-          : `\n✅ _Sin errores hasta ahora_`)
-      );
-    };
-
-    let lastEditTime = 0;
-    const safeEdit = (text: string) => {
-      const now = Date.now();
-      if (now - lastEditTime < 3000) return; // Máximo 1 edición cada 3s (anti-429 Telegram)
-      lastEditTime = now;
-      bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, text, {
-        parse_mode: 'Markdown',
-        ...Markup.inlineKeyboard([[Markup.button.callback('🛑 Cancelar', 'cancel_panic')]]),
-      }).catch(() => {});
-    };
-
-    const chunkSize = 5;
-    for (let i = 0; i < subs.length; i += chunkSize) {
-      if (cancelled) break;
-      const chunk = subs.slice(i, i + chunkSize);
-
-      for (let j = 0; j < chunk.length; j++) {
-        if (cancelled) break;
-        const wallet = chunk[j];
-        const walletIdx = i + j;
-
-        // Actualizar panel en cada wallet
-        safeEdit(buildPanel(walletIdx, wallet.address));
-
-        try {
-          const pk = decryptWalletKey(wallet.privateKey);
-          const kp = Keypair.fromSecretKey(bs58.decode(pk));
-
-          let tokenBalance = '0';
-          if (isDryRun) {
-            tokenBalance = '1000000000';
-          } else {
-            const tokAccts = await panicRpc.getTokenAccountsByOwner(kp.publicKey, { programId: TOKEN_PROGRAM_ID });
-            if (!tokAccts.value.length) {
-              fail++;
-              errors.push({ wallet: wallet.address, cause: 'Sin cuenta de token' });
-              continue;
-            }
-            const balance = await panicRpc.getTokenAccountBalance(tokAccts.value[0].pubkey);
-            if (!balance.value.uiAmount || balance.value.uiAmount <= 0) {
-              fail++;
-              errors.push({ wallet: wallet.address, cause: 'Balance = 0' });
-              continue;
-            }
-            tokenBalance = balance.value.amount;
-          }
-
-          let sold = false;
-          const slippages = [1000, 2000, 4000]; // 10%, 20%, 40% — escalating panic exit
-
-          for (const slip of slippages) {
-            totalRetries++; // Contar el intento/reintento
-            try {
-              const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${tokenBalance}&slippageBps=${slip}`);
-              const quote = await quoteR.json();
-              if (!quote || quote.error) continue;
-
-              const expectedSol = Number(quote.outAmount) / LAMPORTS_PER_SOL;
-
-              if (isDryRun) {
-                ok++; 
-                sold = true; 
-                totalTokensSoldRaw += Number(tokenBalance);
-                totalSolanaCollected += expectedSol;
-                break; 
-              }
-
-              const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  quoteResponse: quote,
-                  userPublicKey: kp.publicKey.toBase58(),
-                  wrapAndUnwrapSol: true,
-                  prioritizationFeeLamports: 100000, // Alta prioridad para emergencia
-                }),
-              });
-              const swap = await swapR.json();
-              if (!swap.swapTransaction) continue;
-
-              // Fix: Jupiter v1 retorna VersionedTransaction
-              const txBuf = Buffer.from(swap.swapTransaction, 'base64');
-              let sig: string;
-              try {
-                const vTx = VersionedTransaction.deserialize(txBuf);
-                vTx.sign([kp]);
-                sig = await panicRpc.sendRawTransaction(vTx.serialize(), { maxRetries: 3 });
-              } catch {
-                const tx = Transaction.from(txBuf);
-                tx.sign(kp);
-                sig = await panicRpc.sendRawTransaction(tx.serialize(), { maxRetries: 3 });
-              }
-
-              const bh = await panicRpc.getLatestBlockhash('confirmed');
-              await panicRpc.confirmTransaction({ signature: sig, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }, 'confirmed');
-
-              ok++;
-              sold = true;
-              totalTokensSoldRaw += Number(tokenBalance);
-              totalSolanaCollected += expectedSol;
-              break;
-            } catch (e: any) {
-              console.error(`Panic retry slip ${slip}:`, e);
-              if (slip === 4000) {
-                // Último intento fallido — registrar causa real
-                const cause = String(e?.message || e).includes('429')
-                  ? 'RPC 429'
-                  : String(e?.message || e).slice(0, 30);
-                errors.push({ wallet: wallet.address, cause });
-              }
-            }
-          }
-          if (!sold && !isDryRun) fail++;
-
-          await new Promise(r => setTimeout(r, 600 + Math.random() * 400));
-        } catch (e: any) {
-          fail++;
-          errors.push({ wallet: wallet.address, cause: String(e?.message || e).slice(0, 30) });
-        }
-      }
-
-      // Pausa entre chunks
-      if (i + chunkSize < subs.length && !cancelled) {
-        await new Promise(r => setTimeout(r, 3000));
+    // Decodificar llaves de antemano para evitar costo de CPU en bucle caliente
+    const decryptedSubs = [];
+    for (const w of subsRaw) {
+      try {
+        const pk = decryptWalletKey(w.privateKey);
+        const kp = Keypair.fromSecretKey(bs58.decode(pk));
+        decryptedSubs.push({
+          address: w.address,
+          kp,
+          lastKnownBalance: w.lastKnownBalance || '0',
+          tokenAta: w.tokenAta,
+        });
+      } catch (err) {
+        fail++;
+        errors.push({ wallet: w.address, cause: 'Error de descifrado' });
       }
     }
 
-    // Panel final (Para Empleados y Administrador)
+    // Filtrar wallets con balances mayores a 0 (a menos que sea simulacro)
+    let walletsToProcess = isDryRun 
+      ? decryptedSubs 
+      : decryptedSubs.filter(w => BigInt(w.lastKnownBalance) > 0n);
+
+    // ── 4. LIQUIDITY-AWARE SEQUENCING (Intercalado de saldos) ─────────────────
+    if (walletsToProcess.length > 1) {
+      const sorted = [...walletsToProcess].sort((a, b) => {
+        const balA = BigInt(a.lastKnownBalance);
+        const balB = BigInt(b.lastKnownBalance);
+        return balB > balA ? 1 : (balB < balA ? -1 : 0);
+      });
+      const half = Math.ceil(sorted.length / 2);
+      const large = sorted.slice(0, half);
+      const small = sorted.slice(half);
+      
+      const interleaved = [];
+      for (let i = 0; i < large.length; i++) {
+        interleaved.push(large[i]);
+        if (i < small.length) {
+          interleaved.push(small[i]);
+        }
+      }
+      walletsToProcess = interleaved;
+    }
+
+    // ── 5. PIPELINE ASÍNCRONO CON BACKPRESSURE ───────────────────────────────
+    let index = 0;
+    let dynamicConcurrency = 8; // Concurrencia adaptativa inicial
+    let throttleDelay = 200; // Delay de contrapresión inicial en ms
+
+    const runSwap = async (wallet: typeof walletsToProcess[0]) => {
+      if (cancelled) return;
+      const kp = wallet.kp;
+      const tokenBalance = isDryRun ? '1000000000' : wallet.lastKnownBalance;
+
+      let sold = false;
+      const slippages = [1000, 2000, 4000]; // 10%, 20%, 40%
+
+      for (const slip of slippages) {
+        if (cancelled) break;
+        totalRetries++;
+
+        // Parallel Quote Race con timeout de 1s
+        const quotePromise = (async () => {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 1000);
+          try {
+            const quoteR = await fetch(`https://api.jup.ag/swap/v1/quote?inputMint=${project.tokenAddress}&outputMint=So11111111111111111111111111111111111111112&amount=${tokenBalance}&slippageBps=${slip}`, { signal: controller.signal });
+            clearTimeout(timeoutId);
+            const data = await quoteR.json();
+            if (data && !data.error) return data;
+          } catch (e) {
+            clearTimeout(timeoutId);
+          }
+          throw new Error('Quote timeout/error');
+        })();
+
+        try {
+          const quote = await quotePromise;
+          const expectedSol = Number(quote.outAmount) / LAMPORTS_PER_SOL;
+
+          if (isDryRun) {
+            ok++;
+            sold = true;
+            totalTokensSoldRaw += Number(tokenBalance);
+            totalSolanaCollected += expectedSol;
+            break;
+          }
+
+          // Construir transacción
+          const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              quoteResponse: quote,
+              userPublicKey: kp.publicKey.toBase58(),
+              wrapAndUnwrapSol: true,
+              prioritizationFeeLamports: 150000, // Prioridad extrema
+            }),
+          });
+          const swap = await swapR.json();
+          if (!swap.swapTransaction) continue;
+
+          // Event Loop Resiliency: Ceder hilo antes de firma criptográfica
+          await new Promise(resolve => setImmediate(resolve));
+
+          const txBuf = Buffer.from(swap.swapTransaction, 'base64');
+          let sig: string;
+          try {
+            const vTx = VersionedTransaction.deserialize(txBuf);
+            vTx.sign([kp]);
+            sig = await panicRpc.sendRawTransaction(vTx.serialize(), { maxRetries: 3 });
+          } catch {
+            const tx = Transaction.from(txBuf);
+            tx.sign(kp);
+            sig = await panicRpc.sendRawTransaction(tx.serialize(), { maxRetries: 3 });
+          }
+
+          // Sharded / Rolling Blockhash Pool
+          const bh = await getHotBlockhash();
+          await panicRpc.confirmTransaction({ signature: sig, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }, 'confirmed');
+
+          ok++;
+          sold = true;
+          totalTokensSoldRaw += Number(tokenBalance);
+          totalSolanaCollected += expectedSol;
+
+          // Éxito: aliviar contrapresión gradualmente
+          if (dynamicConcurrency < 12) dynamicConcurrency++;
+          if (throttleDelay > 100) throttleDelay -= 20;
+          break;
+        } catch (e: any) {
+          console.error(`Panic swap failure for ${wallet.address}:`, e?.message || e);
+          
+          // Fallo: aumentar contrapresión de inmediato (Backpressure)
+          dynamicConcurrency = Math.max(2, dynamicConcurrency - 2);
+          throttleDelay = Math.min(1000, throttleDelay + 200);
+
+          if (slip === 4000) {
+            const cause = String(e?.message || e).includes('429')
+              ? 'RPC 429'
+              : String(e?.message || e).slice(0, 30);
+            errors.push({ wallet: wallet.address, cause });
+          }
+        }
+      }
+
+      if (!sold && !isDryRun) fail++;
+    };
+
+    // Procesar cola usando lotes de concurrencia variable
+    while (index < walletsToProcess.length && !cancelled) {
+      const batch = walletsToProcess.slice(index, index + dynamicConcurrency);
+      index += batch.length;
+
+      await Promise.all(batch.map(w => runSwap(w)));
+      
+      // Delay dinámico entre lotes para evitar 429
+      await new Promise(resolve => setTimeout(resolve, throttleDelay));
+    }
+
+    // Panel final (Bloomberg-Style)
     const elapsed = Math.round((Date.now() - startTime) / 1000);
     const finalTokensSold = totalTokensSoldRaw / Math.pow(10, decimals);
-    // El primer intento no es un reintento, calculamos cuántos fueron reintentos extra
-    const extraRetries = Math.max(0, totalRetries - (ok + fail)); 
+    const extraRetries = Math.max(0, totalRetries - (ok + fail));
 
     const summary =
       `🚨 *REPORTE FINAL: VENTA DE EMERGENCIA${isDryRun ? ' (SIMULACRO)' : ''}*\n` +
@@ -971,7 +1021,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       `🪙 *Tokens Vendidos:* \`${finalTokensSold.toLocaleString(undefined, { maximumFractionDigits: 2 })}\`\n` +
       `💰 *Solana Recaudada:* \`~${totalSolanaCollected.toFixed(4)} SOL\`\n\n` +
       `⏱️ *Tiempo Empleado:* \`${elapsed}s\`\n` +
-      `⚡ *Velocidad:* \`${(total / elapsed).toFixed(2)} w/s\`\n` +
+      `⚡ *Velocidad:* \`${(total / (elapsed || 1)).toFixed(2)} w/s\`\n` +
       `🔄 *Reintentos:* \`${extraRetries}\`\n` +
       `🚫 *Errores:* \`${errors.length}\`\n` +
       (cancelled ? `\n🛑 _Cancelado por el usuario en wallet ${ok + fail}/${total}_` : '') +
@@ -979,6 +1029,21 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
     await logToGroup(summary);
     await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() => {});
+    
+    // Persistir balances actualizados en la base de datos de manera diferida
+    try {
+      const updates = decryptedSubs.map(w => ({
+        updateOne: {
+          filter: { address: w.address },
+          update: { $set: { lastKnownBalance: '0' } }
+        }
+      }));
+      if (updates.length > 0 && !isDryRun) {
+        await Wallet.bulkWrite(updates);
+      }
+    } catch (dbErr) {
+      console.error('Error post-panic DB update:', dbErr);
+    }
   })();
 });
 
@@ -1040,13 +1105,20 @@ bot.on('message', async (ctx) => {
       resetState(userId);
       await ctx.reply(`⏳ Generando ${cantidad} wallet(s), por favor espera...`);
       try {
+        const project = await Project.findOne({});
+        const tokenMint = project?.tokenAddress ? new PublicKey(project.tokenAddress) : null;
+
         // Build all keypairs in memory first (fast, no DB yet)
         const docs = [];
         for (let i = 0; i < cantidad; i++) {
           const keypair = Keypair.generate();
           const address = keypair.publicKey.toBase58();
           const privateKey = bs58.encode(keypair.secretKey);
-          docs.push({ address, privateKey, type: 'sub', label: `wallet-${Date.now()}-${i}` });
+          let tokenAta: string | undefined;
+          if (tokenMint) {
+            tokenAta = getAssociatedTokenAddressSync(tokenMint, keypair.publicKey).toBase58();
+          }
+          docs.push({ address, privateKey, type: 'sub', tokenAta, lastKnownBalance: '0', label: `wallet-${Date.now()}-${i}` });
         }
 
         // Single bulk write — 100x faster than sequential creates
@@ -1095,6 +1167,26 @@ bot.on('message', async (ctx) => {
       resetState(userId);
       try {
         await Project.findOneAndUpdate({}, { tokenAddress: text }, { upsert: true, new: true });
+
+        // Bulk update tokenAta for all existing sub-wallets
+        try {
+          const mint = new PublicKey(text);
+          const wallets = await Wallet.find({ type: 'sub' }).select('address');
+          const bulkOps = wallets.map(w => {
+            const tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(w.address)).toBase58();
+            return {
+              updateOne: {
+                filter: { _id: w._id },
+                update: { $set: { tokenAta, lastKnownBalance: '0' } }
+              }
+            };
+          });
+          if (bulkOps.length > 0) {
+            await Wallet.bulkWrite(bulkOps);
+          }
+        } catch (ataErr) {
+          console.error('Error pre-indexing ATAs:', ataErr);
+        }
         
         let tokenInfoText = `👤 *Admin:* ${ctx.from?.first_name}\n🏷️ Configuró un nuevo token a trabajar:\n\`${text}\`\n\n`;
         let imageUrl = '';
