@@ -6,20 +6,10 @@ import bs58 from 'bs58';
 import { connectDB } from '../utils/db';
 import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
-import type { WalletPersona } from '../models/Wallet';
-import { encrypt } from '../utils/crypto';
-import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling, getDelayRecommendation } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling } from '../utils/rpcHealth';
 
-// ─── GENERADOR DE PERSONAS ───────────────────────────────────────────────────
-function getRandomPersona(): WalletPersona {
-  const rand = Math.random();
-  if (rand < 0.25) return 'scalper'; // 25%
-  if (rand < 0.45) return 'hodler';  // 20%
-  if (rand < 0.65) return 'swing';   // 20%
-  if (rand < 0.80) return 'sniper';  // 15%
-  if (rand < 0.95) return 'cold';    // 15%
-  return 'panic';                    // 5%
-}
+
+
 
 dotenv.config();
 
@@ -171,12 +161,12 @@ const progressBar = (current: number, total: number, len = 10): string => {
 // ─── MENÚ PRINCIPAL ───────────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
-  ['💰 Fondear', '⚡ Microtráfico'],
-  ['🚨 Vender Todo', '📈 Auto-Monitoreo'],
-  ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
-  ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
-  ['💣 Wipe DB', '🧪 Modo Simulacro'],
-  ['🩺 Estado del Sistema', '❓ Ayuda'],
+  ['💰 Fondear', '🚨 Vender Todo'],
+  ['📈 Auto-Monitoreo', '🔑 Wallet Maestra'],
+  ['🏷️ Token a Trabajar', '🔄 Refund Master'],
+  ['🗑️ Eliminar Wallets', '💣 Wipe DB'],
+  ['🧪 Modo Simulacro', '🩺 Estado del Sistema'],
+  ['❓ Ayuda'],
 ]).resize();
 
 connectDB();
@@ -262,24 +252,14 @@ function latencyBar(ms: number | null): string {
 async function buildHealthPanel(): Promise<string> {
   const pub     = getPublicRpcStatus();
   const hel     = getHeliusRpcStatus();
-  const err429  = await getErrors429Last60s();   // ← lee de MongoDB (compartido con worker)
+  const err429  = await getErrors429Last60s();
   const credits = await getHeliusCredits();
-  const rec     = getDelayRecommendation(err429, pub.latencyMs);
 
-  // Lee el delay actual configurado en la BD
-  const project = await Project.findOne({}).lean() as any;
-  const currentDelayMin: number = project?.microtrafficDelayMin ?? 60;
-  const currentDelayMax: number = project?.microtrafficDelayMax ?? 120;
-  // El usuario ya tiene un preset igual o más alto → no necesita cambiar nada
-  const alreadyCovered = currentDelayMin >= rec.minSec;
-
-  // Si aún no hubo primer chequeo
   const neverChecked = pub.lastChecked.getTime() === 0;
   const secsSince = neverChecked
     ? null
     : Math.round((Date.now() - pub.lastChecked.getTime()) / 1000);
 
-  // Créditos Helius
   let creditsLine: string;
   if (credits.remaining === null) {
     creditsLine = `💳 Créditos: [Ver en Dashboard](${credits.dashboardUrl})`;
@@ -292,33 +272,9 @@ async function buildHealthPanel(): Promise<string> {
     ? `\n  📊 Usados: \`${credits.used.toLocaleString()}\` en este ciclo`
     : '';
 
-  // Errores 429 + recomendación coherente con los botones del dashboard
-  let err429Block: string;
-  if (err429 === 0) {
-    err429Block =
-      `*📊 Errores de Sobrecarga*\n` +
-      `  ✅ Sin errores 429 recientes\n` +
-      `  ${rec.label}\n` +
-      `  ⏱️ Delay configurado: \`${currentDelayMin}s – ${currentDelayMax}s\` _(óptimo)_`;
-  } else if (alreadyCovered) {
-    // El delay actual ya es suficiente — no pedirle que cambie nada
-    const bar = err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥';
-    err429Block =
-      `*📊 Errores de Sobrecarga*\n` +
-      `  ${bar} *${err429}* errores 429 en los últimos 60s\n` +
-      `  ✅ Tu preset actual \`${currentDelayMin}s – ${currentDelayMax}s\` ya es adecuado\n` +
-      `  _Los errores restantes son residuales — desaparecerán solos._`;
-  } else {
-    // El delay actual es insuficiente — recomendar subir
-    const bar = err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥';
-    err429Block =
-      `*📊 Errores de Sobrecarga*\n` +
-      `  ${bar} *${err429}* errores 429 en los últimos 60s\n` +
-      `  ${rec.label}\n\n` +
-      `  🔧 *Sube al siguiente preset:*\n` +
-      `  \`${rec.buttonLabel}\`\n` +
-      `  _(⚡ Microtráfico → /dashboard)_`;
-  }
+  const err429Block = err429 === 0
+    ? `*📊 Errores RPC*\n  ✅ Sin errores 429 recientes`
+    : `*📊 Errores RPC*\n  ${err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥'} *${err429}* errores 429 en los últimos 60s`;
 
   const timeFooter = neverChecked
     ? `🕐 _Primer chequeo en progreso..._`
@@ -338,6 +294,7 @@ async function buildHealthPanel(): Promise<string> {
     timeFooter
   );
 }
+
 
 bot.hears('🩺 Estado del Sistema', async (ctx) => {
   const panel = await buildHealthPanel();
@@ -371,9 +328,8 @@ bot.hears('❓ Ayuda', (ctx) => {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
         [Markup.button.callback('⚙️ Setup Inicial', 'help_setup'), Markup.button.callback('💼 Gestión de Wallets', 'help_wallets')],
-        [Markup.button.callback('🌳 Fondeo y Refund', 'help_funding'), Markup.button.callback('⚡ Microtráfico', 'help_micro')],
-        [Markup.button.callback('📊 Monitoreo y MC', 'help_monitor'), Markup.button.callback('🚨 Salida y Limpieza', 'help_cleanup')],
-        [Markup.button.callback('🛡️ Seguridad Técnica', 'help_security')],
+        [Markup.button.callback('🌳 Fondeo y Refund', 'help_funding'), Markup.button.callback('📊 Monitoreo y MC', 'help_monitor')],
+        [Markup.button.callback('🚨 Salida y Limpieza', 'help_cleanup'), Markup.button.callback('🛡️ Seguridad Técnica', 'help_security')],
       ]),
     }
   );
@@ -383,7 +339,7 @@ bot.action('help_setup', (ctx) => {
   ctx.editMessageText(
     '⚙️ *CONFIGURACIÓN INICIAL*\n\n' +
     '• *🔑 Wallet Maestra:* Aquí vinculas la billetera que tiene el capital principal. Es la fuente de todo el fondeo.\n' +
-    '• *🏷️ Token a Trabajar:* Ingresa el Mint Address (CA) del token en el que quieres generar volumen. El bot usará esta dirección para microtráfico, ventas y monitoreo.',
+    '• *🏷️ Token a Trabajar:* Ingresa el Mint Address (CA) del token que quieres monitorear y vender.',
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
   );
 });
@@ -406,16 +362,6 @@ bot.action('help_funding', (ctx) => {
   );
 });
 
-bot.action('help_micro', (ctx) => {
-  ctx.editMessageText(
-    '⚡ *OPERACIONES DE VOLUMEN (PERSONA ENGINE)*\n\n' +
-    '• *Personas:* Cada wallet recibe un perfil aleatorio (Scalper, HODLer, Swing, Sniper, Cold, Panic) para no operar como clones y evadir heurísticas on-chain.\n' +
-    '• *Random Slippage:* Cada swap usa slippage aleatorio (300-800 bps) simulando diferentes configuraciones humanas.\n' +
-    '• *Human Failures:* Si una tx falla, no hay retrys inmediatos perfectos. Se descarta hasta el próximo ciclo.\n' +
-    '• *Dead Cycles:* Tras operar N veces, algunas wallets "duermen" por un periodo.',
-    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'help_main')]]) }
-  );
-});
 
 bot.action('help_monitor', (ctx) => {
   ctx.editMessageText(
@@ -454,9 +400,8 @@ bot.action('help_main', (ctx) => {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
         [Markup.button.callback('⚙️ Setup Inicial', 'help_setup'), Markup.button.callback('💼 Gestión de Wallets', 'help_wallets')],
-        [Markup.button.callback('🌳 Fondeo y Refund', 'help_funding'), Markup.button.callback('⚡ Microtráfico', 'help_micro')],
-        [Markup.button.callback('📊 Monitoreo y MC', 'help_monitor'), Markup.button.callback('🚨 Salida y Limpieza', 'help_cleanup')],
-        [Markup.button.callback('🛡️ Seguridad Técnica', 'help_security')],
+        [Markup.button.callback('🌳 Fondeo y Refund', 'help_funding'), Markup.button.callback('📊 Monitoreo y MC', 'help_monitor')],
+        [Markup.button.callback('🚨 Salida y Limpieza', 'help_cleanup'), Markup.button.callback('🛡️ Seguridad Técnica', 'help_security')],
       ]),
     }
   );
@@ -488,20 +433,9 @@ async function buildDashboard(): Promise<string> {
   const retiredCount = await Wallet.countDocuments({ type: 'sub', retired: true });
   const activeCount = walletsCount - retiredCount;
 
-  const microStatus = project?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
   const monStatus = project?.monitoringInterval ? `⏱️ Cada ${(project.monitoringInterval / 1000)}s` : '⛔ OFF';
   const whaleStatus = project?.whaleAlertsEnabled !== false ? '🟢 ACTIVO' : '🔴 INACTIVO';
 
-  // ── Presupuesto Estimado ──
-  let burnRateStr = '0.00 SOL/h';
-  if (project?.microtrafficEnabled && activeCount > 0) {
-    const avgDelay = ((project.microtrafficDelayMin + project.microtrafficDelayMax) / 2);
-    // Assuming ~0.0025 SOL per swap (gas + priority) and ~85% of active wallets operating
-    const swapsPerHourPerWallet = 3600 / avgDelay;
-    const estimatedSwapsPerHour = swapsPerHourPerWallet * (activeCount * 0.85);
-    const estimatedBurn = estimatedSwapsPerHour * 0.0025;
-    burnRateStr = `~${estimatedBurn.toFixed(3)} SOL/h`;
-  }
 
   return `<b>📊 DASHBOARD MASTER PUMP</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -520,9 +454,7 @@ async function buildDashboard(): Promise<string> {
     `Activas:         ${activeCount}\n` +
     `Jubiladas:       ${retiredCount}\n` +
     `</pre>\n` +
-    `⚡ <b>Microtráfico:</b> <code>${microStatus}</code>\n` +
     `🐳 <b>Whale Alerts:</b>  <code>${whaleStatus}</code>\n` +
-    `🔥 <b>Burn Rate:</b>    <code>${burnRateStr}</code>\n` +
     `📈 <b>Monitoreo:</b>    <code>${monStatus}</code>\n` +
     `🧪 <b>Simulacro:</b>    ${(project as any)?.dryRunEnabled ? '🟡 ACTIVO (sin txs)' : '⚫ INACTIVO'}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -534,8 +466,7 @@ bot.command('dashboard', async (ctx) => {
   ctx.reply(text, {
     parse_mode: 'HTML',
     ...Markup.inlineKeyboard([
-      [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
-      [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
+      [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
     ]),
   });
 });
@@ -546,8 +477,7 @@ bot.action('refresh_dashboard', async (ctx) => {
     await ctx.editMessageText(text, {
       parse_mode: 'HTML',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
-        [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
+        [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
       ]),
     });
     await ctx.answerCbQuery('✅ Actualizado');
@@ -565,87 +495,11 @@ bot.action('toggle_whales', async (ctx) => {
     await ctx.editMessageText(text, {
       parse_mode: 'HTML',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard')],
-        [Markup.button.callback('⚙️ Config Microtráfico', 'config_micro'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
+        [Markup.button.callback('🔄 Actualizar', 'refresh_dashboard'), Markup.button.callback('🐳 Toggle Whales', 'toggle_whales')],
       ]),
     });
     await ctx.answerCbQuery(`🐳 Whale Alerts: ${newVal ? '🟢 ACTIVADAS' : '🔴 DESACTIVADAS'}`);
   } catch { await ctx.answerCbQuery('⚠️ Error'); }
-});
-
-// ─── CONFIG MICROTRÁFICO (Inline) ─────────────────────────────────────────────
-bot.action('config_micro', async (ctx) => {
-  const p = await Project.findOne({});
-  const status = p?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
-  const delay = `${p?.microtrafficDelayMin || 10}-${p?.microtrafficDelayMax || 60}s`;
-  const range = `${p?.microtrafficBuyMin || 0.001}-${p?.microtrafficBuyMax || 0.01} SOL`;
-  await ctx.editMessageText(
-    `⚙️ *Configuración de Microtráfico*\n\n` +
-    `Estado: ${status}\n` +
-    `⏱️ Delay: ${delay}\n` +
-    `💰 Rango: ${range}\n\n` +
-    `⚠️ *RPC Público:* Usa delay ≥ 60s\n` +
-    `🔑 *RPC Privado:* Usa delay ≥ 10s`,
-    {
-      parse_mode: 'Markdown',
-      ...Markup.inlineKeyboard([
-        [Markup.button.callback('⏱️ 60-120s (RPC Público)', 'set_delay_60_120'), Markup.button.callback('⏱️ 120-300s (Seguro)', 'set_delay_120_300')],
-        [Markup.button.callback('⏱️ 300-600s (Sobrecarga)', 'set_delay_300_600'), Markup.button.callback('⏱️ 600-800s (Crítico)', 'set_delay_600_800')],
-        [Markup.button.callback('⏱️ 30-90s (RPC Privado)', 'set_delay_30_90'), Markup.button.callback('⏱️ 10-30s (RPC Premium)', 'set_delay_10_30')],
-        [Markup.button.callback('💰 0.001-0.005', 'set_range_1_5'), Markup.button.callback('💰 0.005-0.01', 'set_range_5_10')],
-        [Markup.button.callback('💰 0.01-0.05', 'set_range_10_50'), Markup.button.callback('💰 0.05-0.1', 'set_range_50_100')],
-        [Markup.button.callback(p?.microtrafficEnabled ? '⏹ Desactivar' : '▶️ Activar', 'toggle_micro')],
-        [Markup.button.callback('◀️ Volver', 'refresh_dashboard')],
-      ]),
-    }
-  );
-  await ctx.answerCbQuery();
-});
-
-bot.action(/set_delay_(\d+)_(\d+)/, async (ctx) => {
-  const min = parseInt(ctx.match![1]); const max = parseInt(ctx.match![2]);
-  await Project.findOneAndUpdate({}, { microtrafficDelayMin: min, microtrafficDelayMax: max }, { upsert: true });
-  await logToGroup(`⚙️ Delay microtráfico: ${min}-${max}s`);
-  await ctx.answerCbQuery(`✅ Delay: ${min}-${max}s`);
-  await (ctx as any).callbackQuery && ctx.editMessageText('⚙️ Configuración guardada. Presiona Volver.', { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'config_micro')]]) });
-});
-
-bot.action(/set_range_(\d+)_(\d+)/, async (ctx) => {
-  const map: Record<string, [number,number]> = {'1_5':[0.001,0.005],'5_10':[0.005,0.01],'10_50':[0.01,0.05],'50_100':[0.05,0.1]};
-  const key = `${ctx.match![1]}_${ctx.match![2]}`;
-  const [bMin, bMax] = map[key] || [0.001, 0.01];
-  await Project.findOneAndUpdate({}, { microtrafficBuyMin: bMin, microtrafficBuyMax: bMax }, { upsert: true });
-  await logToGroup(`⚙️ Rango microtráfico: ${bMin}-${bMax} SOL`);
-  await ctx.answerCbQuery(`✅ Rango: ${bMin}-${bMax} SOL`);
-  await ctx.editMessageText('⚙️ Configuración guardada. Presiona Volver.', { ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'config_micro')]]) });
-});
-
-bot.action('toggle_micro', async (ctx) => {
-  const p = await Project.findOne({});
-  const newVal = !(p?.microtrafficEnabled);
-
-  if (newVal) { // Intentando activar
-    if (!p?.tokenAddress) {
-      await ctx.answerCbQuery('❌ Error: Configura un Token a Trabajar primero.', { show_alert: true });
-      return;
-    }
-    const walletCount = await Wallet.countDocuments({ type: 'sub' });
-    if (walletCount === 0) {
-      await ctx.answerCbQuery('❌ Error: No hay wallets secundarias creadas.', { show_alert: true });
-      return;
-    }
-  }
-
-  await Project.findOneAndUpdate({}, { microtrafficEnabled: newVal }, { upsert: true });
-  await logToGroup(`⚡ Microtráfico ${newVal ? 'ACTIVADO' : 'DESACTIVADO'}`);
-  await ctx.answerCbQuery(newVal ? '▶️ Activado' : '⏹ Desactivado');
-  // Refresh config view
-  const p2 = await Project.findOne({});
-  const status = p2?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
-  await ctx.editMessageText(`⚙️ *Microtráfico: ${status}*`, {
-    parse_mode: 'Markdown',
-    ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver', 'config_micro')]]),
-  });
 });
 
 // ─── CREAR WALLETS ────────────────────────────────────────────────────────────
@@ -721,12 +575,7 @@ bot.hears('💰 Fondear', async (ctx) => {
   ctx.reply(`💰 *Fondear Wallets*\n\nTienes *${walletCount}* wallets generadas.\n\n¿Cuánto SOL deseas enviar a *CADA UNA* de ellas?\n\n(Ejemplo: 0.1)`, { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() });
 });
 
-// ─── MICROTRÁFICO ───────────────────────────────────────────────────────────
-bot.hears('⚡ Microtráfico', async (ctx) => {
-  const p = await Project.findOne({});
-  const status = p?.microtrafficEnabled ? '🟢 ACTIVO' : '🔴 INACTIVO';
-  ctx.reply(`⚡ *Microtráfico: ${status}*\n\nUsa /dashboard para configurar delays, rangos y activar/desactivar.`, { parse_mode: 'Markdown', ...mainMenu });
-});
+
 
 // ─── ELIMINAR WALLETS ─────────────────────────────────────────────────────
 bot.hears('🗑️ Eliminar Wallets', (ctx) => {
@@ -933,11 +782,10 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
   // ── DETENER PROCESOS EN SEGUNDO PLANO ─────────────────────────────────────
   await Project.findOneAndUpdate({}, {
-    microtrafficEnabled: false,
     monitoringInterval: 0,
     whaleAlertsEnabled: false
   });
-  await logToGroup(`⚠️ *SISTEMA EN MODO PÁNICO*\nMicrotráfico, Monitoreo y Whale Alerts detenidos automáticamente.`);
+  await logToGroup(`⚠️ *SISTEMA EN MODO PÁNICO*\nMonitoreo y Whale Alerts detenidos automáticamente.`);
 
   // ── DESACOPLAMOS PARA EVITAR TIMEOUT 90s DE TELEGRAF ──────────────────────
   (async () => {
@@ -1127,7 +975,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       `🔄 *Reintentos:* \`${extraRetries}\`\n` +
       `🚫 *Errores:* \`${errors.length}\`\n` +
       (cancelled ? `\n🛑 _Cancelado por el usuario en wallet ${ok + fail}/${total}_` : '') +
-      `\n⚠️ _Microtráfico, Monitoreo y Whale Alerts continúan DETENIDOS._`;
+      `\n⚠️ _Monitoreo y Whale Alerts continúan DETENIDOS._`;
 
     await logToGroup(summary);
     await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() => {});
@@ -1198,8 +1046,7 @@ bot.on('message', async (ctx) => {
           const keypair = Keypair.generate();
           const address = keypair.publicKey.toBase58();
           const privateKey = bs58.encode(keypair.secretKey);
-          const persona = getRandomPersona();
-          docs.push({ address, privateKey, type: 'sub', persona, label: `wallet-${Date.now()}-${i}` });
+          docs.push({ address, privateKey, type: 'sub', label: `wallet-${Date.now()}-${i}` });
         }
 
         // Single bulk write — 100x faster than sequential creates

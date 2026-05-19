@@ -7,12 +7,6 @@ export interface IProject extends Document {
   status: 'active' | 'paused' | 'stopped';
   monitoringInterval?: number;
   lastMonitorRun?: Date;
-  // Microtráfico config
-  microtrafficEnabled: boolean;
-  microtrafficDelayMin: number;  // segundos
-  microtrafficDelayMax: number;  // segundos
-  microtrafficBuyMin: number;    // SOL
-  microtrafficBuyMax: number;    // SOL
   dryRunEnabled?: boolean;
   whaleAlertsEnabled?: boolean;
 
@@ -28,11 +22,6 @@ const ProjectSchema: Schema = new Schema({
   status: { type: String, enum: ['active', 'paused', 'stopped'], default: 'active' },
   monitoringInterval: { type: Number, default: 0 },
   lastMonitorRun: { type: Date, default: new Date(0) },
-  microtrafficEnabled: { type: Boolean, default: false },
-  microtrafficDelayMin: { type: Number, default: 60 },  // 60s mínimo (RPC público safe)
-  microtrafficDelayMax: { type: Number, default: 120 }, // 120s máximo (RPC público safe)
-  microtrafficBuyMin: { type: Number, default: 0.001 },
-  microtrafficBuyMax: { type: Number, default: 0.01 },
   dryRunEnabled: { type: Boolean, default: false },
   whaleAlertsEnabled: { type: Boolean, default: true },
   partnerGroupId: { type: String, default: '' },
