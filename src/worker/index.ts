@@ -36,11 +36,18 @@ const ataOwnerCache = new Map<string, string>();
 const whaleLedger = new Map<string, number>(); // owner -> timestamp de última alerta
 const WHALE_ALERT_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutos entre alertas por la misma ballena
 
-// ─── WHALE ALERT MONITOR ──────────────────────────────────────────────────────
+// BUG-17 FIX: Async Loop Lock para evitar superposiciones concurrentes
+let isWhaleLoopRunning = false;
+
 const whaleAlertLoop = async () => {
+  if (isWhaleLoopRunning) return;
+  isWhaleLoopRunning = true;
   try {
     const project = await Project.findOne({});
-    if (!project?.tokenAddress || project.whaleAlertsEnabled === false) return;
+    if (!project?.tokenAddress || project.whaleAlertsEnabled === false) {
+      isWhaleLoopRunning = false;
+      return;
+    }
 
     const mint = new PublicKey(project.tokenAddress);
     const largest = await panicRpc.getTokenLargestAccounts(mint);
@@ -76,14 +83,23 @@ const whaleAlertLoop = async () => {
     }
   } catch (err) {
     console.error('Whale alert error:', err);
+  } finally {
+    isWhaleLoopRunning = false;
   }
 };
 
-// ─── BALANCE CACHE LOOP ────────────────────────────────────────────────────────
+// BUG-17 FIX: Async Loop Lock para evitar superposiciones concurrentes
+let isBalanceLoopRunning = false;
+
 const balanceCacheLoop = async () => {
+  if (isBalanceLoopRunning) return;
+  isBalanceLoopRunning = true;
   try {
     const project = await Project.findOne({});
-    if (!project?.tokenAddress) return;
+    if (!project?.tokenAddress) {
+      isBalanceLoopRunning = false;
+      return;
+    }
 
     const mint = new PublicKey(project.tokenAddress);
     const subWallets = await Wallet.find({ type: 'sub', retired: { $ne: true } });
@@ -143,6 +159,8 @@ const balanceCacheLoop = async () => {
     }
   } catch (err) {
     console.error('Balance cache loop error:', err);
+  } finally {
+    isBalanceLoopRunning = false;
   }
 };
 

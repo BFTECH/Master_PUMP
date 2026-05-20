@@ -884,28 +884,66 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       decimals = (mintInfo.value?.data as any)?.parsed?.info?.decimals ?? 6;
     } catch {}
 
-    // Decodificar llaves de antemano para evitar costo de CPU en bucle caliente
-    const decryptedSubs = [];
-    for (const w of subsRaw) {
+    // BUG-16 FIX: Panic Preflight Refresh (Sincronización masiva de balances en tiempo real)
+    if (!isDryRun && subsRaw.length > 0) {
       try {
-        const pk = decryptWalletKey(w.privateKey);
-        const kp = Keypair.fromSecretKey(bs58.decode(pk));
-        decryptedSubs.push({
-          address: w.address,
-          kp,
-          lastKnownBalance: w.lastKnownBalance || '0',
-          tokenAta: w.tokenAta,
-        });
-      } catch (err) {
-        fail++;
-        errors.push({ wallet: w.address, cause: 'Error de descifrado' });
+        await logToGroup(`⏳ Preflight: Sincronizando balances en tiempo real para ${subsRaw.length} wallets via RPC...`);
+        const batchSize = 100;
+        const bulkUpdates = [];
+        
+        for (let i = 0; i < subsRaw.length; i += batchSize) {
+          const batch = subsRaw.slice(i, i + batchSize);
+          const publicKeys = batch.map(w => w.tokenAta ? new PublicKey(w.tokenAta) : null).filter(Boolean) as PublicKey[];
+          
+          if (publicKeys.length > 0) {
+            const accountsInfo = await panicRpc.getMultipleAccountsInfo(publicKeys);
+            for (let j = 0; j < batch.length; j++) {
+              const info = accountsInfo[j];
+              let balance = '0';
+              if (info && info.data) {
+                try {
+                  const data = Buffer.from(info.data);
+                  const amount = data.readBigUInt64LE(64);
+                  balance = amount.toString();
+                } catch {}
+              }
+              // Actualizar en el objeto en memoria
+              batch[j].lastKnownBalance = balance;
+              
+              // Preparar actualización en DB
+              bulkUpdates.push({
+                updateOne: {
+                  filter: { address: batch[j].address },
+                  update: { $set: { lastKnownBalance: balance, lastKnownBalanceUpdatedAt: new Date() } }
+                }
+              });
+            }
+          }
+          // Pequeño delay anti rate-limit
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        
+        if (bulkUpdates.length > 0) {
+          await Wallet.bulkWrite(bulkUpdates, { ordered: false });
+        }
+      } catch (err: any) {
+        console.error('Preflight refresh balances error:', err);
+        await logToGroup(`⚠️ Error en preflight refresh: ${err?.message || err}. Usando balances en caché.`);
       }
     }
 
-    // Filtrar wallets con balances mayores a 0 (a menos que sea simulacro)
-    let walletsToProcess = isDryRun 
-      ? decryptedSubs 
-      : decryptedSubs.filter(w => BigInt(w.lastKnownBalance) > 0n);
+    // BUG-15 FIX: Filtrar primero por balance si no es simulacro para no cargar/descifrar carteras vacías en memoria
+    const rawToProcess = isDryRun 
+      ? subsRaw 
+      : subsRaw.filter(w => BigInt(w.lastKnownBalance || '0') > 0n);
+
+    // Guardar solo la información básica y la clave privada encriptada. No materializar el Keypair aún.
+    let walletsToProcess = rawToProcess.map(w => ({
+      address: w.address,
+      privateKey: w.privateKey, // Aún cifrada
+      lastKnownBalance: w.lastKnownBalance || '0',
+      tokenAta: w.tokenAta,
+    }));
 
     // ── 4. LIQUIDITY-AWARE SEQUENCING (Intercalado de saldos) ─────────────────
     if (walletsToProcess.length > 1) {
@@ -935,7 +973,19 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
     const runSwap = async (wallet: typeof walletsToProcess[0]) => {
       if (cancelled) return;
-      const kp = wallet.kp;
+      
+      // BUG-15 FIX: Lazy Keypair Materialization
+      // Cargar y descifrar la llave privada únicamente en el instante de la transacción, liberando la memoria al instante
+      let kp: Keypair;
+      try {
+        const pk = decryptWalletKey(wallet.privateKey);
+        kp = Keypair.fromSecretKey(bs58.decode(pk));
+      } catch (err) {
+        fail++;
+        errors.push({ wallet: wallet.address, cause: 'Error de descifrado' });
+        return;
+      }
+      
       const tokenBalance = isDryRun ? '1000000000' : wallet.lastKnownBalance;
 
       let sold = false;
@@ -1198,11 +1248,13 @@ bot.on('message', async (ctx) => {
       // SEC-02 FIX: Borrar el mensaje con la PK del historial de chat inmediatamente
       await ctx.deleteMessage().catch(() => {});
       try {
-        // BUG-02 FIX: Cifrado EXPLÍCITO antes de findOneAndUpdate (los hooks pre-save NO corren con findOneAndUpdate)
+        // BUG-14 FIX: Derivar la dirección pública real de la billetera maestra a partir de su clave privada
+        const keypair = Keypair.fromSecretKey(bs58.decode(text));
+        const address = keypair.publicKey.toBase58();
         const encryptedMasterPK = encrypt(text);
         await Wallet.findOneAndUpdate(
           { type: 'master' },
-          { privateKey: encryptedMasterPK, address: 'master-pending', type: 'master', label: 'Master Wallet' },
+          { privateKey: encryptedMasterPK, address, type: 'master', label: 'Master Wallet' },
           { upsert: true, new: true }
         );
         await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n🔑 Actualizó la *Wallet Maestra* del proyecto.`);
@@ -1464,14 +1516,18 @@ bot.on('message', async (ctx) => {
   }
 });
 
-// ─── BACKGROUND LOOP DE MONITOREO ──────────────────────────────────────────────
-// BUG-08 FIX: Almacenar referencia para poder limpiar el intervalo en graceful shutdown
+// BUG-17 FIX: Async Loop Lock para evitar superposición de tareas de red/DexScreener concurrentes
+let isMonitoringRunning = false;
+
 const monitoringTimerHandle = setInterval(async () => {
   if (!LOG_GROUP_ID) return;
+  if (isMonitoringRunning) return; // Evita superposición (overlap) si el anterior tarda en completarse
   
+  isMonitoringRunning = true;
   try {
     const project = await Project.findOne({});
     if (!project || !project.tokenAddress || !project.monitoringInterval || project.monitoringInterval === 0) {
+      isMonitoringRunning = false;
       return;
     }
 
@@ -1514,6 +1570,8 @@ const monitoringTimerHandle = setInterval(async () => {
     }
   } catch (err) {
     console.error('Error en el loop de monitoreo:', err);
+  } finally {
+    isMonitoringRunning = false;
   }
 }, 10000); // Check every 10 seconds
 
