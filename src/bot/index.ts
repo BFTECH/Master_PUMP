@@ -496,7 +496,8 @@ bot.hears('❓ FAQ', (ctx) => {
         [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
         [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
         [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
-        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')]
+        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')],
+        [Markup.button.callback('6️⃣ ¿Qué moneda reconoce para refundar?', 'faq_refund')]
       ])
     }
   );
@@ -512,7 +513,8 @@ bot.action('faq_back', (ctx) => {
         [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
         [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
         [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
-        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')]
+        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')],
+        [Markup.button.callback('6️⃣ ¿Qué moneda reconoce para refundar?', 'faq_refund')]
       ])
     }
   );
@@ -591,6 +593,19 @@ bot.action('faq_minsol', (ctx) => {
     `1. **El Capital de Compra:** El SOL que usarás para comprar el token (depende totalmente de tu estrategia).\n` +
     `2. **El Solvency Buffer (Gas de emergencia):** El bot exige que cada sub-wallet activa tanga una reserva pre-posicionada de **0.007 SOL** (~$1 USD) para poder ejecutar el Panic Sell.\n\n` +
     `*Ejemplo:* Si vas a operar con 50 wallets, necesitas \`50 x 0.007 = 0.35 SOL\` adicionales en tu Master Wallet solo para mantener activo el escudo de solvencia.`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
+  );
+});
+
+bot.action('faq_refund', (ctx) => {
+  ctx.editMessageText(
+    `❓ *FAQ: ¿Qué tipo de moneda reconoce el bot para refundar?*\n\n` +
+    `El botón **🔄 Refund Master** (y el bot en general para sus operaciones de fondeo y retiro de emergencia) reconoce y opera exclusivamente con **SOL (Solana Nativo)**.\n\n` +
+    `*¿Por qué solo SOL?*\n` +
+    `1. **El Combustible:** Todas las sub-wallets necesitan SOL nativo para pagar los fees de las transacciones (el gas) en la red de Solana.\n` +
+    `2. **Refugio Post-Venta:** Cuando haces un _Panic Sell_, todos los tokens (memecoins, etc.) que compraste se venden automáticamente y se convierten de vuelta a SOL.\n` +
+    `3. **El Barrido (Sweep):** Al usar el Refund Master, el bot hace un barrido absoluto tomando todo ese SOL acumulado de las sub-wallets y lo envía de regreso a tu Master Wallet de forma segura.\n\n` +
+    `_Nota:_ El bot no transfiere los tokens SPL (memecoins) de vuelta a la Master Wallet porque la estrategia del bot es liquidarlos por SOL en el mercado.`,
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
   );
 });
