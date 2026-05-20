@@ -321,6 +321,18 @@ async function buildHealthPanel(): Promise<string> {
   const err429  = await getErrors429Last60s();
   const credits = await getHeliusCredits();
 
+  const subWallets = await Wallet.find({ type: 'sub', retired: { $ne: true } }, 'solBalance').lean();
+  let okBuffer = 0;
+  let lowBuffer = 0;
+  const MIN_SOL_BUFFER_LAMPORTS = 0.005 * 1_000_000_000;
+  for(const w of subWallets) {
+     if (Number(w.solBalance || '0') >= MIN_SOL_BUFFER_LAMPORTS) okBuffer++;
+     else lowBuffer++;
+  }
+  const solvencyBlock = `*🛡️ Solvency Buffer*\n` +
+    `  ✅ ${okBuffer}/${subWallets.length} wallets con fee garantizado\n` +
+    `  ${lowBuffer > 0 ? `⚠️ ${lowBuffer} wallets deficientes (en rebalanceo)` : `🛡️ 100% blindado`}`;
+
   const neverChecked = pub.lastChecked.getTime() === 0;
   const secsSince = neverChecked
     ? null
@@ -357,6 +369,7 @@ async function buildHealthPanel(): Promise<string> {
     `  📦 Bloque: \`${hel.blockHeight?.toLocaleString() ?? 'esperando...'}\`\n` +
     `  ${creditsLine}${usedLine}\n\n` +
     err429Block + `\n\n` +
+    solvencyBlock + `\n\n` +
     timeFooter
   );
 }

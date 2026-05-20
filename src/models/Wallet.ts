@@ -13,6 +13,8 @@ export interface IWallet extends Document {
   tokenAta?: string;
   lastKnownBalance?: string;
   lastKnownBalanceUpdatedAt?: Date;
+  solBalance?: string;
+  solBalanceUpdatedAt?: Date;
   createdAt: Date;
 }
 
@@ -26,6 +28,8 @@ const WalletSchema: Schema = new Schema({
   tokenAta: { type: String },
   lastKnownBalance: { type: String, default: '0' },
   lastKnownBalanceUpdatedAt: { type: Date },
+  solBalance: { type: String, default: '0' },
+  solBalanceUpdatedAt: { type: Date },
   createdAt: { type: Date, default: Date.now },
 });
 

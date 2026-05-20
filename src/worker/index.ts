@@ -6,6 +6,7 @@ import { connectDB } from '../utils/db';
 import Wallet from '../models/Wallet';
 import Project from '../models/Project';
 import { startRpcHealthPolling } from '../utils/rpcHealth';
+import { runSolvencyCheck } from '../utils/solvencyBuffer';
 
 dotenv.config();
 
@@ -177,22 +178,38 @@ const balanceCacheLoop = async () => {
   }
 };
 
+// ─── SOLVENCY BUFFER LOOP ───────────────────────────────────────────────────
+let isSolvencyLoopRunning = false;
+const solvencyBufferLoop = async () => {
+  if (isSolvencyLoopRunning) return;
+  isSolvencyLoopRunning = true;
+  try {
+    await runSolvencyCheck(monitorRpc, sendLog);
+  } catch (err) {
+    console.error('Solvency buffer error:', err);
+  } finally {
+    isSolvencyLoopRunning = false;
+  }
+};
+
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
-// BUG-08 FIX: Almacenar referencias para poder limpiar intervalos en graceful shutdown
 const whaleIntervalHandle = setInterval(whaleAlertLoop, 180000); // Every 3 minutes (uses Helius RPC)
 const balanceIntervalHandle = setInterval(balanceCacheLoop, 60000); // Every 60 seconds (updates cache in DB)
+const solvencyIntervalHandle = setInterval(solvencyBufferLoop, 120000); // Every 120 seconds
 
 // Initial runs
 const whaleTimeoutHandle = setTimeout(whaleAlertLoop, 5000);
 const balanceTimeoutHandle = setTimeout(balanceCacheLoop, 10000);
+const solvencyTimeoutHandle = setTimeout(solvencyBufferLoop, 15000);
 
-// BUG-08 FIX: Graceful shutdown — limpia intervalos antes de cerrar
 const gracefulStop = (signal: string): void => {
   console.log(`⏹️ Worker: Señal ${signal} recibida. Cerrando worker limpiamente...`);
   clearInterval(whaleIntervalHandle);
   clearInterval(balanceIntervalHandle);
+  clearInterval(solvencyIntervalHandle);
   clearTimeout(whaleTimeoutHandle);
   clearTimeout(balanceTimeoutHandle);
+  clearTimeout(solvencyTimeoutHandle);
   process.exit(0);
 };
 
