@@ -8,7 +8,7 @@ import { connectDB } from '../utils/db';
 import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling } from '../utils/rpcHealth';
-
+import { ExecutionRiskEngine } from '../utils/executionRiskEngine';
 
 
 
@@ -1022,6 +1022,9 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
             break;
           }
 
+          const engine = ExecutionRiskEngine.getInstance();
+          const feeParams = engine.reserveFee(wallet.address, Number(quote.outAmount));
+
           // Construir transacción
           const swapR = await fetch('https://api.jup.ag/swap/v1/swap', {
             method: 'POST',
@@ -1030,7 +1033,12 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
               quoteResponse: quote,
               userPublicKey: kp.publicKey.toBase58(),
               wrapAndUnwrapSol: true,
-              prioritizationFeeLamports: 150000, // Prioridad extrema
+              prioritizationFeeLamports: {
+                priorityLevelWithMaxLamports: {
+                  maxLamports: feeParams.maxLamports,
+                  priorityLevel: feeParams.priorityLevel
+                }
+              },
             }),
           });
           const swap = await swapR.json();
@@ -1063,6 +1071,8 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
             blockhash: txBlockhash,
             lastValidBlockHeight: bh.lastValidBlockHeight,
           }, 'confirmed');
+
+          engine.settleFee(feeParams.reservationId);
 
           ok++;
           sold = true;
