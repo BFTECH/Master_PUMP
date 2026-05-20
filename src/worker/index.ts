@@ -23,7 +23,7 @@ startRpcHealthPolling((msg) => {
   if (LOG_GROUP_ID) {
     bot.telegram.sendMessage(LOG_GROUP_ID, msg, { parse_mode: 'Markdown' }).catch(() => {});
   }
-}, 30000);
+}, 60000);
 
 async function sendLog(message: string) {
   if (!LOG_GROUP_ID) return;

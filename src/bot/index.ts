@@ -240,7 +240,7 @@ connectDB();
 // ─── RPC HEALTH: arranca polling en el proceso del bot ────────────────────────
 // Sin callback de alertas: las alertas las gestiona el worker para evitar duplicados.
 // El bot sólo necesita los datos de latencia y créditos para el panel visual.
-startRpcHealthPolling(undefined, 30000);
+startRpcHealthPolling(undefined, 60000);
 
 const botDescription = `🚀 Master Pump Bot v4.0 (Autonomous Agent Edition)
 
