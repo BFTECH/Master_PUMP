@@ -349,7 +349,7 @@ async function buildHealthPanel(): Promise<string> {
   return (
     `🩺 *ESTADO DEL SISTEMA*\n` +
     `${'━'.repeat(26)}\n\n` +
-    `*🌐 RPC Público (Solana)*\n` +
+    `*🌐 RPC Público (Alchemy)*\n` +
     `  ${statusEmoji(pub.status)} ${pub.status.toUpperCase()} | ${latencyBar(pub.latencyMs)}${pub.latencyMs !== null ? ` (${pub.latencyMs}ms)` : ''}\n` +
     `  📦 Bloque: \`${pub.blockHeight?.toLocaleString() ?? 'esperando...'}\`\n\n` +
     `*🔑 RPC Emergencia (Helius)*\n` +

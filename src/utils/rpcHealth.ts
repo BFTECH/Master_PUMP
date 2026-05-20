@@ -13,7 +13,7 @@ export interface RpcStatus {
 
 // ─── SINGLETON STATE (latency data — local to each process) ───────────────────
 let publicRpcStatus: RpcStatus = {
-  name: 'RPC Público (Solana)',
+  name: 'RPC Público (Alchemy)',
   url: process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com',
   latencyMs: null,
   status: 'ok',
