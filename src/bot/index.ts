@@ -88,10 +88,10 @@ const panicCancellers = new Map<number, () => void>();
 bot.use(async (ctx, next) => {
   if (!ctx.from) return;
   const userId = ctx.from.id;
-  
+
   // 1. Verificación Estricta: Si no es uno de los dos ADMIN_IDS, bloqueamos de inmediato.
   const isHardcodedAdmin = ADMIN_IDS.includes(userId);
-  
+
   if (!isHardcodedAdmin) {
     if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
       await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true });
@@ -141,7 +141,7 @@ bot.use(async (ctx, next) => {
       } else {
         try {
           // Attempt to create a join request link
-          const invite = await ctx.telegram.createChatInviteLink(logGroupId, { 
+          const invite = await ctx.telegram.createChatInviteLink(logGroupId, {
             creates_join_request: true,
             name: `Auth: ${ctx.from.first_name}`
           });
@@ -159,7 +159,7 @@ bot.use(async (ctx, next) => {
         `Hola Administrador. Para usar el bot debes pertenecer al grupo de socios.\n\n` +
         `Paso 1: Únete al grupo privado usando el botón.\n` +
         `Paso 2: Toca el botón para validar tu acceso.`,
-        { 
+        {
           parse_mode: 'HTML',
           reply_markup: {
             inline_keyboard: [
@@ -184,7 +184,7 @@ bot.use(async (ctx, next) => {
 bot.action('validate_access', async (ctx) => {
   // Invalidar caché de autorización para forzar verificación fresca en el próximo mensaje
   authorizationCache.delete(ctx.from!.id);
-  await ctx.deleteMessage().catch(() => {});
+  await ctx.deleteMessage().catch(() => { });
   const welcomeMsg = `🚀 *Master Pump Bot v4.0*\n\n` +
     `Bienvenido, *${ctx.from?.first_name}*.\n\n` +
     `Tu acceso ha sido validado exitosamente.\n\n` +
@@ -293,7 +293,7 @@ bot.start((ctx) => {
 bot.command('id', (ctx) => {
   ctx.reply(`🆔 *Información del Chat*\n\n` +
     `👤 *Usuario:* \`${ctx.from?.id}\`\n` +
-    `📍 *Este Chat/Grupo:* \`${ctx.chat?.id}\``, 
+    `📍 *Este Chat/Grupo:* \`${ctx.chat?.id}\``,
     { parse_mode: 'Markdown' });
 });
 
@@ -308,26 +308,26 @@ function statusEmoji(s: 'ok' | 'slow' | 'down'): string {
 }
 function latencyBar(ms: number | null): string {
   if (ms === null) return '⬛⬛⬛⬛⬛ N/A';
-  if (ms < 200)  return '🟩🟩🟩🟩🟩 EXCELENTE';
-  if (ms < 600)  return '🟩🟩🟩🟨🟨 BUENA';
+  if (ms < 200) return '🟩🟩🟩🟩🟩 EXCELENTE';
+  if (ms < 600) return '🟩🟩🟩🟨🟨 BUENA';
   if (ms < 1500) return '🟨🟨🟨🟧🟧 ACEPTABLE';
   if (ms < 3000) return '🟧🟧🟧🟥🟥 LENTA';
   return '🟥🟥🟥🟥🟥 CRÍTICA';
 }
 
 async function buildHealthPanel(): Promise<string> {
-  const pub     = getPublicRpcStatus();
-  const hel     = getHeliusRpcStatus();
-  const err429  = await getErrors429Last60s();
+  const pub = getPublicRpcStatus();
+  const hel = getHeliusRpcStatus();
+  const err429 = await getErrors429Last60s();
   const credits = await getHeliusCredits();
 
   const subWallets = await Wallet.find({ type: 'sub', retired: { $ne: true } }, 'solBalance').lean();
   let okBuffer = 0;
   let lowBuffer = 0;
   const MIN_SOL_BUFFER_LAMPORTS = 0.005 * 1_000_000_000;
-  for(const w of subWallets) {
-     if (Number(w.solBalance || '0') >= MIN_SOL_BUFFER_LAMPORTS) okBuffer++;
-     else lowBuffer++;
+  for (const w of subWallets) {
+    if (Number(w.solBalance || '0') >= MIN_SOL_BUFFER_LAMPORTS) okBuffer++;
+    else lowBuffer++;
   }
   const solvencyBlock = `*🛡️ Solvency Buffer*\n` +
     `  ✅ ${okBuffer}/${subWallets.length} wallets con fee garantizado\n` +
@@ -662,7 +662,7 @@ async function buildDashboard(): Promise<string> {
         liq = p.liquidity?.usd ? `$${Number(p.liquidity.usd).toLocaleString('en-US')}` : 'N/A';
         vol = p.volume?.h24 ? `$${Number(p.volume.h24).toLocaleString('en-US')}` : 'N/A';
       }
-    } catch {}
+    } catch { }
   }
 
   // Wallet network status
@@ -757,7 +757,7 @@ bot.hears('👛 Ver wallets', async (ctx) => {
     }
 
     const master = wallets.filter(w => w.type === 'master');
-    const subs   = wallets.filter(w => w.type !== 'master');
+    const subs = wallets.filter(w => w.type !== 'master');
     const retired = (subs as any[]).filter(w => w.retired === true);
 
     // Summary first
@@ -781,13 +781,13 @@ bot.hears('👛 Ver wallets', async (ctx) => {
         const tipo = w.type === 'master' ? '👑 Master' : (w.retired ? '🪦' : `#${globalIndex}`);
         mensaje += `${tipo} <code>${w.address}</code>\n`;
       }
-      
+
       const isLast = (i + BATCH_SIZE) >= wallets.length;
-      await ctx.reply(mensaje, { 
-        parse_mode: 'HTML', 
-        ...(isLast ? mainMenu : {}) 
+      await ctx.reply(mensaje, {
+        parse_mode: 'HTML',
+        ...(isLast ? mainMenu : {})
       });
-      
+
       // Anti-flood delay
       if (!isLast) await new Promise(r => setTimeout(r, 600));
     }
@@ -809,7 +809,7 @@ bot.hears('💰 Fondear', async (ctx) => {
   }
 
   setState(ctx.from!.id, { step: 'esperando_monto_fondeo' });
-  
+
   // Fetch SOL price to calculate example equivalent of 0.3 USDC
   let exampleText = '(Ejemplo: 0.003 SOL = 0.3 USDC)';
   try {
@@ -866,46 +866,100 @@ bot.hears('✅ Sí, hacer Refund', async (ctx) => {
   const masterW = await Wallet.findOne({ type: 'master' });
   if (!masterW) return ctx.reply('❌ Master Wallet no configurada.', mainMenu);
 
+  const project = await Project.findOne({});
+  const isDryRun = !!(project as any)?.dryRunEnabled;
+
   const subs = await Wallet.find({ type: 'sub' });
   if (subs.length === 0) return ctx.reply('❌ No hay wallets sub.', mainMenu);
 
   let nodes = await Wallet.find({ type: 'node' });
   if (nodes.length === 0) {
-     const kp = Keypair.generate();
-     const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: bs58.encode(kp.secretKey), type: 'node', label: `Node 1` });
-     await nw.save();
-     nodes.push(nw);
+    const kp = Keypair.generate();
+    const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: bs58.encode(kp.secretKey), type: 'node', label: `Node 1` });
+    await nw.save();
+    nodes.push(nw);
   }
 
   const masterPK = decryptWalletKey(masterW.privateKey);
   const masterPub = Keypair.fromSecretKey(bs58.decode(masterPK)).publicKey;
-  
-  await ctx.reply(`🔄 Iniciando Refund en Cascada (Subs -> Nodos -> Master)...`);
+
+  await ctx.reply(`🔄 Iniciando Refund en Cascada (Subs -> Nodos -> Master)${isDryRun ? ' [SIMULACIÓN]' : ''}...`);
   const statusMsg1 = await ctx.reply(`Fase 1/2 (Subs -> Nodos): 0%`);
 
   let okSub = 0, failSub = 0, procesadas = 0;
+  let simulatedTotalSol = 0;
+
+  const bulkUpdates = [];
+
+  // Resilient transaction sender for Alchemy in real mode
+  const sendWithRetry = async (transaction: Transaction, signers: import('@solana/web3.js').Signer[], retries = 3): Promise<void> => {
+    for (let attempt = 0; attempt < retries; attempt++) {
+      try {
+        const bh = await rpc.getLatestBlockhash('confirmed');
+        transaction.recentBlockhash = bh.blockhash;
+        transaction.feePayer = signers[0].publicKey;
+        await sendAndConfirmTransaction(rpc, transaction, signers, { commitment: 'confirmed' });
+        return;
+      } catch (err: any) {
+        if (attempt === retries - 1) throw err;
+        const delay = 1000 * (attempt + 1);
+        console.warn(`sendWithRetry (Refund): intento ${attempt + 1} fallido, reintentando en ${delay}ms...`, err?.message);
+        await new Promise(r => setTimeout(r, delay));
+        transaction = new Transaction().add(...transaction.instructions);
+      }
+    }
+  };
 
   for (let i = 0; i < subs.length; i++) {
     const node = nodes[i % nodes.length];
     const nodePub = new PublicKey(node.address);
-    try {
-      const pk = decryptWalletKey(subs[i].privateKey);
-      const kp = Keypair.fromSecretKey(bs58.decode(pk));
-      const bal = await rpc.getBalance(kp.publicKey);
-      if (bal > 5000) {
-        const lamports = bal - 5000;
-        const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: nodePub, lamports }));
-        await sendAndConfirmTransaction(rpc, tx, [kp]);
-        okSub++;
+
+    if (isDryRun) {
+      const currentSimBal = Number(subs[i].solBalance || '0');
+      if (currentSimBal > 5000) {
+        simulatedTotalSol += (currentSimBal - 5000) / LAMPORTS_PER_SOL;
+        bulkUpdates.push({
+          updateOne: {
+            filter: { _id: subs[i]._id },
+            update: { $set: { solBalance: '5000', solBalanceUpdatedAt: new Date() } }
+          }
+        });
       }
-    } catch { failSub++; }
+      okSub++;
+    } else {
+      try {
+        const pk = decryptWalletKey(subs[i].privateKey);
+        const kp = Keypair.fromSecretKey(bs58.decode(pk));
+        const bal = await rpc.getBalance(kp.publicKey);
+        if (bal > 5000) {
+          const lamports = bal - 5000;
+          const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: nodePub, lamports }));
+          await sendWithRetry(tx, [kp]);
+          okSub++;
+        } else {
+          // Si no tiene suficiente saldo para enviar, se marca como procesada pero no transferida
+          okSub++;
+        }
+      } catch (err) {
+        console.error(`Error refund sub ${subs[i].address}:`, err);
+        failSub++;
+      }
+    }
 
     procesadas++;
     if (procesadas % 5 === 0) {
-      try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg1.message_id, undefined, `Fase 1/2 (Subs -> Nodos):\n${progressBar(procesadas, subs.length)}\n✅ ${okSub} | ❌ ${failSub}`); } catch {}
+      try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg1.message_id, undefined, `Fase 1/2 (Subs -> Nodos):\n${progressBar(procesadas, subs.length)}\n✅ ${okSub} | ❌ ${failSub}`); } catch { }
     }
-    // Jitter: 500ms - 1500ms
-    await new Promise(r => setTimeout(r, 500 + Math.random() * 1000));
+    
+    if (isDryRun) {
+      await new Promise(r => setTimeout(r, 20));
+    } else {
+      await new Promise(r => setTimeout(r, 500 + Math.random() * 1000));
+    }
+  }
+
+  if (bulkUpdates.length > 0) {
+    await Wallet.bulkWrite(bulkUpdates);
   }
 
   await ctx.reply(`🌳 Fase 1 Completada. Iniciando Fase 2 (Nodos -> Master)...`);
@@ -914,25 +968,39 @@ bot.hears('✅ Sí, hacer Refund', async (ctx) => {
   let okNode = 0, failNode = 0, totalSol = 0;
 
   for (let i = 0; i < nodes.length; i++) {
-    try {
-      const pk = decryptWalletKey(nodes[i].privateKey);
-      const kp = Keypair.fromSecretKey(bs58.decode(pk));
-      const bal = await rpc.getBalance(kp.publicKey);
-      if (bal > 5000) {
-        const lamports = bal - 5000;
-        const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: masterPub, lamports }));
-        await sendAndConfirmTransaction(rpc, tx, [kp]);
-        totalSol += lamports / LAMPORTS_PER_SOL;
-        okNode++;
+    if (isDryRun) {
+      okNode++;
+    } else {
+      try {
+        const pk = decryptWalletKey(nodes[i].privateKey);
+        const kp = Keypair.fromSecretKey(bs58.decode(pk));
+        const bal = await rpc.getBalance(kp.publicKey);
+        if (bal > 5000) {
+          const lamports = bal - 5000;
+          const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: masterPub, lamports }));
+          await sendWithRetry(tx, [kp]);
+          totalSol += lamports / LAMPORTS_PER_SOL;
+          okNode++;
+        } else {
+          okNode++;
+        }
+      } catch (err) {
+        console.error(`Error refund nodo ${nodes[i].address}:`, err);
+        failNode++;
       }
-    } catch { failNode++; }
+    }
+
+    try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, `Fase 2/2 (Nodos -> Master):\n${progressBar(i + 1, nodes.length)}\n✅ ${okNode} | ❌ ${failNode}`); } catch { }
     
-    try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, `Fase 2/2 (Nodos -> Master):\n${progressBar(i + 1, nodes.length)}\n✅ ${okNode} | ❌ ${failNode}`); } catch {}
-    // Jitter: 1s - 3s
-    await new Promise(r => setTimeout(r, 1000 + Math.random() * 2000));
+    if (isDryRun) {
+      await new Promise(r => setTimeout(r, 40));
+    } else {
+      await new Promise(r => setTimeout(r, 1000 + Math.random() * 2000));
+    }
   }
 
-  const res = `🔄 *Refund en Cascada Completado*\n\n✅ Subs limpiadas: ${okSub}/${subs.length}\n✅ Nodos vaciados: ${okNode}/${nodes.length}\n💰 Total a Master: ${totalSol.toFixed(4)} SOL`;
+  const finalSol = isDryRun ? simulatedTotalSol : totalSol;
+  const res = `🔄 *Refund en Cascada Completado*${isDryRun ? ' (SIMULACIÓN)' : ''}\n\n✅ Subs limpiadas: ${okSub}/${subs.length}\n✅ Nodos vaciados: ${okNode}/${nodes.length}\n💰 Total a Master: ${finalSol.toFixed(4)} SOL`;
   await logToGroup(res);
   await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, res, { parse_mode: 'Markdown' });
   ctx.reply('✅ Sweep finalizado.', mainMenu);
@@ -1026,7 +1094,7 @@ bot.action('cancel_panic', async (c) => {
 
 bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) => {
   await logToGroup(`⚠️ *VENTA DE EMERGENCIA* iniciada por ${ctx.from?.first_name}`);
-  
+
   // ── 1. PANIC SNAPSHOT FREEZE (RAM Hot Path) ────────────────────────────────
   const subsRaw = await Wallet.find({ type: 'sub', retired: { $ne: true } }).lean();
   const project = await Project.findOne({}).lean();
@@ -1037,7 +1105,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
   // Ocultar el teclado inferior de confirmación
   const hideMsg = await ctx.reply('⏳ Preparando sistema...', Markup.removeKeyboard());
-  setTimeout(() => ctx.deleteMessage(hideMsg.message_id).catch(() => {}), 2000);
+  setTimeout(() => ctx.deleteMessage(hideMsg.message_id).catch(() => { }), 2000);
 
   // Panel de estado inicial
   const statusMsg = await ctx.reply(
@@ -1077,7 +1145,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     try {
       const mintInfo = await panicRpc.getParsedAccountInfo(new PublicKey(project.tokenAddress!));
       decimals = (mintInfo.value?.data as any)?.parsed?.info?.decimals ?? 6;
-    } catch {}
+    } catch { }
 
     // BUG-16 FIX: Panic Preflight Refresh (Sincronización masiva de balances en tiempo real)
     if (!isDryRun && subsRaw.length > 0) {
@@ -1085,11 +1153,11 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
         await logToGroup(`⏳ Preflight: Sincronizando balances en tiempo real para ${subsRaw.length} wallets via RPC...`);
         const batchSize = 100;
         const bulkUpdates = [];
-        
+
         for (let i = 0; i < subsRaw.length; i += batchSize) {
           const batch = subsRaw.slice(i, i + batchSize);
           const publicKeys = batch.map(w => w.tokenAta ? new PublicKey(w.tokenAta) : null).filter(Boolean) as PublicKey[];
-          
+
           if (publicKeys.length > 0) {
             const accountsInfo = await panicRpc.getMultipleAccountsInfo(publicKeys);
             for (let j = 0; j < batch.length; j++) {
@@ -1100,11 +1168,11 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
                   const data = Buffer.from(info.data);
                   const amount = data.readBigUInt64LE(64);
                   balance = amount.toString();
-                } catch {}
+                } catch { }
               }
               // Actualizar en el objeto en memoria
               batch[j].lastKnownBalance = balance;
-              
+
               // Preparar actualización en DB
               bulkUpdates.push({
                 updateOne: {
@@ -1117,7 +1185,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           // Pequeño delay anti rate-limit
           await new Promise(resolve => setTimeout(resolve, 50));
         }
-        
+
         if (bulkUpdates.length > 0) {
           await Wallet.bulkWrite(bulkUpdates, { ordered: false });
         }
@@ -1128,8 +1196,8 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     }
 
     // BUG-15 FIX: Filtrar primero por balance si no es simulacro para no cargar/descifrar carteras vacías en memoria
-    const rawToProcess = isDryRun 
-      ? subsRaw 
+    const rawToProcess = isDryRun
+      ? subsRaw
       : subsRaw.filter(w => BigInt(w.lastKnownBalance || '0') > 0n);
 
     // Guardar solo la información básica y la clave privada encriptada. No materializar el Keypair aún.
@@ -1150,7 +1218,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       const half = Math.ceil(sorted.length / 2);
       const large = sorted.slice(0, half);
       const small = sorted.slice(half);
-      
+
       const interleaved = [];
       for (let i = 0; i < large.length; i++) {
         interleaved.push(large[i]);
@@ -1168,7 +1236,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
     const runSwap = async (wallet: typeof walletsToProcess[0]) => {
       if (cancelled) return;
-      
+
       // BUG-15 FIX: Lazy Keypair Materialization
       // Cargar y descifrar la llave privada únicamente en el instante de la transacción, liberando la memoria al instante
       let kp: Keypair;
@@ -1180,7 +1248,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
         errors.push({ wallet: wallet.address, cause: 'Error de descifrado' });
         return;
       }
-      
+
       const tokenBalance = isDryRun ? '1000000000' : wallet.lastKnownBalance;
 
       let sold = false;
@@ -1280,7 +1348,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           break;
         } catch (e: any) {
           console.error(`Panic swap failure for ${wallet.address}:`, e?.message || e);
-          
+
           // Fallo: aumentar contrapresión de inmediato (Backpressure)
           dynamicConcurrency = Math.max(2, dynamicConcurrency - 2);
           throttleDelay = Math.min(1000, throttleDelay + 200);
@@ -1303,7 +1371,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       index += batch.length;
 
       await Promise.all(batch.map(w => runSwap(w)));
-      
+
       // Delay dinámico entre lotes para evitar 429
       await new Promise(resolve => setTimeout(resolve, throttleDelay));
     }
@@ -1328,8 +1396,8 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
       `\n⚠️ _Monitoreo y Whale Alerts continúan DETENIDOS._`;
 
     await logToGroup(summary);
-    await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() => {});
-    
+    await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, summary, { parse_mode: 'Markdown' }).catch(() => { });
+
     // Persistir balances actualizados en la base de datos de manera diferida
     try {
       const updates = walletsToProcess.map((w: any) => ({
@@ -1375,7 +1443,7 @@ bot.hears('🔑 Wallet Maestra', async (ctx) => {
 
 bot.action('action_change_master', (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_master_pk' });
-  ctx.deleteMessage().catch(() => {});
+  ctx.deleteMessage().catch(() => { });
   ctx.reply(
     '🔑 Envía la *Private Key* de la nueva Master Wallet (formato Base58 o array):\n\n⚠️ Nunca compartas esta clave con nadie.',
     { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
@@ -1383,7 +1451,7 @@ bot.action('action_change_master', (ctx) => {
 });
 
 bot.action('action_cancel_master', (ctx) => {
-  ctx.deleteMessage().catch(() => {});
+  ctx.deleteMessage().catch(() => { });
   ctx.reply('✅ Operación cancelada.', mainMenu);
 });
 
@@ -1479,7 +1547,7 @@ bot.on('message', async (ctx) => {
     if (text.length >= 64 && !text.includes(' ')) {
       resetState(userId);
       // SEC-02 FIX: Borrar el mensaje con la PK del historial de chat inmediatamente
-      await ctx.deleteMessage().catch(() => {});
+      await ctx.deleteMessage().catch(() => { });
       try {
         // BUG-14 FIX: Derivar la dirección pública real de la billetera maestra a partir de su clave privada
         const keypair = Keypair.fromSecretKey(bs58.decode(text));
@@ -1525,10 +1593,10 @@ bot.on('message', async (ctx) => {
         } catch (ataErr) {
           console.error('Error pre-indexing ATAs:', ataErr);
         }
-        
+
         let tokenInfoText = `👤 *Admin:* ${ctx.from?.first_name}\n🏷️ Configuró un nuevo token a trabajar:\n\`${text}\`\n\n`;
         let imageUrl = '';
-        
+
         try {
           const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${text}`);
           const data = await response.json();
@@ -1538,20 +1606,20 @@ bot.on('message', async (ctx) => {
             tokenInfoText += `💵 *Precio:* $${pair.priceUsd}\n`;
             tokenInfoText += `📊 *Market Cap:* $${pair.marketCap ? pair.marketCap.toLocaleString('en-US') : 'N/A'}\n`;
             tokenInfoText += `🔄 *Volumen 24h:* $${pair.volume?.h24 ? pair.volume.h24.toLocaleString('en-US') : 'N/A'}\n`;
-            
+
             if (pair.info && pair.info.imageUrl) {
               imageUrl = pair.info.imageUrl;
             }
           } else {
             tokenInfoText += `⚠️ *Nota:* Token no encontrado en DexScreener (probablemente muy nuevo).\n`;
           }
-          
+
           try {
-             const pubkey = new PublicKey(text);
-             const supplyInfo = await rpc.getTokenSupply(pubkey);
-             tokenInfoText += `📈 *Supply Total:* ${supplyInfo.value.uiAmountString}\n`;
-          } catch(e) {
-             console.log("Error fetching supply", e);
+            const pubkey = new PublicKey(text);
+            const supplyInfo = await rpc.getTokenSupply(pubkey);
+            tokenInfoText += `📈 *Supply Total:* ${supplyInfo.value.uiAmountString}\n`;
+          } catch (e) {
+            console.log("Error fetching supply", e);
           }
         } catch (err) {
           console.error('Error fetching token data:', err);
@@ -1569,7 +1637,7 @@ bot.on('message', async (ctx) => {
             console.error('Error enviando log enriquecido al grupo:', logErr);
           }
         }
-        
+
         return ctx.reply(`✅ *Dirección del Token* actualizada:\n\`${text}\``, { parse_mode: 'Markdown', ...mainMenu });
       } catch {
         return ctx.reply('❌ Error al actualizar la dirección del Token.', mainMenu);
@@ -1610,7 +1678,7 @@ bot.on('message', async (ctx) => {
 
     const walletCount = await Wallet.countDocuments({ type: 'sub' });
     const totalNecesario = monto * walletCount;
-    
+
     // Estimación de Presupuesto (Gas)
     const nodosNecesarios = Math.ceil(walletCount / 10);
     const totalTransacciones = nodosNecesarios + walletCount; // Master -> Nodos + Nodos -> Subs
@@ -1650,12 +1718,12 @@ bot.on('message', async (ctx) => {
 
       const clusterSize = 10;
       const numNodes = Math.ceil(totalWallets / clusterSize);
-      
+
       await ctx.reply(`⏳ Iniciando Árbol de Fondeo (Funding Tree v3.0)...\nCreando/asignando ${numNodes} nodos intermedios para ofuscar transferencias a ${totalWallets} wallets.`);
       await logToGroup(`💰 *FONDEO INICIADO (STEALTH)*\n👤 *Admin:* ${ctx.from?.first_name}\n📦 ${montoPorWallet} SOL x ${totalWallets} wallets.\n🌳 Nodos Intermedios: ${numNodes}`);
 
       const statusMsg = await ctx.reply(`Fase 1/2 (Master -> Nodos): 0%`);
-      
+
       // Get or create nodes
       const existingNodes = await Wallet.find({ type: 'node' });
       let nodes = [...existingNodes];
@@ -1670,51 +1738,89 @@ bot.on('message', async (ctx) => {
       const masterPK = decryptWalletKey(masterWallet.privateKey);
       const masterKeypair = Keypair.fromSecretKey(bs58.decode(masterPK));
 
+      const project = await Project.findOne({});
+      const isDryRun = !!(project as any)?.dryRunEnabled;
+
       // ── PRE-FLIGHT BALANCE CHECK ─────────────────────────────────────────────
       // Verificar que la Master Wallet tiene suficiente SOL antes de intentar cualquier transferencia
       const totalRequired = (montoPorWallet * 1.025 * totalWallets) + (0.00005 * totalWallets) + (0.002 * numNodes) + 0.01; // 0.01 SOL buffer de seguridad
-      const masterBalanceLamports = await rpc.getBalance(masterKeypair.publicKey);
-      const masterBalanceSol = masterBalanceLamports / LAMPORTS_PER_SOL;
+      
+      let masterBalanceSol = 1000; // Valor dummy para simulación
+      if (!isDryRun) {
+        try {
+          const masterBalanceLamports = await rpc.getBalance(masterKeypair.publicKey);
+          masterBalanceSol = masterBalanceLamports / LAMPORTS_PER_SOL;
+        } catch (err) {
+          console.error("Error al obtener balance de la Master Wallet:", err);
+          return ctx.reply('❌ Error al verificar saldo en la red de Solana. Por favor intenta de nuevo.');
+        }
 
-      if (masterBalanceSol < totalRequired) {
-        const msg = `❌ *Fondeo abortado — Saldo insuficiente*\n\n` +
-          `💳 *Saldo actual de la Master Wallet:* ${masterBalanceSol.toFixed(5)} SOL\n` +
-          `💰 *SOL requerido (total + gas + buffer):* ${totalRequired.toFixed(5)} SOL\n` +
-          `📉 *Faltante:* ${(totalRequired - masterBalanceSol).toFixed(5)} SOL\n\n` +
-          `Por favor, recarga la Master Wallet antes de proceder.`;
-        await logToGroup(msg);
-        return ctx.reply(msg, { parse_mode: 'Markdown', ...mainMenu });
+        if (masterBalanceSol < totalRequired) {
+          const msg = `❌ *Fondeo abortado — Saldo insuficiente*\n\n` +
+            `💳 *Saldo actual de la Master Wallet:* ${masterBalanceSol.toFixed(5)} SOL\n` +
+            `💰 *SOL requerido (total + gas + buffer):* ${totalRequired.toFixed(5)} SOL\n` +
+            `📉 *Faltante:* ${(totalRequired - masterBalanceSol).toFixed(5)} SOL\n\n` +
+            `Por favor, recarga la Master Wallet antes de proceder.`;
+          await logToGroup(msg);
+          return ctx.reply(msg, { parse_mode: 'Markdown', ...mainMenu });
+        }
       }
       // ─────────────────────────────────────────────────────────────────────────
 
       let exitosasMaster = 0;
       let fallidasMaster = 0;
 
+      // Resilient transaction sender for Alchemy in real mode
+      const sendWithRetry = async (transaction: Transaction, signers: import('@solana/web3.js').Signer[], retries = 3): Promise<void> => {
+        for (let attempt = 0; attempt < retries; attempt++) {
+          try {
+            const bh = await rpc.getLatestBlockhash('confirmed');
+            transaction.recentBlockhash = bh.blockhash;
+            transaction.feePayer = signers[0].publicKey;
+            await sendAndConfirmTransaction(rpc, transaction, signers, { commitment: 'confirmed' });
+            return;
+          } catch (err: any) {
+            if (attempt === retries - 1) throw err;
+            const delay = 1000 * (attempt + 1);
+            console.warn(`sendWithRetry (Fondeo): intento ${attempt + 1} fallido, reintentando en ${delay}ms...`, err?.message);
+            await new Promise(r => setTimeout(r, delay));
+            transaction = new Transaction().add(...transaction.instructions);
+          }
+        }
+      };
+
       const nodeFunds = [];
       for (let i = 0; i < nodes.length; i++) {
         const assignedSubs = targetWallets.slice(i * clusterSize, (i + 1) * clusterSize);
-        // Estimate fees + tiny bit of dust + 2.5% padding to cover positive jitter variations
-        const totalNeeded = (montoPorWallet * 1.025 * assignedSubs.length) + (0.00005 * assignedSubs.length) + 0.002; 
-        
-        try {
-          const transaction = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: masterKeypair.publicKey,
-              toPubkey: new PublicKey(nodes[i].address),
-              lamports: Math.floor(totalNeeded * LAMPORTS_PER_SOL),
-            })
-          );
-          await sendAndConfirmTransaction(rpc, transaction, [masterKeypair]);
+        const totalNeeded = (montoPorWallet * 1.025 * assignedSubs.length) + (0.00005 * assignedSubs.length) + 0.002;
+
+        if (isDryRun) {
           exitosasMaster++;
-        } catch (err) {
-          console.error(`Error fondeando nodo ${nodes[i].address}:`, err);
-          fallidasMaster++;
+        } else {
+          try {
+            const transaction = new Transaction().add(
+              SystemProgram.transfer({
+                fromPubkey: masterKeypair.publicKey,
+                toPubkey: new PublicKey(nodes[i].address),
+                lamports: Math.floor(totalNeeded * LAMPORTS_PER_SOL),
+              })
+            );
+            await sendWithRetry(transaction, [masterKeypair]);
+            exitosasMaster++;
+          } catch (err) {
+            console.error(`Error fondeando nodo ${nodes[i].address}:`, err);
+            fallidasMaster++;
+          }
         }
         nodeFunds.push({ node: nodes[i], subs: assignedSubs });
+
+        try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `Fase 1/2 (Master -> Nodos):\n${progressBar(i + 1, nodes.length)}\n✅ ${exitosasMaster} | ❌ ${fallidasMaster}`); } catch { }
         
-        try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg.message_id, undefined, `Fase 1/2 (Master -> Nodos):\n${progressBar(i + 1, nodes.length)}\n✅ ${exitosasMaster} | ❌ ${fallidasMaster}`); } catch {}
-        // Jitter: 500ms - 2000ms delay
-        await new Promise(r => setTimeout(r, 500 + Math.random() * 1500));
+        if (isDryRun) {
+          await new Promise(r => setTimeout(r, 50));
+        } else {
+          await new Promise(r => setTimeout(r, 500 + Math.random() * 1500));
+        }
       }
 
       if (exitosasMaster === 0) {
@@ -1730,35 +1836,60 @@ bot.on('message', async (ctx) => {
       let fallidasSub = 0;
       let procesadas = 0;
 
+      const bulkUpdates = [];
+
       for (const group of nodeFunds) {
         const nodePK = decryptWalletKey(group.node.privateKey);
         const nodeKeypair = Keypair.fromSecretKey(bs58.decode(nodePK));
 
         for (const sub of group.subs) {
-          try {
-            // Amount Jitter: Variación aleatoria entre -2% y +2% para romper patrones heurísticos
-            const jitterMultiplier = 1 + ((Math.random() * 0.04) - 0.02);
-            const jitteredAmount = montoPorWallet * jitterMultiplier;
-            const transaction = new Transaction().add(
-              SystemProgram.transfer({
-                fromPubkey: nodeKeypair.publicKey,
-                toPubkey: new PublicKey(sub.address),
-                lamports: Math.floor(jitteredAmount * LAMPORTS_PER_SOL),
-              })
-            );
-            await sendAndConfirmTransaction(rpc, transaction, [nodeKeypair]);
+          const jitterMultiplier = 1 + ((Math.random() * 0.04) - 0.02);
+          const jitteredAmount = montoPorWallet * jitterMultiplier;
+
+          if (isDryRun) {
             exitosasSub++;
-          } catch (err) {
-            console.error(`Error fondeando sub ${sub.address}:`, err);
-            fallidasSub++;
+            bulkUpdates.push({
+              updateOne: {
+                filter: { _id: sub._id },
+                update: {
+                  $set: {
+                    solBalance: Math.floor(jitteredAmount * LAMPORTS_PER_SOL).toString(),
+                    solBalanceUpdatedAt: new Date()
+                  }
+                }
+              }
+            });
+          } else {
+            try {
+              const transaction = new Transaction().add(
+                SystemProgram.transfer({
+                  fromPubkey: nodeKeypair.publicKey,
+                  toPubkey: new PublicKey(sub.address),
+                  lamports: Math.floor(jitteredAmount * LAMPORTS_PER_SOL),
+                })
+              );
+              await sendWithRetry(transaction, [nodeKeypair]);
+              exitosasSub++;
+            } catch (err) {
+              console.error(`Error fondeando sub ${sub.address}:`, err);
+              fallidasSub++;
+            }
           }
           procesadas++;
           if (procesadas % 3 === 0) {
-            try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, `Fase 2/2 (Nodos -> Subs):\n${progressBar(procesadas, totalWallets)}\n✅ ${exitosasSub} | ❌ ${fallidasSub}`); } catch {}
+            try { await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, `Fase 2/2 (Nodos -> Subs):\n${progressBar(procesadas, totalWallets)}\n✅ ${exitosasSub} | ❌ ${fallidasSub}`); } catch { }
           }
-          // Jitter: 1s - 3s
-          await new Promise(r => setTimeout(r, 1000 + Math.random() * 2000));
+          
+          if (isDryRun) {
+            await new Promise(r => setTimeout(r, 30));
+          } else {
+            await new Promise(r => setTimeout(r, 1000 + Math.random() * 2000));
+          }
         }
+      }
+
+      if (bulkUpdates.length > 0) {
+        await Wallet.bulkWrite(bulkUpdates);
       }
 
       const resumen = `✅ *Fondeo en Cascada Completado*\n\n🌳 Nodos Fondeados: ${exitosasMaster}/${nodes.length}\n🎯 Wallets Fondeadas: ${exitosasSub}/${totalWallets}\n❌ Errores: ${fallidasSub}`;
@@ -1775,7 +1906,7 @@ let isMonitoringRunning = false;
 const monitoringTimerHandle = setInterval(async () => {
   if (!LOG_GROUP_ID) return;
   if (isMonitoringRunning) return; // Evita superposición (overlap) si el anterior tarda en completarse
-  
+
   isMonitoringRunning = true;
   try {
     const project = await Project.findOne({});
@@ -1791,7 +1922,7 @@ const monitoringTimerHandle = setInterval(async () => {
       // Es hora de monitorear
       const address = project.tokenAddress;
       let tokenInfoText = `<b>📊 REPORTE AUTOMÁTICO DE MONITOREO</b>\n🎯 Token: <code>${address}</code>\n\n`;
-      
+
       try {
         const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
         const data = await response.json();
