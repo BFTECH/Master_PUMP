@@ -809,7 +809,23 @@ bot.hears('💰 Fondear', async (ctx) => {
   }
 
   setState(ctx.from!.id, { step: 'esperando_monto_fondeo' });
-  ctx.reply(`💰 *Fondear Wallets*\n\nTienes *${walletCount}* wallets generadas.\n\n¿Cuánto SOL (promedio) deseas enviar a *CADA UNA* de ellas?\n\n_El sistema aplicará un **Jitter de Montos (variación de +/- 2%)** para que ninguna wallet reciba exactamente la misma cantidad, ofuscando la huella del bot._\n\n(Ejemplo: 0.1)`, { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() });
+  
+  // Fetch SOL price to calculate example equivalent of 0.3 USDC
+  let exampleText = '(Ejemplo: 0.1)';
+  try {
+    const solRes = await fetch('https://price.jup.ag/v6/price?ids=SOL');
+    const solData = await solRes.json();
+    const solPrice = solData?.data?.SOL?.price;
+    if (solPrice && solPrice > 0) {
+      const targetUsdc = 0.3;
+      const solEquivalent = (targetUsdc / solPrice).toFixed(5);
+      exampleText = `(Ejemplo: ${solEquivalent} SOL = ${targetUsdc} USDC)`;
+    }
+  } catch (err) {
+    console.error('Error fetching SOL price for example:', err);
+  }
+
+  ctx.reply(`💰 *Fondear Wallets*\n\nTienes *${walletCount}* wallets generadas.\n\n¿Cuánto SOL (promedio) deseas enviar a *CADA UNA* de ellas?\n\n_El sistema aplicará un **Jitter de Montos (variación de +/- 2%)** para que ninguna wallet reciba exactamente la misma cantidad, ofuscando la huella del bot._\n\n${exampleText}`, { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() });
 });
 
 
