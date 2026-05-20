@@ -488,16 +488,29 @@ bot.action('help_main', (ctx) => {
 
 bot.hears('❓ FAQ', (ctx) => {
   ctx.reply(
-    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
+    `❓ *Preguntas Frecuentes (FAQ)*\n\n` +
+    `Selecciona el número de la pregunta que deseas consultar:\n\n` +
+    `🔴 *1.* ¿Cómo se añade fee a las wallets?\n` +
+    `🔵 *2.* ¿Qué tanto se gasta en un panic sell?\n` +
+    `🟢 *3.* ¿Qué tiempo tarda un panic sell?\n` +
+    `🟡 *4.* ¿A qué altura técnica está este bot?\n` +
+    `🟠 *5.* ¿Mínimo de SOL necesario para operar?\n` +
+    `🟣 *6.* ¿Qué moneda reconoce para refundar?\n` +
+    `🟤 *7.* ¿Añadir fee a las wallets secundarias consume fee?`,
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('1️⃣ ¿Cómo se añade fee a las wallets?', 'faq_fee')],
-        [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
-        [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
-        [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
-        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')],
-        [Markup.button.callback('6️⃣ ¿Qué moneda reconoce para refundar?', 'faq_refund')]
+        [
+          Markup.button.callback('🔴 1', 'faq_fee'),
+          Markup.button.callback('🔵 2', 'faq_cost'),
+          Markup.button.callback('🟢 3', 'faq_time'),
+          Markup.button.callback('🟡 4', 'faq_tech'),
+        ],
+        [
+          Markup.button.callback('🟠 5', 'faq_minsol'),
+          Markup.button.callback('🟣 6', 'faq_refund'),
+          Markup.button.callback('🟤 7', 'faq_funding_cost'),
+        ]
       ])
     }
   );
@@ -505,16 +518,29 @@ bot.hears('❓ FAQ', (ctx) => {
 
 bot.action('faq_back', (ctx) => {
   ctx.editMessageText(
-    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
+    `❓ *Preguntas Frecuentes (FAQ)*\n\n` +
+    `Selecciona el número de la pregunta que deseas consultar:\n\n` +
+    `🔴 *1.* ¿Cómo se añade fee a las wallets?\n` +
+    `🔵 *2.* ¿Qué tanto se gasta en un panic sell?\n` +
+    `🟢 *3.* ¿Qué tiempo tarda un panic sell?\n` +
+    `🟡 *4.* ¿A qué altura técnica está este bot?\n` +
+    `🟠 *5.* ¿Mínimo de SOL necesario para operar?\n` +
+    `🟣 *6.* ¿Qué moneda reconoce para refundar?\n` +
+    `🟤 *7.* ¿Añadir fee a las wallets secundarias consume fee?`,
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('1️⃣ ¿Cómo se añade fee a las wallets?', 'faq_fee')],
-        [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
-        [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
-        [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
-        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')],
-        [Markup.button.callback('6️⃣ ¿Qué moneda reconoce para refundar?', 'faq_refund')]
+        [
+          Markup.button.callback('🔴 1', 'faq_fee'),
+          Markup.button.callback('🔵 2', 'faq_cost'),
+          Markup.button.callback('🟢 3', 'faq_time'),
+          Markup.button.callback('🟡 4', 'faq_tech'),
+        ],
+        [
+          Markup.button.callback('🟠 5', 'faq_minsol'),
+          Markup.button.callback('🟣 6', 'faq_refund'),
+          Markup.button.callback('🟤 7', 'faq_funding_cost'),
+        ]
       ])
     }
   );
@@ -606,6 +632,19 @@ bot.action('faq_refund', (ctx) => {
     `2. **Refugio Post-Venta:** Cuando haces un _Panic Sell_, todos los tokens (memecoins, etc.) que compraste se venden automáticamente y se convierten de vuelta a SOL.\n` +
     `3. **El Barrido (Sweep):** Al usar el Refund Master, el bot hace un barrido absoluto tomando todo ese SOL acumulado de las sub-wallets y lo envía de regreso a tu Master Wallet de forma segura.\n\n` +
     `_Nota:_ El bot no transfiere los tokens SPL (memecoins) de vuelta a la Master Wallet porque la estrategia del bot es liquidarlos por SOL en el mercado.`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
+  );
+});
+
+bot.action('faq_funding_cost', (ctx) => {
+  ctx.editMessageText(
+    `❓ *FAQ: ¿Añadir fee a las wallets secundarias consume fee?*\n\n` +
+    `Sí, sí consume un fee, pero es microscópico y matemáticamente despreciable gracias a la forma en que lo programamos (Batch Transfers).\n\n` +
+    `En la red de Solana, toda transacción que mueve datos o dinero cobra un "Base Fee" estándar de 0.000005 SOL (fracciones de un centavo de dólar).\n\n` +
+    `Sin embargo, para evitar que tu Master Wallet se desangre pagando comisiones por fondear, el bot no hace envíos individuales. Funciona así:\n\n` +
+    `• *Lo que haría un bot novato:* Enviar SOL a 20 wallets haciendo 20 transacciones separadas. Costo: 20 x 0.000005 = 0.0001 SOL pagados a la red.\n` +
+    `• *Lo que hace tu bot (Master Pump):* Empaqueta (comprime) las 20 recargas dentro de una única transacción maestra en la blockchain. Costo: 1 x 0.000005 = 0.000005 SOL pagado a la red para fondear a las 20 al mismo tiempo.\n\n` +
+    `*En resumen:* El costo de red por mantener el "escudo de fees" activo existe, pero al estar empaquetado en lotes (batches), la comisión que paga tu Master Wallet tiende prácticamente a cero.`,
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
   );
 });
