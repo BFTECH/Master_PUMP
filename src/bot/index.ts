@@ -811,11 +811,19 @@ bot.hears('💰 Fondear', async (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_monto_fondeo' });
   
   // Fetch SOL price to calculate example equivalent of 0.3 USDC
-  let exampleText = '(Ejemplo: 0.1)';
+  let exampleText = '(Ejemplo: 0.003 SOL = 0.3 USDC)';
   try {
     const solRes = await fetch('https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112');
     const solData = await solRes.json();
-    const solPrice = parseFloat(solData?.pairs?.[0]?.priceUsd || '0');
+    // Buscar el par SOL/USDC donde SOL es el token base y USDC el quote, con mayor liquidez
+    const pairs = solData?.pairs || [];
+    const solUsdcPair = pairs
+      .filter((p: any) =>
+        p.baseToken?.symbol === 'SOL' &&
+        (p.quoteToken?.symbol === 'USDC' || p.quoteToken?.symbol === 'USDT')
+      )
+      .sort((a: any, b: any) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
+    const solPrice = parseFloat(solUsdcPair?.priceUsd || '0');
     if (solPrice && solPrice > 0) {
       const targetUsdc = 0.3;
       const solEquivalent = (targetUsdc / solPrice).toFixed(5);
