@@ -1670,6 +1670,23 @@ bot.on('message', async (ctx) => {
       const masterPK = decryptWalletKey(masterWallet.privateKey);
       const masterKeypair = Keypair.fromSecretKey(bs58.decode(masterPK));
 
+      // ── PRE-FLIGHT BALANCE CHECK ─────────────────────────────────────────────
+      // Verificar que la Master Wallet tiene suficiente SOL antes de intentar cualquier transferencia
+      const totalRequired = (montoPorWallet * 1.025 * totalWallets) + (0.00005 * totalWallets) + (0.002 * numNodes) + 0.01; // 0.01 SOL buffer de seguridad
+      const masterBalanceLamports = await rpc.getBalance(masterKeypair.publicKey);
+      const masterBalanceSol = masterBalanceLamports / LAMPORTS_PER_SOL;
+
+      if (masterBalanceSol < totalRequired) {
+        const msg = `❌ *Fondeo abortado — Saldo insuficiente*\n\n` +
+          `💳 *Saldo actual de la Master Wallet:* ${masterBalanceSol.toFixed(5)} SOL\n` +
+          `💰 *SOL requerido (total + gas + buffer):* ${totalRequired.toFixed(5)} SOL\n` +
+          `📉 *Faltante:* ${(totalRequired - masterBalanceSol).toFixed(5)} SOL\n\n` +
+          `Por favor, recarga la Master Wallet antes de proceder.`;
+        await logToGroup(msg);
+        return ctx.reply(msg, { parse_mode: 'Markdown', ...mainMenu });
+      }
+      // ─────────────────────────────────────────────────────────────────────────
+
       let exitosasMaster = 0;
       let fallidasMaster = 0;
 
