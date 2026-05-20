@@ -60,9 +60,8 @@ async function getHotBlockhash(): Promise<{ blockhash: string; lastValidBlockHei
   };
 }
 
-// ─── ADMINS AUTORIZADOS ───────────────────────────────────────────────────────
-// BUG-SEC03 FIX: ADMIN_IDS ahora se carga desde variables de entorno
-const ADMIN_IDS: number[] = (process.env.ADMIN_IDS || '')
+// BUG-SEC03 FIX: ADMIN_IDS ahora se carga desde variables de entorno (soporta ADMIN_IDS y ADMIN_ID)
+const ADMIN_IDS: number[] = (process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
   .split(',')
   .map(s => parseInt(s.trim(), 10))
   .filter(n => !isNaN(n));
