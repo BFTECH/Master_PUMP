@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, Transaction, VersionedTransaction, SystemProgram, sendAndConfirmTransaction } from '@solana/web3.js';
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import bs58 from 'bs58';
+import { encrypt } from '../utils/crypto';
 import { connectDB } from '../utils/db';
 import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
@@ -60,7 +61,15 @@ async function getHotBlockhash(): Promise<{ blockhash: string; lastValidBlockHei
 }
 
 // ─── ADMINS AUTORIZADOS ───────────────────────────────────────────────────────
-const ADMIN_IDS = [1068071475, 1100961095];
+// BUG-SEC03 FIX: ADMIN_IDS ahora se carga desde variables de entorno
+const ADMIN_IDS: number[] = (process.env.ADMIN_IDS || '')
+  .split(',')
+  .map(s => parseInt(s.trim(), 10))
+  .filter(n => !isNaN(n));
+
+if (ADMIN_IDS.length === 0) {
+  console.warn('⚠️ ADVERTENCIA: ADMIN_IDS no está configurado. Ningún usuario podrá acceder al bot.');
+}
 
 const isAdmin = (ctx: Context): boolean => {
   const userId = ctx.from?.id;
@@ -68,6 +77,13 @@ const isAdmin = (ctx: Context): boolean => {
 };
 
 const inviteLinkCache = new Map<number, { url: string, expiry: number }>();
+
+// BUG-13 FIX: Caché de autorización para evitar llamar a getChatMember en cada mensaje
+const authorizationCache = new Map<number, { authorized: boolean; cachedAt: number }>();
+const AUTH_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
+
+// BUG-04 FIX: Mapa de canceladores de pánico por userId (evita memory leak de bot.action dinámicos)
+const panicCancellers = new Map<number, () => void>();
 
 // Middleware global de autorización
 bot.use(async (ctx, next) => {
@@ -92,15 +108,20 @@ bot.use(async (ctx, next) => {
   const logGroupId = process.env.LOG_GROUP_ID;
 
   if (logGroupId) {
-    try {
-      const member = await ctx.telegram.getChatMember(logGroupId, userId);
-      // Valid statuses for an active member
-      if (['member', 'administrator', 'creator', 'restricted'].includes(member.status)) {
-        isAuthorized = true;
+    // BUG-13 FIX: Usar caché para evitar llamar getChatMember en cada mensaje/callback
+    const cached = authorizationCache.get(userId);
+    if (cached && (Date.now() - cached.cachedAt) < AUTH_CACHE_TTL_MS) {
+      isAuthorized = cached.authorized;
+    } else {
+      try {
+        const member = await ctx.telegram.getChatMember(logGroupId, userId);
+        // Valid statuses for an active member
+        isAuthorized = ['member', 'administrator', 'creator', 'restricted'].includes(member.status);
+      } catch (err) {
+        // User is not in the group or bot is not in the group
+        isAuthorized = false;
       }
-    } catch (err) {
-      // User is not in the group or bot is not in the group
-      isAuthorized = false;
+      authorizationCache.set(userId, { authorized: isAuthorized, cachedAt: Date.now() });
     }
   } else {
     // Si no hay LOG_GROUP_ID, dejamos pasar al admin
@@ -162,6 +183,8 @@ bot.use(async (ctx, next) => {
 });
 
 bot.action('validate_access', async (ctx) => {
+  // Invalidar caché de autorización para forzar verificación fresca en el próximo mensaje
+  authorizationCache.delete(ctx.from!.id);
   await ctx.deleteMessage().catch(() => {});
   const welcomeMsg = `🚀 *Master Pump Bot v4.0*\n\n` +
     `Bienvenido, *${ctx.from?.first_name}*.\n\n` +
@@ -194,7 +217,9 @@ const resetState = (userId: number) =>
   userStates.set(userId, { step: 'idle' });
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
+// BUG-11 FIX: Guard contra división por cero
 const progressBar = (current: number, total: number, len = 10): string => {
+  if (total === 0) return `[${'░'.repeat(len)}] 0%`;
   const pct = Math.round((current / total) * 100);
   const filled = Math.round((current / total) * len);
   return `[${'█'.repeat(filled)}${'░'.repeat(len - filled)}] ${pct}%`;
@@ -795,6 +820,16 @@ bot.hears('🚨 Vender Todo', async (ctx) => {
   });
 });
 
+// BUG-04 FIX: Registrado UNA sola vez a nivel global (antes era registrado dentro del handler → memory leak)
+bot.action('cancel_panic', async (c) => {
+  const uid = c.from?.id;
+  if (uid && panicCancellers.has(uid)) {
+    panicCancellers.get(uid)!();
+    panicCancellers.delete(uid);
+  }
+  await c.answerCbQuery('🛑 Cancelando...');
+});
+
 bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) => {
   await logToGroup(`⚠️ *VENTA DE EMERGENCIA* iniciada por ${ctx.from?.first_name}`);
   
@@ -819,8 +854,10 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('🛑 Cancelar', 'cancel_panic')]]) }
   );
 
+  // BUG-04 FIX: Usar panicCancellers en lugar de registrar bot.action() dinámicamente
+  const panicUserId = ctx.from!.id;
   let cancelled = false;
-  bot.action('cancel_panic', async (c) => { cancelled = true; await c.answerCbQuery('🛑 Cancelando...'); });
+  panicCancellers.set(panicUserId, () => { cancelled = true; });
 
   // ── 2. CORTAFUEGOS DE SUBPROCESOS (Worker aborta de inmediato) ────────────
   await Project.updateOne({}, {
@@ -955,19 +992,28 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
           const txBuf = Buffer.from(swap.swapTransaction, 'base64');
           let sig: string;
+          // BUG-06 FIX: Extraer el blockhash REAL de la tx y obtener lastValidBlockHeight fresco
+          // El pool (getHotBlockhash) puede devolver un blockhash diferente al de la tx → confirmación incorrecta
+          const bh = await getHotBlockhash(); // Para lastValidBlockHeight (ventana de expiración)
+          let txBlockhash: string = bh.blockhash; // Fallback
           try {
             const vTx = VersionedTransaction.deserialize(txBuf);
+            txBlockhash = vTx.message.recentBlockhash; // Blockhash real embebido en la tx por Jupiter
             vTx.sign([kp]);
             sig = await panicRpc.sendRawTransaction(vTx.serialize(), { maxRetries: 3 });
           } catch {
             const tx = Transaction.from(txBuf);
+            txBlockhash = tx.recentBlockhash || bh.blockhash;
             tx.sign(kp);
             sig = await panicRpc.sendRawTransaction(tx.serialize(), { maxRetries: 3 });
           }
 
-          // Sharded / Rolling Blockhash Pool
-          const bh = await getHotBlockhash();
-          await panicRpc.confirmTransaction({ signature: sig, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }, 'confirmed');
+          // Confirmar con el blockhash REAL de la transacción (no uno genérico del pool)
+          await panicRpc.confirmTransaction({
+            signature: sig,
+            blockhash: txBlockhash,
+            lastValidBlockHeight: bh.lastValidBlockHeight,
+          }, 'confirmed');
 
           ok++;
           sold = true;
@@ -1044,6 +1090,8 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     } catch (dbErr) {
       console.error('Error post-panic DB update:', dbErr);
     }
+    // BUG-04 FIX: Limpiar el canceller al finalizar la sesión de pánico
+    panicCancellers.delete(panicUserId);
   })();
 });
 
@@ -1118,7 +1166,9 @@ bot.on('message', async (ctx) => {
           if (tokenMint) {
             tokenAta = getAssociatedTokenAddressSync(tokenMint, keypair.publicKey).toBase58();
           }
-          docs.push({ address, privateKey, type: 'sub', tokenAta, lastKnownBalance: '0', label: `wallet-${Date.now()}-${i}` });
+          // BUG-03 FIX: Cifrado EXPLÍCITO antes de insertMany (los hooks pre-save NO se ejecutan con insertMany)
+          const encryptedPK = encrypt(privateKey);
+          docs.push({ address, privateKey: encryptedPK, type: 'sub', tokenAta, lastKnownBalance: '0', label: `wallet-${Date.now()}-${i}` });
         }
 
         // Single bulk write — 100x faster than sequential creates
@@ -1146,10 +1196,14 @@ bot.on('message', async (ctx) => {
   if (state.step === 'esperando_master_pk') {
     if (text.length >= 64 && !text.includes(' ')) {
       resetState(userId);
+      // SEC-02 FIX: Borrar el mensaje con la PK del historial de chat inmediatamente
+      await ctx.deleteMessage().catch(() => {});
       try {
+        // BUG-02 FIX: Cifrado EXPLÍCITO antes de findOneAndUpdate (los hooks pre-save NO corren con findOneAndUpdate)
+        const encryptedMasterPK = encrypt(text);
         await Wallet.findOneAndUpdate(
           { type: 'master' },
-          { privateKey: text, address: 'master-pending', type: 'master', label: 'Master Wallet' },
+          { privateKey: encryptedMasterPK, address: 'master-pending', type: 'master', label: 'Master Wallet' },
           { upsert: true, new: true }
         );
         await logToGroup(`👤 *Admin:* ${ctx.from?.first_name}\n🔑 Actualizó la *Wallet Maestra* del proyecto.`);
@@ -1412,7 +1466,8 @@ bot.on('message', async (ctx) => {
 });
 
 // ─── BACKGROUND LOOP DE MONITOREO ──────────────────────────────────────────────
-setInterval(async () => {
+// BUG-08 FIX: Almacenar referencia para poder limpiar el intervalo en graceful shutdown
+const monitoringTimerHandle = setInterval(async () => {
   if (!LOG_GROUP_ID) return;
   
   try {
@@ -1468,5 +1523,14 @@ bot.launch().then(() => {
   console.log('🚀 Bot de Telegram operativo');
 });
 
-process.once('SIGINT', () => bot.stop('SIGINT'));
-process.once('SIGTERM', () => bot.stop('SIGTERM'));
+// BUG-08 FIX: Graceful shutdown — limpia intervalos y handlers antes de cerrar
+const gracefulStop = (signal: string): void => {
+  console.log(`⏹️ Señal ${signal} recibida. Cerrando bot limpiamente...`);
+  clearInterval(monitoringTimerHandle); // Detener loop de monitoreo
+  panicCancellers.clear();             // Limpiar handlers de pánico activos
+  authorizationCache.clear();          // Limpiar caché de autorización
+  bot.stop(signal);
+};
+
+process.once('SIGINT', () => gracefulStop('SIGINT'));
+process.once('SIGTERM', () => gracefulStop('SIGTERM'));

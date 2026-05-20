@@ -5,7 +5,16 @@ const ALGORITHM_CTR = 'aes-256-ctr'; // For backwards compatibility
 const PREFIX = 'enc:';
 
 function getKey(): Buffer {
-  const raw = process.env.DB_ENCRYPTION_KEY || 'master_pump_default_key_do_not_use';
+  const raw = process.env.DB_ENCRYPTION_KEY;
+  if (!raw) {
+    // SEGURIDAD CRÍTICA: Sin clave de cifrado, las PKs quedarían desprotegidas.
+    // El proceso muere de forma intencional para evitar operar en modo inseguro.
+    throw new Error(
+      'FATAL: La variable de entorno DB_ENCRYPTION_KEY no está configurada. ' +
+      'El bot no puede arrancar sin una clave de cifrado. ' +
+      'Configúrala en /var/www/master_pump/.env'
+    );
+  }
   return crypto.createHash('sha256').update(raw).digest();
 }
 

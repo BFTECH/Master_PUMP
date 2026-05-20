@@ -25,7 +25,7 @@ const ProjectSchema: Schema = new Schema({
   dryRunEnabled: { type: Boolean, default: false },
   whaleAlertsEnabled: { type: Boolean, default: true },
   partnerGroupId: { type: String, default: '' },
-  updatedAt: { type: Date, default: Date.now },
-});
+  // BUG-10 FIX: updatedAt ya no es manual — se gestiona por { timestamps: true }
+}, { timestamps: true });
 
 export default mongoose.model<IProject>('Project', ProjectSchema);

@@ -32,6 +32,10 @@ async function sendLog(message: string) {
 
 const ataOwnerCache = new Map<string, string>();
 
+// BUG-12 FIX: Registro de última alerta por ballena (evita spam cada 3 minutos por el mismo holder)
+const whaleLedger = new Map<string, number>(); // owner -> timestamp de última alerta
+const WHALE_ALERT_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutos entre alertas por la misma ballena
+
 // ─── WHALE ALERT MONITOR ──────────────────────────────────────────────────────
 const whaleAlertLoop = async () => {
   try {
@@ -61,7 +65,12 @@ const whaleAlertLoop = async () => {
         }
 
         if (owner && !ourAddresses.has(owner)) {
-          await sendLog(`🐋 *WHALE ALERT*\n📬 \`${owner.slice(0, 16)}...\`\n💰 Posee ${pct.toFixed(2)}% del supply (${acct.uiAmount?.toFixed(2)} tokens)`);
+          // BUG-12 FIX: Solo alertar si no se alertó esta ballena en los últimos 30 minutos
+          const lastAlert = whaleLedger.get(owner) ?? 0;
+          if (Date.now() - lastAlert > WHALE_ALERT_COOLDOWN_MS) {
+            await sendLog(`🐋 *WHALE ALERT*\n📬 \`${owner.slice(0, 16)}...\`\n💰 Posee ${pct.toFixed(2)}% del supply (${acct.uiAmount?.toFixed(2)} tokens)`);
+            whaleLedger.set(owner, Date.now());
+          }
         }
       }
     }
@@ -138,9 +147,23 @@ const balanceCacheLoop = async () => {
 };
 
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
-setInterval(whaleAlertLoop, 180000); // Every 3 minutes (uses Helius RPC)
-setInterval(balanceCacheLoop, 60000); // Every 60 seconds (updates cache in DB)
+// BUG-08 FIX: Almacenar referencias para poder limpiar intervalos en graceful shutdown
+const whaleIntervalHandle = setInterval(whaleAlertLoop, 180000); // Every 3 minutes (uses Helius RPC)
+const balanceIntervalHandle = setInterval(balanceCacheLoop, 60000); // Every 60 seconds (updates cache in DB)
 
 // Initial runs
-setTimeout(whaleAlertLoop, 5000);
-setTimeout(balanceCacheLoop, 10000);
+const whaleTimeoutHandle = setTimeout(whaleAlertLoop, 5000);
+const balanceTimeoutHandle = setTimeout(balanceCacheLoop, 10000);
+
+// BUG-08 FIX: Graceful shutdown — limpia intervalos antes de cerrar
+const gracefulStop = (signal: string): void => {
+  console.log(`⏹️ Worker: Señal ${signal} recibida. Cerrando worker limpiamente...`);
+  clearInterval(whaleIntervalHandle);
+  clearInterval(balanceIntervalHandle);
+  clearTimeout(whaleTimeoutHandle);
+  clearTimeout(balanceTimeoutHandle);
+  process.exit(0);
+};
+
+process.once('SIGINT', () => gracefulStop('SIGINT'));
+process.once('SIGTERM', () => gracefulStop('SIGTERM'));
