@@ -105,43 +105,54 @@ const balanceCacheLoop = async () => {
     const subWallets = await Wallet.find({ type: 'sub', retired: { $ne: true } });
     if (!subWallets.length) return;
 
-    // Process wallets in small batches of 20 to avoid RPC 429
-    const batchSize = 20;
-    for (let i = 0; i < subWallets.length; i += batchSize) {
-      const batch = subWallets.slice(i, i + batchSize);
-      const updates = [];
-
-      for (const wallet of batch) {
-        let tokenAta = wallet.tokenAta;
-        if (!tokenAta) {
-          try {
-            tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(wallet.address)).toBase58();
-          } catch {
-            continue;
-          }
-        }
-
-        let balanceStr = '0';
+    // Asegurar que todas tengan tokenAta precalculado en memoria para el batching
+    const walletsWithAta = subWallets.map(w => {
+      let tokenAta = w.tokenAta;
+      if (!tokenAta) {
         try {
-          const balanceRes = await panicRpc.getTokenAccountBalance(new PublicKey(tokenAta));
-          balanceStr = balanceRes.value.amount || '0';
-        } catch (err: any) {
-          // If ATA does not exist on chain, it is 0
-          if (String(err?.message || err).includes('could not find account') || String(err?.message || err).includes('does not exist')) {
-            balanceStr = '0';
-          } else {
-            // Log other RPC errors but keep going
-            console.error(`Error updating balance for wallet ${wallet.address}:`, err?.message || err);
-            continue; 
-          }
+          tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(w.address)).toBase58();
+        } catch {
+          tokenAta = '';
+        }
+      }
+      return {
+        _id: w._id,
+        address: w.address,
+        tokenAta,
+      };
+    }).filter(w => w.tokenAta !== '');
+
+    const batchSize = 100;
+    for (let i = 0; i < walletsWithAta.length; i += batchSize) {
+      const batch = walletsWithAta.slice(i, i + batchSize);
+      const ataKeys = batch.map(w => new PublicKey(w.tokenAta));
+
+      let accountsInfo: any[] = [];
+      try {
+        accountsInfo = await panicRpc.getMultipleAccountsInfo(ataKeys);
+      } catch (rpcErr: any) {
+        console.error(`[WORKER] getMultipleAccountsInfo failed for batch ${i}:`, rpcErr?.message || rpcErr);
+        continue; // Intentar con el siguiente lote
+      }
+
+      const updates = [];
+      for (let j = 0; j < batch.length; j++) {
+        const info = accountsInfo[j];
+        let balanceStr = '0';
+        if (info && info.data) {
+          try {
+            const data = Buffer.from(info.data);
+            const amount = data.readBigUInt64LE(64);
+            balanceStr = amount.toString();
+          } catch {}
         }
 
         updates.push({
           updateOne: {
-            filter: { _id: wallet._id },
+            filter: { _id: batch[j]._id },
             update: {
               $set: {
-                tokenAta,
+                tokenAta: batch[j].tokenAta,
                 lastKnownBalance: balanceStr,
                 lastKnownBalanceUpdatedAt: new Date(),
               }
@@ -154,8 +165,8 @@ const balanceCacheLoop = async () => {
         await Wallet.bulkWrite(updates, { ordered: false });
       }
 
-      // Small throttle sleep between batches (e.g. 500ms)
-      await new Promise(resolve => setTimeout(resolve, 500));
+      // Delay de cortesía muy pequeño entre batches de 100 para evitar rate-limits menores
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
   } catch (err) {
     console.error('Balance cache loop error:', err);
