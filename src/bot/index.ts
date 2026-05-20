@@ -1127,7 +1127,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     
     // Persistir balances actualizados en la base de datos de manera diferida
     try {
-      const updates = decryptedSubs.map(w => ({
+      const updates = walletsToProcess.map((w: any) => ({
         updateOne: {
           filter: { address: w.address },
           update: { $set: { lastKnownBalance: '0' } }
