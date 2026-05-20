@@ -487,60 +487,38 @@ bot.action('help_main', (ctx) => {
 });
 
 bot.hears('❓ FAQ', (ctx) => {
+  const pad = (str: string, len: number) => str + '\u00A0'.repeat(Math.max(0, len - str.length));
   ctx.reply(
-    `❓ *Preguntas Frecuentes (FAQ)*\n\n` +
-    `Selecciona el número de la pregunta que deseas consultar:\n\n` +
-    `1️⃣ ¿Cómo se añade fee a las wallets?\n` +
-    `2️⃣ ¿Qué tanto se gasta en un panic sell?\n` +
-    `3️⃣ ¿Qué tiempo tarda un panic sell?\n` +
-    `4️⃣ ¿A qué altura técnica está este bot?\n` +
-    `5️⃣ ¿Mínimo de SOL necesario para operar?\n` +
-    `6️⃣ ¿Qué moneda reconoce para refundar?\n` +
-    `7️⃣ ¿Añadir fee a las wallets secundarias consume fee?`,
+    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [
-          Markup.button.callback('1️⃣', 'faq_fee'),
-          Markup.button.callback('2️⃣', 'faq_cost'),
-          Markup.button.callback('3️⃣', 'faq_time'),
-          Markup.button.callback('4️⃣', 'faq_tech'),
-        ],
-        [
-          Markup.button.callback('5️⃣', 'faq_minsol'),
-          Markup.button.callback('6️⃣', 'faq_refund'),
-          Markup.button.callback('7️⃣', 'faq_funding_cost'),
-        ]
+        [Markup.button.callback(pad('1️⃣ ¿Cómo se añade fee a las wallets?', 55), 'faq_fee')],
+        [Markup.button.callback(pad('2️⃣ ¿Qué tanto se gasta en un panic sell?', 55), 'faq_cost')],
+        [Markup.button.callback(pad('3️⃣ ¿Qué tiempo tarda un panic sell?', 55), 'faq_time')],
+        [Markup.button.callback(pad('4️⃣ ¿A qué altura técnica está este bot?', 55), 'faq_tech')],
+        [Markup.button.callback(pad('5️⃣ ¿Mínimo de SOL necesario para operar?', 55), 'faq_minsol')],
+        [Markup.button.callback(pad('6️⃣ ¿Qué moneda reconoce para refundar?', 55), 'faq_refund')],
+        [Markup.button.callback(pad('7️⃣ ¿Añadir fee a las wallets secundarias consume fee?', 55), 'faq_funding_cost')]
       ])
     }
   );
 });
 
 bot.action('faq_back', (ctx) => {
+  const pad = (str: string, len: number) => str + '\u00A0'.repeat(Math.max(0, len - str.length));
   ctx.editMessageText(
-    `❓ *Preguntas Frecuentes (FAQ)*\n\n` +
-    `Selecciona el número de la pregunta que deseas consultar:\n\n` +
-    `1️⃣ ¿Cómo se añade fee a las wallets?\n` +
-    `2️⃣ ¿Qué tanto se gasta en un panic sell?\n` +
-    `3️⃣ ¿Qué tiempo tarda un panic sell?\n` +
-    `4️⃣ ¿A qué altura técnica está este bot?\n` +
-    `5️⃣ ¿Mínimo de SOL necesario para operar?\n` +
-    `6️⃣ ¿Qué moneda reconoce para refundar?\n` +
-    `7️⃣ ¿Añadir fee a las wallets secundarias consume fee?`,
+    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [
-          Markup.button.callback('1️⃣', 'faq_fee'),
-          Markup.button.callback('2️⃣', 'faq_cost'),
-          Markup.button.callback('3️⃣', 'faq_time'),
-          Markup.button.callback('4️⃣', 'faq_tech'),
-        ],
-        [
-          Markup.button.callback('5️⃣', 'faq_minsol'),
-          Markup.button.callback('6️⃣', 'faq_refund'),
-          Markup.button.callback('7️⃣', 'faq_funding_cost'),
-        ]
+        [Markup.button.callback(pad('1️⃣ ¿Cómo se añade fee a las wallets?', 55), 'faq_fee')],
+        [Markup.button.callback(pad('2️⃣ ¿Qué tanto se gasta en un panic sell?', 55), 'faq_cost')],
+        [Markup.button.callback(pad('3️⃣ ¿Qué tiempo tarda un panic sell?', 55), 'faq_time')],
+        [Markup.button.callback(pad('4️⃣ ¿A qué altura técnica está este bot?', 55), 'faq_tech')],
+        [Markup.button.callback(pad('5️⃣ ¿Mínimo de SOL necesario para operar?', 55), 'faq_minsol')],
+        [Markup.button.callback(pad('6️⃣ ¿Qué moneda reconoce para refundar?', 55), 'faq_refund')],
+        [Markup.button.callback(pad('7️⃣ ¿Añadir fee a las wallets secundarias consume fee?', 55), 'faq_funding_cost')]
       ])
     }
   );
