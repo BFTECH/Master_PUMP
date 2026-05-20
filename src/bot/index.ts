@@ -809,7 +809,7 @@ bot.hears('💰 Fondear', async (ctx) => {
   }
 
   setState(ctx.from!.id, { step: 'esperando_monto_fondeo' });
-  ctx.reply(`💰 *Fondear Wallets*\n\nTienes *${walletCount}* wallets generadas.\n\n¿Cuánto SOL deseas enviar a *CADA UNA* de ellas?\n\n(Ejemplo: 0.1)`, { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() });
+  ctx.reply(`💰 *Fondear Wallets*\n\nTienes *${walletCount}* wallets generadas.\n\n¿Cuánto SOL (promedio) deseas enviar a *CADA UNA* de ellas?\n\n_El sistema aplicará un **Jitter de Montos (variación de +/- 2%)** para que ninguna wallet reciba exactamente la misma cantidad, ofuscando la huella del bot._\n\n(Ejemplo: 0.1)`, { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() });
 });
 
 
@@ -1652,8 +1652,8 @@ bot.on('message', async (ctx) => {
       const nodeFunds = [];
       for (let i = 0; i < nodes.length; i++) {
         const assignedSubs = targetWallets.slice(i * clusterSize, (i + 1) * clusterSize);
-        // Estimate fees + tiny bit of dust
-        const totalNeeded = (montoPorWallet * assignedSubs.length) + (0.00005 * assignedSubs.length) + 0.002; 
+        // Estimate fees + tiny bit of dust + 2.5% padding to cover positive jitter variations
+        const totalNeeded = (montoPorWallet * 1.025 * assignedSubs.length) + (0.00005 * assignedSubs.length) + 0.002; 
         
         try {
           const transaction = new Transaction().add(
@@ -1695,11 +1695,14 @@ bot.on('message', async (ctx) => {
 
         for (const sub of group.subs) {
           try {
+            // Amount Jitter: Variación aleatoria entre -2% y +2% para romper patrones heurísticos
+            const jitterMultiplier = 1 + ((Math.random() * 0.04) - 0.02);
+            const jitteredAmount = montoPorWallet * jitterMultiplier;
             const transaction = new Transaction().add(
               SystemProgram.transfer({
                 fromPubkey: nodeKeypair.publicKey,
                 toPubkey: new PublicKey(sub.address),
-                lamports: Math.floor(montoPorWallet * LAMPORTS_PER_SOL),
+                lamports: Math.floor(jitteredAmount * LAMPORTS_PER_SOL),
               })
             );
             await sendAndConfirmTransaction(rpc, transaction, [nodeKeypair]);
