@@ -499,7 +499,7 @@ bot.hears('❓ FAQ', (ctx) => {
         [Markup.button.callback(pad('4️⃣ ¿A qué altura técnica está este bot?', 55), 'faq_tech')],
         [Markup.button.callback(pad('5️⃣ ¿Mínimo de SOL necesario para operar?', 55), 'faq_minsol')],
         [Markup.button.callback(pad('6️⃣ ¿Qué moneda reconoce para refundar?', 55), 'faq_refund')],
-        [Markup.button.callback(pad('7️⃣ ¿Añadir fee a las wallets secundarias consume fee?', 55), 'faq_funding_cost')]
+        [Markup.button.callback(pad('7️⃣ ¿Distribuir SOL consume fees?', 55), 'faq_funding_cost')]
       ])
     }
   );
@@ -518,7 +518,7 @@ bot.action('faq_back', (ctx) => {
         [Markup.button.callback(pad('4️⃣ ¿A qué altura técnica está este bot?', 55), 'faq_tech')],
         [Markup.button.callback(pad('5️⃣ ¿Mínimo de SOL necesario para operar?', 55), 'faq_minsol')],
         [Markup.button.callback(pad('6️⃣ ¿Qué moneda reconoce para refundar?', 55), 'faq_refund')],
-        [Markup.button.callback(pad('7️⃣ ¿Añadir fee a las wallets secundarias consume fee?', 55), 'faq_funding_cost')]
+        [Markup.button.callback(pad('7️⃣ ¿Distribuir SOL consume fees?', 55), 'faq_funding_cost')]
       ])
     }
   );
@@ -616,7 +616,7 @@ bot.action('faq_refund', (ctx) => {
 
 bot.action('faq_funding_cost', (ctx) => {
   ctx.editMessageText(
-    `❓ *FAQ: ¿Añadir fee a las wallets secundarias consume fee?*\n\n` +
+    `❓ *FAQ: ¿Distribuir SOL consume fees?*\n\n` +
     `Sí, sí consume un fee, pero es microscópico y matemáticamente despreciable gracias a la forma en que lo programamos (Batch Transfers).\n\n` +
     `En la red de Solana, toda transacción que mueve datos o dinero cobra un "Base Fee" estándar de 0.000005 SOL (fracciones de un centavo de dólar).\n\n` +
     `Sin embargo, para evitar que tu Master Wallet se desangre pagando comisiones por fondear, el bot no hace envíos individuales. Funciona así:\n\n` +
