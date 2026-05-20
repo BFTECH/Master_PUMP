@@ -547,11 +547,14 @@ bot.action('faq_fee', (ctx) => {
 bot.action('faq_cost', (ctx) => {
   ctx.editMessageText(
     `❓ *FAQ: ¿Qué tanto se gasta en un panic sell?*\n\n` +
-    `El sistema utiliza un **Execution Risk Engine** (Motor de Riesgo de Ejecución) que calcula los fees de forma dinámica y logarítmica para optimizar tus ganancias y garantizar la ejecución:\n\n` +
-    `• **Ventas Pequeñas (~0.1 SOL):** Paga alrededor de ~0.003 SOL de priority fee (2.9% del valor) para asegurar que la transacción entre.\n` +
-    `• **Ventas Normales (~1 SOL):** Paga alrededor de ~0.028 SOL de priority fee (2.8% del valor).\n` +
-    `• **Ventas Masivas (~10+ SOL):** Está topeado (capped) para nunca gastar más de 0.05 SOL (0.5% del valor).\n\n` +
-    `El costo se deduce del balance de SOL pre-posicionado en cada wallet (ver _¿Cómo se añade fee?_). Solo pagas fees por las transacciones exitosas.`,
+    `El sistema utiliza un **Execution Risk Engine** (Motor de Riesgo de Ejecución) que calcula los fees de forma dinámica. A mayor cantidad de wallets intentando vender a la vez, más disminuye el fee promedio por wallet para proteger tu capital (Decaimiento Logarítmico):\n\n` +
+    `• **Ventas Pequeñas (1 a 10 wallets estimadas):**\n` +
+    `  Paga el fee más alto de forma agresiva para asegurar que la tx pase de inmediato. Promedia ` + '`~0.003 SOL`' + ` por wallet.\n\n` +
+    `• **Ventas Normales (10 a 50 wallets estimadas):**\n` +
+    `  El motor detecta mayor estrés de red y decae el fee suavemente para no sangrarte en comisiones. Promedia ` + '`~0.002 SOL`' + ` por wallet.\n\n` +
+    `• **Ventas Masivas (50 a 300+ wallets estimadas):**\n` +
+    `  Aquí brilla la protección institucional. El sistema activa la "Degradación por Estrés de Presupuesto" y promedia tarifas bajísimas (incluso ` + '`~0.001 SOL`' + ` o menos por wallet). El motor tiene un cap absoluto para nunca gastar más del límite configurado, sin importar cuantas wallets sean.\n\n` +
+    `_Nota: El costo se deduce del balance de SOL pre-posicionado en cada wallet. Solo pagas fees si la transacción de venta en Solana es exitosa._`,
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
   );
 });
