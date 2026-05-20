@@ -1278,12 +1278,40 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
 
 
 // ─── CONFIGURAR MASTER PK ─────────────────────────────────────────────────────
-bot.hears('🔑 Wallet Maestra', (ctx) => {
+bot.hears('🔑 Wallet Maestra', async (ctx) => {
+  const masterWallet = await Wallet.findOne({ type: 'master' }).lean();
+  if (masterWallet) {
+    ctx.reply(
+      `🔑 *Wallet Maestra Actual:*\n\`${masterWallet.address}\`\n\nActualmente se está usando esta wallet. ¿Deseas cambiarla?`,
+      {
+        parse_mode: 'Markdown',
+        ...Markup.inlineKeyboard([
+          [Markup.button.callback('🔄 Cambiar Wallet', 'action_change_master')],
+          [Markup.button.callback('❌ Mantener Actual', 'action_cancel_master')]
+        ])
+      }
+    );
+  } else {
+    setState(ctx.from!.id, { step: 'esperando_master_pk' });
+    ctx.reply(
+      '🔑 No hay Wallet Maestra configurada.\n\nEnvía la *Private Key* (formato Base58 o array):',
+      { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
+    );
+  }
+});
+
+bot.action('action_change_master', (ctx) => {
   setState(ctx.from!.id, { step: 'esperando_master_pk' });
+  ctx.deleteMessage().catch(() => {});
   ctx.reply(
-    '🔑 Envía la *Private Key* de la Master Wallet (formato Base58 o array):\n\n⚠️ Nunca compartas esta clave con nadie.',
+    '🔑 Envía la *Private Key* de la nueva Master Wallet (formato Base58 o array):\n\n⚠️ Nunca compartas esta clave con nadie.',
     { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
   );
+});
+
+bot.action('action_cancel_master', (ctx) => {
+  ctx.deleteMessage().catch(() => {});
+  ctx.reply('✅ Operación cancelada.', mainMenu);
 });
 
 // ─── CONFIGURAR TOKEN ─────────────────────────────────────────────────────────
