@@ -488,17 +488,29 @@ bot.action('help_main', (ctx) => {
 
 bot.hears('❓ FAQ', (ctx) => {
   ctx.reply(
-    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
+    `❓ *Preguntas Frecuentes (FAQ)*\n\n` +
+    `Selecciona el número de la pregunta que deseas consultar:\n\n` +
+    `1️⃣ ¿Cómo se añade fee a las wallets?\n` +
+    `2️⃣ ¿Qué tanto se gasta en un panic sell?\n` +
+    `3️⃣ ¿Qué tiempo tarda un panic sell?\n` +
+    `4️⃣ ¿A qué altura técnica está este bot?\n` +
+    `5️⃣ ¿Mínimo de SOL necesario para operar?\n` +
+    `6️⃣ ¿Qué moneda reconoce para refundar?\n` +
+    `7️⃣ ¿Añadir fee a las wallets secundarias consume fee?`,
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('1️⃣ ¿Cómo se añade fee a las wallets?', 'faq_fee')],
-        [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
-        [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
-        [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
-        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')],
-        [Markup.button.callback('6️⃣ ¿Qué moneda reconoce para refundar?', 'faq_refund')],
-        [Markup.button.callback('7️⃣ ¿Añadir fee a las wallets secundarias consume fee?', 'faq_funding_cost')]
+        [
+          Markup.button.callback('1️⃣', 'faq_fee'),
+          Markup.button.callback('2️⃣', 'faq_cost'),
+          Markup.button.callback('3️⃣', 'faq_time'),
+          Markup.button.callback('4️⃣', 'faq_tech'),
+        ],
+        [
+          Markup.button.callback('5️⃣', 'faq_minsol'),
+          Markup.button.callback('6️⃣', 'faq_refund'),
+          Markup.button.callback('7️⃣', 'faq_funding_cost'),
+        ]
       ])
     }
   );
@@ -506,17 +518,29 @@ bot.hears('❓ FAQ', (ctx) => {
 
 bot.action('faq_back', (ctx) => {
   ctx.editMessageText(
-    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
+    `❓ *Preguntas Frecuentes (FAQ)*\n\n` +
+    `Selecciona el número de la pregunta que deseas consultar:\n\n` +
+    `1️⃣ ¿Cómo se añade fee a las wallets?\n` +
+    `2️⃣ ¿Qué tanto se gasta en un panic sell?\n` +
+    `3️⃣ ¿Qué tiempo tarda un panic sell?\n` +
+    `4️⃣ ¿A qué altura técnica está este bot?\n` +
+    `5️⃣ ¿Mínimo de SOL necesario para operar?\n` +
+    `6️⃣ ¿Qué moneda reconoce para refundar?\n` +
+    `7️⃣ ¿Añadir fee a las wallets secundarias consume fee?`,
     {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard([
-        [Markup.button.callback('1️⃣ ¿Cómo se añade fee a las wallets?', 'faq_fee')],
-        [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
-        [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
-        [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
-        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')],
-        [Markup.button.callback('6️⃣ ¿Qué moneda reconoce para refundar?', 'faq_refund')],
-        [Markup.button.callback('7️⃣ ¿Añadir fee a las wallets secundarias consume fee?', 'faq_funding_cost')]
+        [
+          Markup.button.callback('1️⃣', 'faq_fee'),
+          Markup.button.callback('2️⃣', 'faq_cost'),
+          Markup.button.callback('3️⃣', 'faq_time'),
+          Markup.button.callback('4️⃣', 'faq_tech'),
+        ],
+        [
+          Markup.button.callback('5️⃣', 'faq_minsol'),
+          Markup.button.callback('6️⃣', 'faq_refund'),
+          Markup.button.callback('7️⃣', 'faq_funding_cost'),
+        ]
       ])
     }
   );
