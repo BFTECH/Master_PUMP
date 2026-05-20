@@ -813,9 +813,9 @@ bot.hears('💰 Fondear', async (ctx) => {
   // Fetch SOL price to calculate example equivalent of 0.3 USDC
   let exampleText = '(Ejemplo: 0.1)';
   try {
-    const solRes = await fetch('https://price.jup.ag/v6/price?ids=SOL');
+    const solRes = await fetch('https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112');
     const solData = await solRes.json();
-    const solPrice = solData?.data?.SOL?.price;
+    const solPrice = parseFloat(solData?.pairs?.[0]?.priceUsd || '0');
     if (solPrice && solPrice > 0) {
       const targetUsdc = 0.3;
       const solEquivalent = (targetUsdc / solPrice).toFixed(5);
