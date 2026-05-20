@@ -232,7 +232,7 @@ const mainMenu = Markup.keyboard([
   ['🏷️ Token a Trabajar', '🔄 Refund Master'],
   ['🗑️ Eliminar Wallets', '💣 Wipe DB'],
   ['🧪 Modo Simulacro', '🩺 Estado del Sistema'],
-  ['❓ Ayuda'],
+  ['❓ Ayuda', '❓ FAQ'],
 ]).resize();
 
 connectDB();
@@ -483,6 +483,32 @@ bot.action('help_main', (ctx) => {
         [Markup.button.callback('🚨 Salida y Limpieza', 'help_cleanup'), Markup.button.callback('🛡️ Seguridad Técnica', 'help_security')],
       ]),
     }
+  );
+});
+
+bot.hears('❓ FAQ', (ctx) => {
+  ctx.reply(
+    `❓ *FAQ: ¿Cómo se añade fee a las wallets creadas? (secundarias)*\n\n` +
+    `Sí, es 100% automático y ocurre sin que tú tengas que apretar ningún botón.\n\n` +
+    `Aquí te explico exactamente cómo funciona el proceso en la sombra:\n\n` +
+    `*1. El "Vigilante" (Background Worker)*\n` +
+    `En tu servidor, ahora corre un proceso secundario (el worker) que se despierta cada 2 minutos (120 segundos).\n\n` +
+    `*2. El Escaneo Rápido (Lectura)*\n` +
+    `Cuando el vigilante se despierta, toma la lista de todas tus sub-wallets y le hace una pregunta masiva a la blockchain de Solana: "¿Cuánto SOL nativo tiene cada una de estas wallets ahora mismo?"\n` +
+    `_(Nota: Usa un comando nativo de Solana llamado getMultipleAccountsInfo que permite consultar hasta 100 wallets de golpe, por lo que no satura el RPC)._\n\n` +
+    `*3. La Lógica de Decisión (El Cerebro)*\n` +
+    `El vigilante mira dos cosas de cada wallet:\n` +
+    `• ¿Tiene algún token comprado? (Si no tiene tokens, la ignora, no necesita fee).\n` +
+    `• ¿Su balance de SOL es menor a 0.005 SOL?\n\n` +
+    `*4. El Fondeo (El Envío)*\n` +
+    `Si encuentra, por ejemplo, 15 wallets que tienen tokens pero se quedaron con casi 0 SOL, el vigilante saca 0.007 SOL por cada wallet desde tu Master Wallet y se los envía.\n\n` +
+    `*Magia técnica:* No envía 15 transacciones diferentes (eso sería lento y gastaría comisiones de red por cada una). Empaqueta los 15 envíos en 1 sola transacción de Solana (llamada Batch Transfer).\n` +
+    `Tu Master Wallet paga solo un base fee de ~0.000005 SOL por hacer los 15 envíos de golpe.\n\n` +
+    `*5. El Auto-Reclaim (La limpieza)*\n` +
+    `El vigilante también hace lo contrario para que tu dinero no quede atrapado. Si detecta que una sub-wallet tiene más de 0.02 SOL (por ejemplo, alguien le envió dinero, o le sobró mucho de un fondeo manual tuyo), el vigilante toma todo el exceso de forma automática y se lo devuelve a la Master Wallet, dejándole solo los 0.007 SOL exactos que necesita para el fee.\n\n` +
+    `*Resumen para ti como usuario:*\n` +
+    `Tú no haces nada. Solo te dedicas a comprar y, cuando llega el momento del Panic Sell, le das al botón. El sistema ya se encargó (hace minutos u horas) de que todas esas wallets tuvieran las "balas" cargadas para disparar la venta sin quejarse por falta de fees.`,
+    { parse_mode: 'Markdown' }
   );
 });
 
