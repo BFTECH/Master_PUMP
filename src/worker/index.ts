@@ -9,7 +9,9 @@ import { startRpcHealthPolling } from '../utils/rpcHealth';
 
 dotenv.config();
 
-const panicRpc = new Connection(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
+// El worker solo hace monitoreo en segundo plano. Para ahorrar créditos de Helius,
+// utiliza exclusivamente el RPC Público de Solana y deja Helius libre de consumo para ventas de pánico.
+const monitorRpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
 const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
 
@@ -50,8 +52,8 @@ const whaleAlertLoop = async () => {
     }
 
     const mint = new PublicKey(project.tokenAddress);
-    const largest = await panicRpc.getTokenLargestAccounts(mint);
-    const supply = await panicRpc.getTokenSupply(mint);
+    const largest = await monitorRpc.getTokenLargestAccounts(mint);
+    const supply = await monitorRpc.getTokenSupply(mint);
     const totalSupply = Number(supply.value.amount);
     if (totalSupply === 0) return;
 
@@ -65,7 +67,7 @@ const whaleAlertLoop = async () => {
         let owner = ataOwnerCache.get(acctAddrStr);
         if (!owner) {
           try {
-            const acctInfo = await panicRpc.getParsedAccountInfo(acct.address);
+            const acctInfo = await monitorRpc.getParsedAccountInfo(acct.address);
             owner = (acctInfo.value?.data as any)?.parsed?.info?.owner;
             if (owner) ataOwnerCache.set(acctAddrStr, owner);
           } catch {}
@@ -129,7 +131,7 @@ const balanceCacheLoop = async () => {
 
       let accountsInfo: any[] = [];
       try {
-        accountsInfo = await panicRpc.getMultipleAccountsInfo(ataKeys);
+        accountsInfo = await monitorRpc.getMultipleAccountsInfo(ataKeys);
       } catch (rpcErr: any) {
         console.error(`[WORKER] getMultipleAccountsInfo failed for batch ${i}:`, rpcErr?.message || rpcErr);
         continue; // Intentar con el siguiente lote
