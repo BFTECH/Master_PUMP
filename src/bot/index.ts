@@ -488,6 +488,38 @@ bot.action('help_main', (ctx) => {
 
 bot.hears('❓ FAQ', (ctx) => {
   ctx.reply(
+    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
+    {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('1️⃣ ¿Cómo se añade fee a las wallets?', 'faq_fee')],
+        [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
+        [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
+        [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
+        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')]
+      ])
+    }
+  );
+});
+
+bot.action('faq_back', (ctx) => {
+  ctx.editMessageText(
+    '❓ *Preguntas Frecuentes (FAQ)*\n\nSelecciona la pregunta que deseas consultar:',
+    {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback('1️⃣ ¿Cómo se añade fee a las wallets?', 'faq_fee')],
+        [Markup.button.callback('2️⃣ ¿Qué tanto se gasta en un panic sell?', 'faq_cost')],
+        [Markup.button.callback('3️⃣ ¿Qué tiempo tarda un panic sell?', 'faq_time')],
+        [Markup.button.callback('4️⃣ ¿A qué altura técnica está este bot?', 'faq_tech')],
+        [Markup.button.callback('5️⃣ ¿Mínimo de SOL necesario para operar?', 'faq_minsol')]
+      ])
+    }
+  );
+});
+
+bot.action('faq_fee', (ctx) => {
+  ctx.editMessageText(
     `❓ *FAQ: ¿Cómo se añade fee a las wallets creadas? (secundarias)*\n\n` +
     `Sí, es 100% automático y ocurre sin que tú tengas que apretar ningún botón.\n\n` +
     `Aquí te explico exactamente cómo funciona el proceso en la sombra:\n\n` +
@@ -508,7 +540,55 @@ bot.hears('❓ FAQ', (ctx) => {
     `El vigilante también hace lo contrario para que tu dinero no quede atrapado. Si detecta que una sub-wallet tiene más de 0.02 SOL (por ejemplo, alguien le envió dinero, o le sobró mucho de un fondeo manual tuyo), el vigilante toma todo el exceso de forma automática y se lo devuelve a la Master Wallet, dejándole solo los 0.007 SOL exactos que necesita para el fee.\n\n` +
     `*Resumen para ti como usuario:*\n` +
     `Tú no haces nada. Solo te dedicas a comprar y, cuando llega el momento del Panic Sell, le das al botón. El sistema ya se encargó (hace minutos u horas) de que todas esas wallets tuvieran las "balas" cargadas para disparar la venta sin quejarse por falta de fees.`,
-    { parse_mode: 'Markdown' }
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
+  );
+});
+
+bot.action('faq_cost', (ctx) => {
+  ctx.editMessageText(
+    `❓ *FAQ: ¿Qué tanto se gasta en un panic sell?*\n\n` +
+    `El sistema utiliza un **Execution Risk Engine** (Motor de Riesgo de Ejecución) que calcula los fees de forma dinámica y logarítmica para optimizar tus ganancias y garantizar la ejecución:\n\n` +
+    `• **Ventas Pequeñas (~0.1 SOL):** Paga alrededor de ~0.003 SOL de priority fee (2.9% del valor) para asegurar que la transacción entre.\n` +
+    `• **Ventas Normales (~1 SOL):** Paga alrededor de ~0.028 SOL de priority fee (2.8% del valor).\n` +
+    `• **Ventas Masivas (~10+ SOL):** Está topeado (capped) para nunca gastar más de 0.05 SOL (0.5% del valor).\n\n` +
+    `El costo se deduce del balance de SOL pre-posicionado en cada wallet (ver _¿Cómo se añade fee?_). Solo pagas fees por las transacciones exitosas.`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
+  );
+});
+
+bot.action('faq_time', (ctx) => {
+  ctx.editMessageText(
+    `❓ *FAQ: ¿Qué tiempo tarda un panic sell?*\n\n` +
+    `La arquitectura es de latencia cercana a cero (0ms añadidos por el bot).\n\n` +
+    `• El botón de Panic Sell **no espera** ni verifica saldos (porque usa el _Pre-Positioned Solvency Buffer_).\n` +
+    `• Lanza las ventas en **lotes paralelos** (concurrencia adaptativa).\n` +
+    `• **Tiempo real:** Depende estrictamente de la saturación de la blockchain de Solana y de tu RPC (Helius/Alchemy). En condiciones óptimas, procesa decenas de wallets por segundo.\n` +
+    `• Usa un sistema de "Contrapresión" (Backpressure): si el RPC rechaza una petición (error 429), el bot frena milisegundos y reintenta de inmediato, maximizando el caudal sin ser baneado.`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
+  );
+});
+
+bot.action('faq_tech', (ctx) => {
+  ctx.editMessageText(
+    `❓ *FAQ: ¿A qué altura técnica está este bot?*\n\n` +
+    `A nivel **Institucional (HFT - High Frequency Trading)**. Incorpora patrones de ingeniería avanzados que no tienen los bots públicos:\n\n` +
+    `• **Continuous Logarithmic Fee Decay:** Cálculo matemático no lineal de priority fees (Risk Engine).\n` +
+    `• **Pre-Positioned Solvency Buffer:** Background worker asíncrono que blinda las wallets para Panic Sells de latencia cero.\n` +
+    `• **Interleaved Liquidity Sequencing:** Intercala las ventas de wallets gordas y pequeñas para no destruir el precio de golpe.\n` +
+    `• **Jitter Gaussiano:** Introduce ruidos matemáticos aleatorios en los fees y tiempos para que las herramientas de análisis de blockchain no puedan agrupar tus wallets en un cluster ("Anti-Bubblemaps").\n` +
+    `• **Event Loop Resiliency:** Desacopla la firma criptográfica pesada para no bloquear la red neuronal de NodeJS.`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
+  );
+});
+
+bot.action('faq_minsol', (ctx) => {
+  ctx.editMessageText(
+    `❓ *FAQ: ¿Qué es lo mínimo de SOL que necesito para operar el bot?*\n\n` +
+    `Necesitas capital para dos cosas distintas:\n\n` +
+    `1. **El Capital de Compra:** El SOL que usarás para comprar el token (depende totalmente de tu estrategia).\n` +
+    `2. **El Solvency Buffer (Gas de emergencia):** El bot exige que cada sub-wallet activa tanga una reserva pre-posicionada de **0.007 SOL** (~$1 USD) para poder ejecutar el Panic Sell.\n\n` +
+    `*Ejemplo:* Si vas a operar con 50 wallets, necesitas \`50 x 0.007 = 0.35 SOL\` adicionales en tu Master Wallet solo para mantener activo el escudo de solvencia.`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
   );
 });
 
