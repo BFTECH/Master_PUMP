@@ -499,7 +499,8 @@ bot.hears('❓ FAQ', (ctx) => {
         [Markup.button.callback(pad('4️⃣ ¿A qué altura técnica está este bot?', 55), 'faq_tech')],
         [Markup.button.callback(pad('5️⃣ ¿Mínimo de SOL necesario para operar?', 55), 'faq_minsol')],
         [Markup.button.callback(pad('6️⃣ ¿Qué moneda reconoce para refundar?', 55), 'faq_refund')],
-        [Markup.button.callback(pad('7️⃣ ¿Distribuir SOL consume fees?', 55), 'faq_funding_cost')]
+        [Markup.button.callback(pad('7️⃣ ¿Distribuir SOL consume fees?', 55), 'faq_funding_cost')],
+        [Markup.button.callback(pad('8️⃣ ¿Cada cartera compra el token a pumpear?', 55), 'faq_buy_logic')]
       ])
     }
   );
@@ -518,7 +519,8 @@ bot.action('faq_back', (ctx) => {
         [Markup.button.callback(pad('4️⃣ ¿A qué altura técnica está este bot?', 55), 'faq_tech')],
         [Markup.button.callback(pad('5️⃣ ¿Mínimo de SOL necesario para operar?', 55), 'faq_minsol')],
         [Markup.button.callback(pad('6️⃣ ¿Qué moneda reconoce para refundar?', 55), 'faq_refund')],
-        [Markup.button.callback(pad('7️⃣ ¿Distribuir SOL consume fees?', 55), 'faq_funding_cost')]
+        [Markup.button.callback(pad('7️⃣ ¿Distribuir SOL consume fees?', 55), 'faq_funding_cost')],
+        [Markup.button.callback(pad('8️⃣ ¿Cada cartera compra el token a pumpear?', 55), 'faq_buy_logic')]
       ])
     }
   );
@@ -623,6 +625,21 @@ bot.action('faq_funding_cost', (ctx) => {
     `• *Lo que haría un bot novato:* Enviar SOL a 20 wallets haciendo 20 transacciones separadas. Costo: 20 x 0.000005 = 0.0001 SOL pagados a la red.\n` +
     `• *Lo que hace tu bot (Master Pump):* Empaqueta (comprime) las 20 recargas dentro de una única transacción maestra en la blockchain. Costo: 1 x 0.000005 = 0.000005 SOL pagado a la red para fondear a las 20 al mismo tiempo.\n\n` +
     `*En resumen:* El costo de red por mantener el "escudo de fees" activo existe, pero al estar empaquetado en lotes (batches), la comisión que paga tu Master Wallet tiende prácticamente a cero.`,
+    { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
+  );
+});
+
+bot.action('faq_buy_logic', (ctx) => {
+  ctx.editMessageText(
+    `❓ *FAQ: ¿Cada cartera secundaria compra el token a pumpear?*\n\n` +
+    `Sí, **cada cartera secundaria COMPRA el token por sí misma en el mercado.**\n\n` +
+    `*¿Por qué NO se debe distribuir el token desde la Master?*\n` +
+    `Si compras todo el supply con tu Master Wallet y luego lo envías a tus carteras secundarias, dejas un rastro evidente en la blockchain. Herramientas como **Bubblemaps** mostrarán tu Master Wallet conectada a todas las demás, revelando un clúster de manipulación y ahuyentando a los compradores.\n\n` +
+    `*La lógica correcta (Engaño Orgánico):*\n` +
+    `1. Usas **💰 Fondear** para enviar SOL a las secundarias (el bot usa Nodos intermedios para ocultar este envío).\n` +
+    `2. Una vez fondeadas, **cada cartera secundaria compra el token por su cuenta** en Raydium o Pump.fun.\n` +
+    `3. A los ojos de la blockchain, acaban de entrar decenas de compradores distintos e independientes (volumen real).\n` +
+    `4. Cuando decides vender, usas **🚨 Vender Todo** y el bot vende simultáneamente en todas las wallets para asegurar ganancias.`,
     { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('◀️ Volver al FAQ', 'faq_back')]]) }
   );
 });
