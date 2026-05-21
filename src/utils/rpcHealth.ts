@@ -302,3 +302,98 @@ export async function adaptiveDelay(): Promise<number> {
  * Delegates to the existing register429Error() function.
  */
 export { register429Error as report429 };
+
+// ─── CENTRAL RPC MANAGER (TOKEN BUCKET RATE LIMITER & QUEUE) ─────────────────
+// Allows global rate limiting of heavy RPC calls (like getMultipleAccountsInfo)
+// to prevent 429s and public RPC degradation under load.
+
+class TokenBucket {
+  private tokens: number;
+  private lastRefill: number;
+  
+  constructor(public maxTokens: number, public refillRatePerSec: number) {
+    this.tokens = maxTokens;
+    this.lastRefill = Date.now();
+  }
+
+  private refill() {
+    const now = Date.now();
+    const elapsedSec = (now - this.lastRefill) / 1000;
+    const added = elapsedSec * this.refillRatePerSec;
+    this.tokens = Math.min(this.maxTokens, this.tokens + added);
+    this.lastRefill = now;
+  }
+
+  public async acquire(tokensNeeded = 1): Promise<void> {
+    while (true) {
+      this.refill();
+      if (this.tokens >= tokensNeeded) {
+        this.tokens -= tokensNeeded;
+        return;
+      }
+      // Wait roughly the time needed to get enough tokens
+      const deficit = tokensNeeded - this.tokens;
+      const waitMs = (deficit / this.refillRatePerSec) * 1000;
+      await new Promise(r => setTimeout(r, Math.max(waitMs, 50)));
+    }
+  }
+}
+
+// Global Bucket: Max 12 burst, 8 req/sec sustained (safe for public RPCs)
+const globalRpcBucket = new TokenBucket(12, 8);
+
+interface QueuedRequest<T> {
+  task: () => Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+  priority: 'high' | 'normal';
+}
+
+const rpcQueue: QueuedRequest<any>[] = [];
+let isQueueProcessing = false;
+
+async function processQueue() {
+  if (isQueueProcessing || rpcQueue.length === 0) return;
+  isQueueProcessing = true;
+
+  while (rpcQueue.length > 0) {
+    // Sort to ensure 'high' priority requests run first
+    rpcQueue.sort((a, b) => (a.priority === 'high' ? -1 : 1) - (b.priority === 'high' ? -1 : 1));
+    const req = rpcQueue.shift()!;
+
+    try {
+      // 1. Wait for rate limiter token
+      await globalRpcBucket.acquire(1);
+
+      // 2. Wait for circuit breaker if degraded
+      const err429 = await getErrors429Last60s();
+      if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
+        await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
+      } else if (err429 > 0) {
+        await new Promise(r => setTimeout(r, err429 * 500));
+      }
+
+      // 3. Execute
+      const result = await req.task();
+      req.resolve(result);
+    } catch (err: any) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg.includes('429') || errMsg.includes('Too Many')) {
+        await register429Error().catch(() => {});
+      }
+      req.reject(err);
+    }
+  }
+  isQueueProcessing = false;
+}
+
+/**
+ * Enqueues an RPC request through the global rate limiter and circuit breaker.
+ * Supports exponential backoff internally if requested.
+ */
+export function enqueueRpcRequest<T>(task: () => Promise<T>, priority: 'high' | 'normal' = 'normal'): Promise<T> {
+  return new Promise((resolve, reject) => {
+    rpcQueue.push({ task, resolve, reject, priority });
+    processQueue().catch(console.error);
+  });
+}

@@ -11,6 +11,7 @@ import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusC
 import { ExecutionRiskEngine } from '../utils/executionRiskEngine';
 import { runDistributedEntry } from '../utils/distributedEntryEngine';
 import DistributedEntrySession, { DistributionProfile } from '../models/DistributedEntrySession';
+import { buildConsolidatedReport } from '../utils/consolidatedBalance';
 
 
 dotenv.config();
@@ -233,9 +234,9 @@ const progressBar = (current: number, total: number, len = 10): string => {
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
   ['💰 Fondear', '📥 Compra Distribuida'],
-  ['🚨 Vender Todo', '📈 Auto-Monitoreo'],
-  ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
-  ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
+  ['📊 Balance Consolidado', '🚨 Vender Todo'],
+  ['📈 Auto-Monitoreo', '🔑 Wallet Maestra'],
+  ['🏷️ Token a Trabajar', '🔄 Refund Master'],
   ['💣 Wipe DB', '🧪 Modo Simulacro'],
   ['🩺 Ver Salud', '❓ Ayuda', '❓ FAQ'],
 ]).resize();
@@ -792,6 +793,66 @@ bot.hears('👛 Ver wallets', async (ctx) => {
     }
   } catch (error) {
     ctx.reply('❌ Error al consultar wallets.', mainMenu);
+  }
+});
+
+// ─── CONCURRENCY LOCK ──────────────────────────────────────────────────────────
+const activeCommands = new Map<number, Set<string>>();
+function acquireLock(chatId: number, command: string): boolean {
+  if (!activeCommands.has(chatId)) activeCommands.set(chatId, new Set());
+  const locks = activeCommands.get(chatId)!;
+  if (locks.has(command)) return false;
+  locks.add(command);
+  return true;
+}
+function releaseLock(chatId: number, command: string) {
+  activeCommands.get(chatId)?.delete(command);
+}
+
+// ─── BALANCE CONSOLIDADO ──────────────────────────────────────────────────────
+bot.hears('📊 Balance Consolidado', async (ctx) => {
+  const chatId = ctx.from!.id;
+  if (!acquireLock(chatId, 'balance_consolidado')) {
+    return ctx.reply('⏳ Ya hay una consulta de balance en curso. Por favor espera a que termine.');
+  }
+
+  try {
+    const project = await Project.findOne({});
+    if (!project?.tokenAddress) {
+      return ctx.reply('❌ No hay ningún *Token a Trabajar* configurado.', { parse_mode: 'Markdown' });
+    }
+
+    const wallets = await Wallet.find({ type: 'sub', retired: { $ne: true } }).lean();
+    if (wallets.length === 0) {
+      return ctx.reply('❌ No hay sub-wallets activas generadas.');
+    }
+
+    const isDryRun = !!(project as any)?.dryRunEnabled;
+    const statusMsg = await ctx.reply(`📊 Calculando balance consolidado de ${wallets.length} wallets...\n_Esto tomará algunos segundos por los límites de red._`, { parse_mode: 'Markdown' });
+
+    // Execute in background
+    buildConsolidatedReport(rpc, project.tokenAddress, wallets, isDryRun)
+      .then(async (report) => {
+        // Send pages with delay
+        for (let i = 0; i < report.pages.length; i++) {
+          await ctx.reply(report.pages[i], { parse_mode: 'Markdown' });
+          if (i < report.pages.length - 1) {
+            await new Promise(r => setTimeout(r, 500)); // 500ms anti-spam
+          }
+        }
+        await ctx.deleteMessage(statusMsg.message_id).catch(() => {});
+      })
+      .catch(async (err) => {
+        console.error(err);
+        await ctx.reply(`❌ Fallo crítico al consultar el balance: ${err instanceof Error ? err.message : String(err)}`);
+      })
+      .finally(() => {
+        releaseLock(chatId, 'balance_consolidado');
+      });
+
+  } catch (err) {
+    releaseLock(chatId, 'balance_consolidado');
+    ctx.reply('❌ Error interno al preparar la consulta.');
   }
 });
 
