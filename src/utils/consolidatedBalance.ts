@@ -65,6 +65,7 @@ async function fetchDynamicDecimals(rpc: Connection, mintAddress: string): Promi
     return mintInfo.decimals;
   } catch (err) {
     console.error('Failed to fetch mint decimals, fallback to 6', err);
+    decimalsCache.set(mintAddress, 6);
     return 6;
   }
 }
