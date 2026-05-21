@@ -11,7 +11,7 @@ export interface WalletData {
 export interface NormalizedBalance {
   wallet: string;
   sol: number;
-  tokenBalanceRaw: number;
+  tokenBalanceRaw: bigint;
   tokenBalance: number;
   lastUpdatedSlot: number;
 }
@@ -20,7 +20,7 @@ export interface ConsolidatedReport {
   activeWallets: number;
   ignoredWallets: number;
   totalSol: number;
-  totalTokenRaw: number;
+  totalTokenRaw: bigint;
   totalToken: number;
   decimals: number;
   durationSec: number;
@@ -30,7 +30,7 @@ export interface ConsolidatedReport {
 // ─── CACHE (Slot-Aware) ─────────────────────────────────────────────────────
 // key: "address_type" (e.g. "WalletA_SOL", "WalletA_TOKEN")
 interface CacheEntry {
-  balance: number;
+  balance: number | bigint;
   slot: number;
   timestamp: number;
 }
@@ -45,7 +45,7 @@ function getFromCache(key: string): CacheEntry | null {
   return entry;
 }
 
-function setToCache(key: string, balance: number, slot: number) {
+function setToCache(key: string, balance: number | bigint, slot: number) {
   balanceCache.set(key, { balance, slot, timestamp: Date.now() });
 }
 
@@ -129,16 +129,16 @@ export async function getConsolidatedBalances(
 
     // Determine which keys actually need fetching
     const keysToFetch: PublicKey[] = [];
-    const fetchIndexMap: { type: 'SOL' | 'TOKEN', chunkIdx: number, reqIdx: number }[] = [];
+    const fetchIndexMap = new Map<string, number>();
 
     for (let j = 0; j < wChunk.length; j++) {
       if (!solCacheHits[j]) {
         keysToFetch.push(pkChunk[j]);
-        fetchIndexMap.push({ type: 'SOL', chunkIdx: j, reqIdx: keysToFetch.length - 1 });
+        fetchIndexMap.set(`SOL_${j}`, keysToFetch.length - 1);
       }
       if (!tokenCacheHits[j]) {
         keysToFetch.push(ataChunk[j]);
-        fetchIndexMap.push({ type: 'TOKEN', chunkIdx: j, reqIdx: keysToFetch.length - 1 });
+        fetchIndexMap.set(`TOKEN_${j}`, keysToFetch.length - 1);
       }
     }
 
@@ -170,31 +170,31 @@ export async function getConsolidatedBalances(
       let sol = 0;
       let solSlot = 0;
       if (solCacheHits[j]) {
-        sol = solCacheHits[j]!.balance;
+        sol = Number(solCacheHits[j]!.balance);
         solSlot = solCacheHits[j]!.slot;
       } else {
-        const mapping = fetchIndexMap.find(m => m.type === 'SOL' && m.chunkIdx === j);
-        if (mapping && fetchedAccounts[mapping.reqIdx]) {
-          sol = fetchedAccounts[mapping.reqIdx]!.lamports;
+        const reqIdx = fetchIndexMap.get(`SOL_${j}`);
+        if (reqIdx !== undefined && fetchedAccounts[reqIdx]) {
+          sol = fetchedAccounts[reqIdx]!.lamports;
           solSlot = fetchSlot;
           setToCache(`${address}_SOL`, sol, solSlot);
         }
       }
 
       // Resolve Token
-      let tokenRaw = 0;
+      let tokenRaw = 0n;
       let tokenSlot = 0;
       if (tokenCacheHits[j]) {
-        tokenRaw = tokenCacheHits[j]!.balance;
+        tokenRaw = BigInt(tokenCacheHits[j]!.balance);
         tokenSlot = tokenCacheHits[j]!.slot;
       } else {
-        const mapping = fetchIndexMap.find(m => m.type === 'TOKEN' && m.chunkIdx === j);
-        if (mapping && fetchedAccounts[mapping.reqIdx]) {
-          const accData = fetchedAccounts[mapping.reqIdx]!.data;
+        const reqIdx = fetchIndexMap.get(`TOKEN_${j}`);
+        if (reqIdx !== undefined && fetchedAccounts[reqIdx]) {
+          const accData = fetchedAccounts[reqIdx]!.data;
           // Spl Token Account layout: mint(32), owner(32), amount(8)
           // We read the uint64 amount starting at offset 64
           if (accData.length >= 72) {
-            tokenRaw = Number(accData.readBigUInt64LE(64));
+            tokenRaw = accData.readBigUInt64LE(64);
             tokenSlot = fetchSlot;
             setToCache(`${address}_TOKEN`, tokenRaw, tokenSlot);
           }
@@ -205,7 +205,7 @@ export async function getConsolidatedBalances(
         wallet: address,
         sol: sol / LAMPORTS_PER_SOL,
         tokenBalanceRaw: tokenRaw,
-        tokenBalance: tokenRaw / tokenDivisor,
+        tokenBalance: Number(tokenRaw) / tokenDivisor,
         lastUpdatedSlot: Math.max(solSlot, tokenSlot)
       });
     }
@@ -231,14 +231,14 @@ export async function buildConsolidatedReport(
   const { balances, durationSec } = await getConsolidatedBalances(rpc, tokenMintAddress, wallets);
 
   // Filter & Sort
-  const activeBalances = balances.filter(b => b.tokenBalanceRaw > 0);
-  activeBalances.sort((a, b) => b.tokenBalanceRaw - a.tokenBalanceRaw);
+  const activeBalances = balances.filter(b => b.tokenBalanceRaw > 0n);
+  activeBalances.sort((a, b) => b.tokenBalanceRaw > a.tokenBalanceRaw ? 1 : b.tokenBalanceRaw < a.tokenBalanceRaw ? -1 : 0);
 
   const ignoredWallets = balances.length - activeBalances.length;
 
   // Aggregate
   let totalSol = 0;
-  let totalTokenRaw = 0;
+  let totalTokenRaw = 0n;
   let totalToken = 0;
 
   for (const b of activeBalances) {
@@ -265,7 +265,6 @@ export async function buildConsolidatedReport(
 
   let currentPage = header;
   let batchIndex = 1;
-  const totalBatches = Math.ceil(activeBalances.length / 10); // Rough estimate for title
 
   if (activeBalances.length === 0) {
     pages.push(currentPage + `_No se encontraron wallets con saldo en este token._`);

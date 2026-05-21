@@ -1,7 +1,8 @@
 import { LAMPORTS_PER_SOL } from '@solana/web3.js';
-import { getAssociatedTokenAddressSync, getAccount } from '@solana/spl-token';
+import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { Connection, PublicKey } from '@solana/web3.js';
 import WalletModel from '../models/Wallet';
+import { enqueueRpcRequest } from './rpcHealth';
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 /** Minimum SOL per buy to produce a valid Jupiter swap (avoid dust/failed quotes) */
@@ -12,6 +13,9 @@ const GAS_BUFFER_SOL = 0.003;
 
 /** Approximate ATA rent cost on Solana mainnet (~0.00204 SOL) */
 const ATA_RENT_SOL = 0.00204;
+
+/** Batch size for getMultipleAccountsInfo (safe for public RPCs) */
+const BATCH_SIZE = 25;
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 export interface WalletAllocation {
@@ -30,18 +34,22 @@ interface EligibleWallet {
   encryptedPrivateKey: string;
   solBalanceSol: number;
   hasAta: boolean;
-  requiredReserveSol: number; // gas + optional ATA rent
+  requiredReserveSol: number;
 }
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 
+function chunkArray<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
 /**
- * Bounded Soft Decay weights: e^(-i * decay) but with a floor at 0.1 to
- * prevent tails from falling below the minimum buy amount after normalization.
- * Solves the "exponential concentration" problem described in the design review.
+ * Bounded Soft Decay weights: e^(-i * decay) but with a floor at 0.1.
  */
 function softDecayWeights(count: number): number[] {
-  const DECAY = 0.15; // gentle slope — avoids front-loading
+  const DECAY = 0.15;
   const weights = Array.from({ length: count }, (_, i) =>
     Math.max(Math.exp(-i * DECAY), 0.1)
   );
@@ -70,15 +78,10 @@ function applyJitter(sol: number): number {
 /**
  * Allocates the total SOL budget across eligible sub-wallets.
  *
- * Workflow:
- *  1. Load all non-retired sub-wallets from MongoDB
- *  2. Check on-chain ATA existence for the target token
- *  3. Compute the required reserve for each wallet (gas + optional ATA rent)
- *  4. PRUNE wallets that cannot afford their reserve + MIN_BUY_SOL
- *  5. Limit to maxWallets
- *  6. Compute normalised distribution weights on the PRUNED set (post-prune!)
- *  7. Assign budgets, apply jitter, clamp to MIN_BUY_SOL
- *  8. Return the final allocation list
+ * BUG-A1 FIX: ATA checks are now batched in groups of 25 via enqueueRpcRequest,
+ *             avoiding per-wallet individual RPC calls that caused 429 floods.
+ * BUG-A2 FIX: SOL balances are refreshed on-chain before allocation, preventing
+ *             stale DB values from causing swap failures at execution time.
  */
 export async function computeAllocations(
   rpc: Connection,
@@ -93,27 +96,57 @@ export async function computeAllocations(
   if (subs.length === 0) throw new Error('No hay sub-wallets disponibles.');
 
   const mint = new PublicKey(tokenMintAddress);
+  const walletPubkeys = subs.map(w => new PublicKey(w.address));
+  const ataPubkeys    = walletPubkeys.map(pk => getAssociatedTokenAddressSync(mint, pk, true));
 
-  // ── Step 2 & 3: ATA check + reserve calculation ──────────────────────────
-  const eligible: EligibleWallet[] = [];
+  // ── Step 2 (BUG-A1 FIX): Batch ATA + SOL balance check ──────────────────
+  // Build a combined array: [wallet0, ata0, wallet1, ata1, ...] per batch
+  // We send BOTH the wallet account (for lamports) and the ATA (to check existence)
+  // in a single getMultipleAccountsInfo call, halving our RPC consumption.
+  const walletChunks = chunkArray(walletPubkeys, BATCH_SIZE);
+  const ataChunks    = chunkArray(ataPubkeys, BATCH_SIZE);
 
-  for (const w of subs) {
-    const solBalanceSol = parseFloat(w.solBalance || '0') / LAMPORTS_PER_SOL;
+  // Maps indexed by position in subs[]
+  const solBalancesOnChain: number[] = new Array(subs.length).fill(0);
+  const ataExists: boolean[] = new Array(subs.length).fill(false);
 
-    // Check if wallet has an existing ATA for this token
-    let hasAta = false;
-    try {
-      const ata = getAssociatedTokenAddressSync(mint, new PublicKey(w.address));
-      const info = await rpc.getAccountInfo(ata);
-      hasAta = info !== null;
-    } catch {
-      hasAta = false;
+  for (let ci = 0; ci < walletChunks.length; ci++) {
+    const wChunk = walletChunks[ci];
+    const aChunk = ataChunks[ci];
+    // Interleave: [w0, a0, w1, a1, ...]
+    const combined: PublicKey[] = [];
+    for (let j = 0; j < wChunk.length; j++) {
+      combined.push(wChunk[j]);
+      combined.push(aChunk[j]);
     }
 
+    let infos: (import('@solana/web3.js').AccountInfo<Buffer> | null)[] = [];
+    try {
+      infos = await enqueueRpcRequest(() => rpc.getMultipleAccountsInfo(combined), 'high');
+    } catch {
+      // Soft fail — keep stale DB values for this batch
+    }
+
+    for (let j = 0; j < wChunk.length; j++) {
+      const globalIdx = ci * BATCH_SIZE + j;
+      const walletInfo = infos[j * 2]     ?? null;
+      const ataInfo    = infos[j * 2 + 1] ?? null;
+
+      // BUG-A2 FIX: Use live on-chain lamports instead of stale DB value
+      solBalancesOnChain[globalIdx] = walletInfo ? walletInfo.lamports : 0;
+      ataExists[globalIdx] = ataInfo !== null;
+    }
+  }
+
+  // ── Step 3: Build eligible list using LIVE balances ──────────────────────
+  const eligible: EligibleWallet[] = [];
+
+  for (let i = 0; i < subs.length; i++) {
+    const w = subs[i];
+    const solBalanceSol = solBalancesOnChain[i] / LAMPORTS_PER_SOL;
+    const hasAta = ataExists[i];
     const requiredReserveSol = GAS_BUFFER_SOL + (hasAta ? 0 : ATA_RENT_SOL);
 
-    // ── Step 4: Prune ──────────────────────────────────────────────────────
-    // Wallet must afford at least MIN_BUY_SOL plus all reserves
     if (solBalanceSol >= MIN_BUY_SOL + requiredReserveSol) {
       eligible.push({
         walletId: w._id.toString(),
@@ -133,11 +166,10 @@ export async function computeAllocations(
     );
   }
 
-  // ── Step 5: Cap to maxWallets ─────────────────────────────────────────────
-  // Shuffle first so we don't always pick the same wallets
+  // ── Step 4: Cap to maxWallets ─────────────────────────────────────────────
   const shuffled = eligible.sort(() => Math.random() - 0.5).slice(0, maxWallets);
 
-  // ── Step 6: Compute weights on the PRUNED set ─────────────────────────────
+  // ── Step 5: Compute weights on the PRUNED set ─────────────────────────────
   const count = shuffled.length;
   let weights: number[];
   switch (profile) {
@@ -146,19 +178,19 @@ export async function computeAllocations(
     default:            weights = uniformWeights(count);   break;
   }
 
-  // ── Step 7: Assign budgets ─────────────────────────────────────────────────
+  // ── Step 6: Assign budgets ─────────────────────────────────────────────────
   const allocations: WalletAllocation[] = [];
+  let totalAssigned = 0;
 
   for (let i = 0; i < count; i++) {
     const w = shuffled[i];
     let rawAmount = totalBudgetSol * weights[i];
     rawAmount = applyJitter(rawAmount);
 
-    // Clamp: cannot buy more than available (minus reserve), cannot buy less than minimum
     const maxAffordable = w.solBalanceSol - w.requiredReserveSol;
     const clamped = Math.min(rawAmount, maxAffordable);
 
-    if (clamped < MIN_BUY_SOL) continue; // Cannot meet minimum — skip silently
+    if (clamped < MIN_BUY_SOL) continue;
 
     allocations.push({
       walletId: w.walletId,
@@ -167,11 +199,21 @@ export async function computeAllocations(
       amountSol: clamped,
       requiresAtaCreation: !w.hasAta,
     });
+    totalAssigned += clamped;
   }
 
   if (allocations.length === 0) {
     throw new Error(
       `Tras aplicar el perfil "${profile}", ninguna wallet alcanza el mínimo de ${MIN_BUY_SOL} SOL por compra.`
+    );
+  }
+
+  // BUG-C3 FIX: Warn if clamping caused significant budget loss
+  const budgetDiff = totalBudgetSol - totalAssigned;
+  if (budgetDiff / totalBudgetSol > 0.05) {
+    console.warn(
+      `[AllocationEngine] ⚠️ Presupuesto solicitado: ${totalBudgetSol.toFixed(4)} SOL. ` +
+      `Asignado real: ${totalAssigned.toFixed(4)} SOL (${((budgetDiff / totalBudgetSol) * 100).toFixed(1)}% no invertible por saldos insuficientes).`
     );
   }
 

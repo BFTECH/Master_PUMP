@@ -11,6 +11,7 @@ import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusC
 import { ExecutionRiskEngine } from '../utils/executionRiskEngine';
 import { runDistributedEntry } from '../utils/distributedEntryEngine';
 import DistributedEntrySession, { DistributionProfile } from '../models/DistributedEntrySession';
+import DistributedEntryAllocation from '../models/DistributedEntryAllocation';
 import { buildConsolidatedReport } from '../utils/consolidatedBalance';
 
 
@@ -32,7 +33,7 @@ const blockhashPool: BlockhashEntry[] = [];
 const MAX_BLOCKHASH_USAGE = 25;
 const MAX_BLOCKHASH_AGE_MS = 6000;
 
-async function getHotBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+async function getHotBlockhash(conn: Connection = rpc): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
   const now = Date.now();
   for (let i = blockhashPool.length - 1; i >= 0; i--) {
     const entry = blockhashPool[i];
@@ -48,7 +49,7 @@ async function getHotBlockhash(): Promise<{ blockhash: string; lastValidBlockHei
       lastValidBlockHeight: blockhashPool[0].lastValidBlockHeight,
     };
   }
-  const bh = await panicRpc.getLatestBlockhash('confirmed');
+  const bh = await conn.getLatestBlockhash('confirmed');
   const newEntry: BlockhashEntry = {
     blockhash: bh.blockhash,
     lastValidBlockHeight: bh.lastValidBlockHeight,
@@ -110,8 +111,10 @@ bot.use(async (ctx, next) => {
 
   if (logGroupId) {
     // BUG-13 FIX: Usar caché para evitar llamar getChatMember en cada mensaje/callback
+    const isValidateCb = ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access';
     const cached = authorizationCache.get(userId);
-    if (cached && (Date.now() - cached.cachedAt) < AUTH_CACHE_TTL_MS) {
+    // BUG-C1 FIX: Bypass cache if user clicked validate_access to ensure fresh check
+    if (!isValidateCb && cached && (Date.now() - cached.cachedAt) < AUTH_CACHE_TTL_MS) {
       isAuthorized = cached.authorized;
     } else {
       try {
@@ -261,7 +264,7 @@ Motor de pumpeo para Solana.
 👤 Propietario: @okmaya_888`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
-bot.telegram.setMyDescription(botDescription, 'es').catch(err => console.error('Error setMyDescription es:', err));
+bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
 bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
 
 // ─── UTILIDAD DE LOGS ────────────────────────────────────────────────────────
@@ -819,11 +822,13 @@ bot.hears('📊 Balance Consolidado', async (ctx) => {
   try {
     const project = await Project.findOne({});
     if (!project?.tokenAddress) {
+      releaseLock(chatId, 'balance_consolidado');
       return ctx.reply('❌ No hay ningún *Token a Trabajar* configurado.', { parse_mode: 'Markdown' });
     }
 
     const wallets = await Wallet.find({ type: 'sub', retired: { $ne: true } }).lean();
     if (wallets.length === 0) {
+      releaseLock(chatId, 'balance_consolidado');
       return ctx.reply('❌ No hay sub-wallets activas generadas.');
     }
 
@@ -891,7 +896,7 @@ bot.hears('💰 Fondear', async (ctx) => {
     return ctx.reply('❌ No tienes configurada la *Wallet Maestra*. Por favor, configúrala primero en el menú.', { parse_mode: 'Markdown' });
   }
 
-  const walletCount = await Wallet.countDocuments({ type: { $ne: 'master' } });
+  const walletCount = await Wallet.countDocuments({ type: 'sub' });
   if (walletCount === 0) {
     return ctx.reply('❌ No hay wallets generadas para fondear. Crea algunas wallets primero.');
   }
@@ -963,7 +968,7 @@ bot.hears('✅ Sí, hacer Refund', async (ctx) => {
   let nodes = await Wallet.find({ type: 'node' });
   if (nodes.length === 0) {
     const kp = Keypair.generate();
-    const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: bs58.encode(kp.secretKey), type: 'node', label: `Node 1` });
+    const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: encrypt(bs58.encode(kp.secretKey)), type: 'node', label: `Node 1` });
     await nw.save();
     nodes.push(nw);
   }
@@ -1210,6 +1215,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
   panicCancellers.set(panicUserId, () => { cancelled = true; });
 
   // ── 2. CORTAFUEGOS DE SUBPROCESOS (Worker aborta de inmediato) ────────────
+  const originalInterval = project.monitoringInterval || 0;
   await Project.updateOne({}, {
     $set: {
       monitoringInterval: 0,
@@ -1402,7 +1408,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           let sig: string;
           // BUG-06 FIX: Extraer el blockhash REAL de la tx y obtener lastValidBlockHeight fresco
           // El pool (getHotBlockhash) puede devolver un blockhash diferente al de la tx → confirmación incorrecta
-          const bh = await getHotBlockhash(); // Para lastValidBlockHeight (ventana de expiración)
+          const bh = await getHotBlockhash(panicRpc); // Para lastValidBlockHeight (ventana de expiración)
           let txBlockhash: string = bh.blockhash; // Fallback
           try {
             const vTx = VersionedTransaction.deserialize(txBuf);
@@ -1500,6 +1506,12 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     } catch (dbErr) {
       console.error('Error post-panic DB update:', dbErr);
     }
+    
+    // Restore monitoring interval if it wasn't cancelled
+    if (!cancelled && originalInterval > 0) {
+      await Project.updateOne({}, { $set: { monitoringInterval: originalInterval } });
+    }
+    
     // BUG-04 FIX: Limpiar el canceller al finalizar la sesión de pánico
     panicCancellers.delete(panicUserId);
   })();
@@ -1817,7 +1829,7 @@ bot.on('message', async (ctx) => {
       let nodes = [...existingNodes];
       while (nodes.length < numNodes) {
         const kp = Keypair.generate();
-        const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: bs58.encode(kp.secretKey), type: 'node', label: `Node ${nodes.length + 1}` });
+        const nw = new Wallet({ address: kp.publicKey.toBase58(), privateKey: encrypt(bs58.encode(kp.secretKey)), type: 'node', label: `Node ${nodes.length + 1}` });
         await nw.save();
         nodes.push(nw);
       }
@@ -2058,6 +2070,7 @@ bot.on('message', async (ctx) => {
       resetState(userId);
 
       const project = await Project.findOne({});
+      if (!project?.tokenAddress) return ctx.reply('❌ No hay token configurado.', mainMenu);
       const isDryRun = !!(project as any)?.dryRunEnabled;
 
       await logToGroup(
@@ -2171,8 +2184,30 @@ const monitoringTimerHandle = setInterval(async () => {
 }, 10000); // Check every 10 seconds
 
 // ─── LANZAR BOT ───────────────────────────────────────────────────────────────
-bot.launch().then(() => {
-  console.log('🚀 Bot de Telegram operativo');
+async function cleanupStaleSessions() {
+  try {
+    const staleSessions = await DistributedEntrySession.find({ status: 'running' });
+    if (staleSessions.length > 0) {
+      console.log(`[BOOT] Limpiando ${staleSessions.length} sesiones de compra distribuida 'running' atascadas...`);
+      for (const session of staleSessions) {
+        session.status = 'failed';
+        session.errorMessage = 'Interrumpido por reinicio del servidor';
+        await session.save();
+        await DistributedEntryAllocation.updateMany(
+          { sessionId: session._id, status: 'pending' },
+          { $set: { status: 'failed', error: 'Interrumpido por reinicio del servidor' } }
+        );
+      }
+    }
+  } catch (err) {
+    console.error('[BOOT] Error al limpiar sesiones atascadas:', err);
+  }
+}
+
+cleanupStaleSessions().then(() => {
+  bot.launch().then(() => {
+    console.log('🚀 Bot de Telegram operativo');
+  });
 });
 
 // BUG-08 FIX: Graceful shutdown — limpia intervalos y handlers antes de cerrar

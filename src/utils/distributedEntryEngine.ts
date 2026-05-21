@@ -18,6 +18,7 @@ import {
   acquireExecutionSlot,
   report429,
   isRpcHealthy,
+  getSharedBlockhash,
 } from './rpcHealth';
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
@@ -157,7 +158,7 @@ async function executeSwapForWallet(
       // Step 2: Fresh JIT quote (liquidity-aware)
       const quote = await fetchQuote(SOL_MINT, tokenMintAddress, lamports);
       if (!quote) {
-        return { success: false, error: 'Jupiter quote fallida' };
+        throw new Error('Jupiter quote fallida');
       }
 
       // Step 3: Price impact guard
@@ -195,14 +196,14 @@ async function executeSwapForWallet(
       try {
         const vTx = VersionedTransaction.deserialize(txBuf);
         txBlockhash = vTx.message.recentBlockhash;
-        const bh = await rpc.getLatestBlockhash('confirmed');
+        const bh = await getSharedBlockhash(rpc);
         lastValidBlockHeight = bh.lastValidBlockHeight;
         vTx.sign([kp]);
         sig = await rpc.sendRawTransaction(vTx.serialize(), { maxRetries: 2 });
       } catch {
         // Fallback: legacy transaction
         const tx = Transaction.from(txBuf);
-        const bh = await rpc.getLatestBlockhash('confirmed');
+        const bh = await getSharedBlockhash(rpc);
         txBlockhash = tx.recentBlockhash ?? bh.blockhash;
         lastValidBlockHeight = bh.lastValidBlockHeight;
         tx.sign(kp);

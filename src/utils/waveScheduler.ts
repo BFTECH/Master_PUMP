@@ -53,7 +53,8 @@ export function buildWaves(
  * Returns a human-readable estimated duration string for the full execution.
  */
 export function estimateDuration(waves: Wave[]): string {
-  const totalMs = waves.reduce((sum, w) => sum + w.delayMsBeforeWave, 0);
+  const EXECUTION_EST_MS_PER_WAVE = 1500;
+  const totalMs = waves.reduce((sum, w) => sum + w.delayMsBeforeWave + EXECUTION_EST_MS_PER_WAVE, 0);
   if (totalMs < 60000) return `~${Math.round(totalMs / 1000)}s`;
   return `~${(totalMs / 60000).toFixed(1)} min`;
 }

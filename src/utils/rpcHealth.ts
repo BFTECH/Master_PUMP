@@ -258,51 +258,6 @@ export async function isRpcHealthy(): Promise<boolean> {
   return err429 < 3;
 }
 
-/**
- * Acquires a slot to execute a swap transaction.
- * - If errors 429 >= CIRCUIT_BREAKER_THRESHOLD → waits CIRCUIT_BREAKER_PAUSE_MS (circuit breaker)
- * - If errors 429 > 0 but < threshold → applies a proportional soft delay
- * Throws if the RPC is completely down.
- */
-export async function acquireExecutionSlot(): Promise<void> {
-  const status = getPublicRpcStatus();
-  if (status.status === 'down') {
-    throw new Error('RPC público caído. No se pueden ejecutar transacciones de compra ahora.');
-  }
-
-  const err429 = await getErrors429Last60s();
-
-  if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
-    // Hard circuit breaker — wait before allowing any further tx
-    console.warn(`[RPC_BUDGET] Circuit breaker activo (${err429} errores 429). Pausando ${CIRCUIT_BREAKER_PAUSE_MS / 1000}s...`);
-    await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
-  } else if (err429 > 0) {
-    // Soft throttle: linear backoff proportional to error count
-    const softDelay = err429 * 500; // 500ms per error, max ~3500ms before circuit breaker
-    await new Promise(r => setTimeout(r, softDelay));
-  }
-}
-
-/**
- * Returns the recommended delay in ms before the next wave based on RPC health.
- * Used by the wave scheduler to adapt pacing in real time.
- */
-export async function adaptiveDelay(): Promise<number> {
-  const healthy = await isRpcHealthy();
-  if (healthy) {
-    // 1–3s range when RPC is clean
-    return 1000 + Math.floor(Math.random() * 2000);
-  }
-  // 5–10s when degraded
-  return 5000 + Math.floor(Math.random() * 5000);
-}
-
-/**
- * Convenience wrapper to record a 429 error from within the entry engine.
- * Delegates to the existing register429Error() function.
- */
-export { register429Error as report429 };
-
 // ─── CENTRAL RPC MANAGER (TOKEN BUCKET RATE LIMITER & QUEUE) ─────────────────
 // Allows global rate limiting of heavy RPC calls (like getMultipleAccountsInfo)
 // to prevent 429s and public RPC degradation under load.
@@ -341,6 +296,57 @@ class TokenBucket {
 
 // Global Bucket: Max 12 burst, 8 req/sec sustained (safe for public RPCs)
 const globalRpcBucket = new TokenBucket(12, 8);
+
+/**
+ * Acquires a slot to execute a swap transaction.
+ * - Uses the global Token Bucket rate limiter (8 req/s)
+ * - If errors 429 >= CIRCUIT_BREAKER_THRESHOLD → waits CIRCUIT_BREAKER_PAUSE_MS (circuit breaker)
+ * - If errors 429 > 0 but < threshold → applies a proportional soft delay
+ * Throws if the RPC is completely down.
+ */
+export async function acquireExecutionSlot(): Promise<void> {
+  const status = getPublicRpcStatus();
+  if (status.status === 'down') {
+    throw new Error('RPC público caído. No se pueden ejecutar transacciones de compra ahora.');
+  }
+
+  const err429 = await getErrors429Last60s();
+
+  if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
+    // Hard circuit breaker — wait before allowing any further tx
+    console.warn(`[RPC_BUDGET] Circuit breaker activo (${err429} errores 429). Pausando ${CIRCUIT_BREAKER_PAUSE_MS / 1000}s...`);
+    await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
+  } else if (err429 > 0) {
+    // Soft throttle: linear backoff proportional to error count
+    const softDelay = err429 * 500; // 500ms per error, max ~3500ms before circuit breaker
+    await new Promise(r => setTimeout(r, softDelay));
+  }
+
+  // Rate Limiter: consume 1 token per transaction
+  await globalRpcBucket.acquire(1);
+}
+
+/**
+ * Returns the recommended delay in ms before the next wave based on RPC health.
+ * Used by the wave scheduler to adapt pacing in real time.
+ */
+export async function adaptiveDelay(): Promise<number> {
+  const healthy = await isRpcHealthy();
+  if (healthy) {
+    // 1–3s range when RPC is clean
+    return 1000 + Math.floor(Math.random() * 2000);
+  }
+  // 5–10s when degraded
+  return 5000 + Math.floor(Math.random() * 5000);
+}
+
+/**
+ * Convenience wrapper to record a 429 error from within the entry engine.
+ * Delegates to the existing register429Error() function.
+ */
+export { register429Error as report429 };
+
+// ─── QUEUE SYSTEM ─────────────────────────────────────────────────────────────
 
 interface QueuedRequest<T> {
   task: () => Promise<T>;
@@ -396,4 +402,47 @@ export function enqueueRpcRequest<T>(task: () => Promise<T>, priority: 'high' | 
     rpcQueue.push({ task, resolve, reject, priority });
     processQueue().catch(console.error);
   });
+}
+
+// ─── SHARED BLOCKHASH POOL ──────────────────────────────────────────────────
+interface BlockhashEntry {
+  blockhash: string;
+  lastValidBlockHeight: number;
+  fetchedAt: number;
+  usageCount: number;
+}
+
+const blockhashPool: BlockhashEntry[] = [];
+const MAX_BLOCKHASH_USAGE = 25;
+const MAX_BLOCKHASH_AGE_MS = 6000;
+
+export async function getSharedBlockhash(rpc: Connection): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+  const now = Date.now();
+  for (let i = blockhashPool.length - 1; i >= 0; i--) {
+    const entry = blockhashPool[i];
+    if (now - entry.fetchedAt > MAX_BLOCKHASH_AGE_MS || entry.usageCount >= MAX_BLOCKHASH_USAGE) {
+      blockhashPool.splice(i, 1);
+    }
+  }
+  if (blockhashPool.length > 0) {
+    blockhashPool.sort((a, b) => a.usageCount - b.usageCount);
+    blockhashPool[0].usageCount++;
+    return {
+      blockhash: blockhashPool[0].blockhash,
+      lastValidBlockHeight: blockhashPool[0].lastValidBlockHeight,
+    };
+  }
+  // Use enqueueRpcRequest to protect the RPC
+  const bh = await enqueueRpcRequest(() => rpc.getLatestBlockhash('confirmed'), 'high');
+  const newEntry: BlockhashEntry = {
+    blockhash: bh.blockhash,
+    lastValidBlockHeight: bh.lastValidBlockHeight,
+    fetchedAt: Date.now(),
+    usageCount: 1,
+  };
+  blockhashPool.push(newEntry);
+  return {
+    blockhash: bh.blockhash,
+    lastValidBlockHeight: bh.lastValidBlockHeight,
+  };
 }
