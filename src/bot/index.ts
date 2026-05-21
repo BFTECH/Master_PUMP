@@ -233,15 +233,15 @@ const progressBar = (current: number, total: number, len = 10): string => {
   return `[${'█'.repeat(filled)}${'░'.repeat(len - filled)}] ${pct}%`;
 };
 
-// ─── MENÚ PRINCIPAL ───────────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
   ['💰 Fondear', '📥 Compra Distribuida'],
   ['📊 Balance Consolidado', '🚨 Vender Todo'],
   ['📈 Auto-Monitoreo', '🔑 Wallet Maestra'],
   ['🏷️ Token a Trabajar', '🔄 Refund Master'],
-  ['💣 Wipe DB', '🧪 Modo Simulacro'],
-  ['🩺 Ver Salud', '❓ Ayuda', '❓ FAQ'],
+  ['🗑️ Eliminar Wallets', '💣 Wipe DB'],
+  ['🧪 Modo Simulacro', '🩺 Ver Salud'],
+  ['❓ Ayuda', '❓ FAQ'],
 ]).resize();
 
 connectDB();
