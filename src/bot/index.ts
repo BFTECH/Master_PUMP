@@ -1,6 +1,6 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
-import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, Transaction, VersionedTransaction, SystemProgram, sendAndConfirmTransaction } from '@solana/web3.js';
+import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL, Transaction, VersionedTransaction, SystemProgram, sendAndConfirmTransaction, ComputeBudgetProgram } from '@solana/web3.js';
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import bs58 from 'bs58';
 import { encrypt } from '../utils/crypto';
@@ -1898,11 +1898,18 @@ bot.on('message', async (ctx) => {
           exitosasMaster++;
         } else {
           try {
+            const lamportsToSend = Math.floor(totalNeeded * LAMPORTS_PER_SOL);
+            console.log(`[DEBUG FONDEO] Master pubkey: ${masterKeypair.publicKey.toBase58()}`);
+            console.log(`[DEBUG FONDEO] Master balance SOL: ${masterBalanceSol}`);
+            console.log(`[DEBUG FONDEO] Node pubkey: ${nodes[i].address}`);
+            console.log(`[DEBUG FONDEO] Lamports to send: ${lamportsToSend}`);
+            
             const transaction = new Transaction().add(
+              ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 150000 }),
               SystemProgram.transfer({
                 fromPubkey: masterKeypair.publicKey,
                 toPubkey: new PublicKey(nodes[i].address),
-                lamports: Math.floor(totalNeeded * LAMPORTS_PER_SOL),
+                lamports: lamportsToSend,
               })
             );
             await sendWithRetry(transaction, [masterKeypair]);
@@ -1962,6 +1969,7 @@ bot.on('message', async (ctx) => {
           } else {
             try {
               const transaction = new Transaction().add(
+                ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 150000 }),
                 SystemProgram.transfer({
                   fromPubkey: nodeKeypair.publicKey,
                   toPubkey: new PublicKey(sub.address),
