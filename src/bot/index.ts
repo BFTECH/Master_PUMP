@@ -237,7 +237,7 @@ const mainMenu = Markup.keyboard([
   ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
   ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
   ['💣 Wipe DB', '🧪 Modo Simulacro'],
-  ['🩺 Estado del Sistema', '❓ Ayuda', '❓ FAQ'],
+  ['🩺 Ver Salud', '❓ Ayuda', '❓ FAQ'],
 ]).resize();
 
 connectDB();
@@ -380,7 +380,7 @@ async function buildHealthPanel(): Promise<string> {
 }
 
 
-bot.hears('🩺 Estado del Sistema', async (ctx) => {
+bot.hears('🩺 Ver Salud', async (ctx) => {
   const panel = await buildHealthPanel();
   await ctx.reply(panel, {
     parse_mode: 'Markdown',
