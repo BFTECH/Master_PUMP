@@ -276,12 +276,6 @@ const logToGroup = async (message: string) => {
   }
 };
 
-// Configurar descripción del grupo de monitoreo si existe
-if (LOG_GROUP_ID) {
-  bot.telegram.setChatDescription(LOG_GROUP_ID, '🛡️ Centro de Auditoría y Control de Master Pump. Registro automático de operaciones, fondeos y gestión de wallets en Solana.')
-    .catch(err => console.error('Error setChatDescription:', err));
-}
-
 // ─── COMANDOS ─────────────────────────────────────────────────────────────────
 bot.start((ctx) => {
   resetState(ctx.from!.id);

@@ -115,48 +115,8 @@ export async function getHeliusCredits(): Promise<{ remaining: number | null; us
   if (!apiKey) return { remaining: null, used: null, dashboardUrl: 'https://dashboard.helius.dev' };
 
   // Helius does NOT expose a public REST endpoint for credit balance as of 2026.
-  // We try 3 known patterns — if all fail, we fall back to showing the dashboard link.
-  const attempts = [
-    `https://api.helius.xyz/v0/users/usage?api-key=${apiKey}`,
-    `https://api.helius.xyz/v0/api-keys/${apiKey}/usage`,
-    `https://api.helius.xyz/v1/usage?api-key=${apiKey}`,
-  ];
-
-  for (const url of attempts) {
-    try {
-      const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
-        signal: AbortSignal.timeout(6000),
-      });
-      console.log(`[HEALTH] Helius credits ${url} → HTTP ${res.status}`);
-      if (!res.ok) continue;
-
-      const text = await res.text();
-      console.log('[HEALTH] Helius credits body:', text.slice(0, 400));
-      const data = JSON.parse(text) as Record<string, unknown>;
-
-      const remaining =
-        (typeof data.remainingCredits === 'number' ? data.remainingCredits : null) ??
-        (typeof data.remaining_credits === 'number' ? data.remaining_credits : null) ??
-        (typeof data.creditsRemaining === 'number' ? data.creditsRemaining : null) ??
-        (typeof data.remaining === 'number' ? data.remaining : null) ??
-        null;
-      const used =
-        (typeof data.usedCredits === 'number' ? data.usedCredits : null) ??
-        (typeof data.used_credits === 'number' ? data.used_credits : null) ??
-        (typeof data.creditsUsed === 'number' ? data.creditsUsed : null) ??
-        (typeof data.used === 'number' ? data.used : null) ??
-        null;
-
-      if (remaining !== null || used !== null) {
-        heliusCreditsCache = { remaining, used, cachedAt: Date.now() };
-        return { remaining, used, dashboardUrl: 'https://dashboard.helius.dev' };
-      }
-    } catch (e) {
-      console.log(`[HEALTH] Helius credits error:`, String(e).slice(0, 80));
-    }
-  }
-
+  // Polling these endpoints was causing HTTP 404 spam and event loop blockage.
+  // We bypass the HTTP requests and just return the dashboard link.
   return { remaining: null, used: null, dashboardUrl: 'https://dashboard.helius.dev' };
 }
 
