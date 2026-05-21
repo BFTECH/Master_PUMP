@@ -63,6 +63,38 @@ async function getHotBlockhash(conn: Connection = rpc): Promise<{ blockhash: str
   };
 }
 
+async function sendAndConfirmTransactionPoll(
+  connection: Connection,
+  transaction: Transaction,
+  signers: import('@solana/web3.js').Signer[],
+  commitment: import('@solana/web3.js').Commitment = 'confirmed'
+): Promise<string> {
+  const bh = await connection.getLatestBlockhash(commitment);
+  transaction.recentBlockhash = bh.blockhash;
+  transaction.feePayer = signers[0].publicKey;
+  transaction.sign(...signers);
+  const rawTx = transaction.serialize();
+  
+  const signature = await connection.sendRawTransaction(rawTx, { skipPreflight: false });
+  
+  const start = Date.now();
+  const timeout = 45000; // 45 seconds timeout
+  while (Date.now() - start < timeout) {
+    const statuses = await connection.getSignatureStatuses([signature]);
+    const status = statuses?.value?.[0];
+    if (status) {
+      if (status.err) {
+        throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.err)}`);
+      }
+      if (status.confirmationStatus === commitment || status.confirmationStatus === 'finalized') {
+        return signature;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+  throw new Error(`Transaction confirmation timeout for signature ${signature}`);
+}
+
 // BUG-SEC03 FIX: ADMIN_IDS ahora se carga desde variables de entorno (soporta ADMIN_IDS y ADMIN_ID)
 const ADMIN_IDS: number[] = (process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
   .split(',')
@@ -231,6 +263,70 @@ const progressBar = (current: number, total: number, len = 10): string => {
   const pct = Math.round((current / total) * 100);
   const filled = Math.round((current / total) * len);
   return `[${'█'.repeat(filled)}${'░'.repeat(len - filled)}] ${pct}%`;
+};
+
+/**
+ * Send a transaction and confirm it via HTTP polling (getSignatureStatuses).
+ * This avoids the WebSocket `signatureSubscribe` method that Alchemy/some RPCs
+ * do not support, which was causing false-negative failures and double-spending.
+ */
+const sendAndConfirmViaPolling = async (
+  connection: Connection,
+  transaction: Transaction,
+  signers: import('@solana/web3.js').Signer[],
+  opts: { commitment?: import('@solana/web3.js').Commitment; maxRetries?: number } = {}
+): Promise<string> => {
+  const commitment = opts.commitment || 'confirmed';
+
+  // Get a fresh blockhash
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash(commitment);
+  transaction.recentBlockhash = blockhash;
+  transaction.feePayer = signers[0].publicKey;
+
+  // Sign the transaction
+  transaction.sign(...signers);
+
+  // Send raw (skipPreflight=false to catch obvious errors before submission)
+  const rawTx = transaction.serialize();
+  const signature = await connection.sendRawTransaction(rawTx, {
+    skipPreflight: false,
+    preflightCommitment: commitment,
+    maxRetries: opts.maxRetries ?? 3,
+  });
+
+  console.log(`[TX SENT] Signature: ${signature}`);
+
+  // Poll for confirmation via HTTP (no WebSocket needed)
+  const POLL_INTERVAL_MS = 2000;
+  const MAX_POLLS = 30; // 60 seconds max
+
+  for (let i = 0; i < MAX_POLLS; i++) {
+    await new Promise(r => setTimeout(r, POLL_INTERVAL_MS));
+
+    const { value: statuses } = await connection.getSignatureStatuses([signature]);
+    const status = statuses?.[0];
+
+    if (status) {
+      if (status.err) {
+        throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+      }
+
+      // Check if confirmed at the desired commitment level
+      const confirmedAt = status.confirmationStatus;
+      if (confirmedAt === 'confirmed' || confirmedAt === 'finalized') {
+        console.log(`[TX CONFIRMED] ${signature} (${confirmedAt})`);
+        return signature;
+      }
+    }
+
+    // Check if blockhash has expired
+    const currentBlockHeight = await connection.getBlockHeight(commitment);
+    if (currentBlockHeight > lastValidBlockHeight) {
+      throw new Error(`Transaction ${signature} expired: block height exceeded.`);
+    }
+  }
+
+  throw new Error(`Transaction ${signature} confirmation timeout after ${MAX_POLLS * POLL_INTERVAL_MS / 1000}s`);
 };
 
 const mainMenu = Markup.keyboard([
@@ -988,10 +1084,7 @@ bot.hears('✅ Sí, hacer Refund', async (ctx) => {
   const sendWithRetry = async (transaction: Transaction, signers: import('@solana/web3.js').Signer[], retries = 3): Promise<void> => {
     for (let attempt = 0; attempt < retries; attempt++) {
       try {
-        const bh = await rpc.getLatestBlockhash('confirmed');
-        transaction.recentBlockhash = bh.blockhash;
-        transaction.feePayer = signers[0].publicKey;
-        await sendAndConfirmTransaction(rpc, transaction, signers, { commitment: 'confirmed' });
+        await sendAndConfirmTransactionPoll(rpc, transaction, signers, 'confirmed');
         return;
       } catch (err: any) {
         if (attempt === retries - 1) throw err;
@@ -1874,10 +1967,7 @@ bot.on('message', async (ctx) => {
       const sendWithRetry = async (transaction: Transaction, signers: import('@solana/web3.js').Signer[], retries = 3): Promise<void> => {
         for (let attempt = 0; attempt < retries; attempt++) {
           try {
-            const bh = await rpc.getLatestBlockhash('confirmed');
-            transaction.recentBlockhash = bh.blockhash;
-            transaction.feePayer = signers[0].publicKey;
-            await sendAndConfirmTransaction(rpc, transaction, signers, { commitment: 'confirmed' });
+            await sendAndConfirmTransactionPoll(rpc, transaction, signers, 'confirmed');
             return;
           } catch (err: any) {
             if (attempt === retries - 1) throw err;

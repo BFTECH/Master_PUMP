@@ -1,6 +1,38 @@
-import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from '@solana/web3.js';
+import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import WalletModel, { decryptWalletKey } from '../models/Wallet';
+
+async function sendAndConfirmTransactionPoll(
+  connection: Connection,
+  transaction: Transaction,
+  signers: import('@solana/web3.js').Signer[],
+  commitment: import('@solana/web3.js').Commitment = 'confirmed'
+): Promise<string> {
+  const bh = await connection.getLatestBlockhash(commitment);
+  transaction.recentBlockhash = bh.blockhash;
+  transaction.feePayer = signers[0].publicKey;
+  transaction.sign(...signers);
+  const rawTx = transaction.serialize();
+  
+  const signature = await connection.sendRawTransaction(rawTx, { skipPreflight: false });
+  
+  const start = Date.now();
+  const timeout = 45000; // 45 seconds timeout
+  while (Date.now() - start < timeout) {
+    const statuses = await connection.getSignatureStatuses([signature]);
+    const status = statuses?.value?.[0];
+    if (status) {
+      if (status.err) {
+        throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.err)}`);
+      }
+      if (status.confirmationStatus === commitment || status.confirmationStatus === 'finalized') {
+        return signature;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+  throw new Error(`Transaction confirmation timeout for signature ${signature}`);
+}
 
 const MIN_SOL_BUFFER = 0.005 * LAMPORTS_PER_SOL;
 const TOP_UP_AMOUNT = 0.007 * LAMPORTS_PER_SOL;
@@ -91,7 +123,7 @@ export async function runSolvencyCheck(rpc: Connection, logFn: (msg: string) => 
             tx.recentBlockhash = bh.blockhash;
             tx.feePayer = kp.publicKey;
             
-            await sendAndConfirmTransaction(rpc, tx, [kp]);
+            await sendAndConfirmTransactionPoll(rpc, tx, [kp]);
             reclaimed++;
           }
         } catch (err) {
@@ -127,7 +159,7 @@ async function processFundingBatch(rpc: Connection, masterKp: Keypair, wallets: 
     tx.recentBlockhash = bh.blockhash;
     tx.feePayer = masterKp.publicKey;
     
-    await sendAndConfirmTransaction(rpc, tx, [masterKp]);
+    await sendAndConfirmTransactionPoll(rpc, tx, [masterKp]);
     return true;
   } catch (e) {
     if (wallets.length === 1) {
