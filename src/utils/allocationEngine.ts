@@ -5,7 +5,8 @@ import WalletModel from '../models/Wallet';
 import { enqueueRpcRequest } from './rpcHealth';
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
-/** Minimum SOL per buy to produce a valid Jupiter swap (avoid dust/failed quotes) */
+/** Minimum SOL per buy to produce a valid Jupiter swap (avoid dust/failed quotes)
+ *  Pump.fun bonding curve accepts very small buys, but Jupiter needs a floor. */
 export const MIN_BUY_SOL = 0.005;
 
 /** Minimum SOL to keep in wallet as gas buffer for the swap transaction itself */
@@ -46,12 +47,15 @@ function chunkArray<T>(arr: T[], size: number): T[][] {
 }
 
 /**
- * Bounded Soft Decay weights: e^(-i * decay) but with a floor at 0.1.
+ * Bounded Soft Decay weights: e^(-i * decay) but with a floor at 0.05.
+ * Pump.fun Bonding Curve Strategy: Steeper decay (0.25) ensures the first
+ * wallets get significantly more budget. Since they buy at the lowest curve
+ * price, this maximizes total token acquisition across the session.
  */
 function softDecayWeights(count: number): number[] {
-  const DECAY = 0.15;
+  const DECAY = 0.25;
   const weights = Array.from({ length: count }, (_, i) =>
-    Math.max(Math.exp(-i * DECAY), 0.1)
+    Math.max(Math.exp(-i * DECAY), 0.05)
   );
   const sum = weights.reduce((a, b) => a + b, 0);
   return weights.map(w => w / sum);
@@ -207,6 +211,13 @@ export async function computeAllocations(
       `Tras aplicar el perfil "${profile}", ninguna wallet alcanza el mínimo de ${MIN_BUY_SOL} SOL por compra.`
     );
   }
+
+  // Pump.fun Bonding Curve Optimization:
+  // Sort allocations by amountSol DESCENDING.
+  // The wave scheduler processes them in order, so the wallet with the
+  // LARGEST budget buys first (at the cheapest bonding curve price).
+  // Each subsequent wallet pays progressively more, but buys less SOL.
+  allocations.sort((a, b) => b.amountSol - a.amountSol);
 
   // BUG-C3 FIX: Warn if clamping caused significant budget loss
   const budgetDiff = totalBudgetSol - totalAssigned;

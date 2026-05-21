@@ -25,11 +25,24 @@ import {
 const JUPITER_QUOTE_URL = 'https://api.jup.ag/swap/v1/quote';
 const JUPITER_SWAP_URL  = 'https://api.jup.ag/swap/v1/swap';
 
-/** Maximum price impact % tolerated before a wave is throttled */
-const MAX_PRICE_IMPACT_PCT = 5.0;
+/**
+ * Pump.fun Bonding Curve Tolerances:
+ * Bonding curves have inherently higher price impact than AMM liquidity pools.
+ * A $5 buy on a freshly-launched Pump.fun token can move the price 10-25%.
+ * We set a generous per-tx cap and track CUMULATIVE impact across the session.
+ */
 
-/** Slippage tolerance in basis points (1.5%) */
-const SLIPPAGE_BPS = 150;
+/** Maximum price impact % per INDIVIDUAL transaction */
+const MAX_PRICE_IMPACT_PCT = 15.0;
+
+/** Maximum CUMULATIVE price impact % across ALL waves in a session.
+ *  If the sum of all individual impacts exceeds this, abort remaining waves.
+ *  Protects against buying into our own price inflation spiral. */
+const MAX_CUMULATIVE_IMPACT_PCT = 35.0;
+
+/** Slippage tolerance in basis points.
+ *  Pump.fun bonding curves move fast — 3% slippage is standard. */
+const SLIPPAGE_BPS = 300;
 
 /** Max swap retries per wallet */
 const MAX_RETRIES = 2;
@@ -286,12 +299,14 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
   );
 
   // ── Step 3: Build waves with adaptive delays ───────────────────────────────
+  // Pump.fun: each wallet = its own wave (sequential buying on bonding curve)
   const healthy = await isRpcHealthy();
   const waves = buildWaves(allocations, healthy);
   const estDuration = estimateDuration(waves);
 
   await onProgress(
-    `🌊 *${allocations.length} wallets* en *${waves.length} waves* de ~3 c/u.\n` +
+    `🌊 *${allocations.length} wallets* en *${waves.length} waves* secuenciales.\n` +
+    `📈 Modo Bonding Curve: compra secuencial para minimizar auto-impacto.\n` +
     `⏱ Duración estimada: *${estDuration}*\n` +
     `${dryRun ? '🧪 Modo Simulacro — sin transacciones reales.' : '🔴 Ejecución en Mainnet.'}`
   );
@@ -301,14 +316,38 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
   let totalFailed  = 0;
   let totalSolSpent = 0;
   let totalTokensBought = 0;
+  let cumulativePriceImpact = 0;
+  let abortedByImpact = false;
 
   for (const wave of waves) {
+    // ── Cumulative Price Impact Guard (Pump.fun Bonding Curve Protection) ────
+    // If our own sequential purchases have inflated the price beyond the
+    // safety threshold, we STOP buying to avoid a self-inflicted rug.
+    if (cumulativePriceImpact >= MAX_CUMULATIVE_IMPACT_PCT) {
+      abortedByImpact = true;
+      const remainingWallets = wave.allocations.length;
+      await onProgress(
+        `🛑 *IMPACTO ACUMULADO ${cumulativePriceImpact.toFixed(1)}%* supera límite de ${MAX_CUMULATIVE_IMPACT_PCT}%.\n` +
+        `Abortando ${waves.length - wave.index} waves restantes (${remainingWallets} wallets).\n` +
+        `_La bonding curve subió demasiado con nuestras propias compras._`
+      );
+
+      // Mark remaining allocations as skipped
+      for (const remaining of wave.allocations) {
+        await DistributedEntryAllocation.updateOne(
+          { sessionId: session._id, walletAddress: remaining.walletAddress },
+          { $set: { status: 'skipped', error: `Impacto acumulado ${cumulativePriceImpact.toFixed(1)}% > ${MAX_CUMULATIVE_IMPACT_PCT}%` } }
+        );
+      }
+      break;
+    }
+
     // Pre-wave delay (first wave = 0ms)
     if (wave.delayMsBeforeWave > 0) {
       await new Promise(r => setTimeout(r, wave.delayMsBeforeWave));
     }
 
-    // Execute wallets within this wave in parallel
+    // Execute wallets within this wave (size=1 for Pump.fun sequential mode)
     const results = await Promise.allSettled(
       wave.allocations.map(allocation =>
         executeSwapForWallet(rpc, allocation, tokenMintAddress, dryRun)
@@ -324,6 +363,7 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
         totalSuccess++;
         totalSolSpent    += allocation.amountSol;
         totalTokensBought += result.value.tokensBought ?? 0;
+        cumulativePriceImpact += result.value.priceImpactPct ?? 0;
 
         await DistributedEntryAllocation.updateOne(
           { sessionId: session._id, walletAddress: allocation.walletAddress },
@@ -365,7 +405,7 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
     );
 
     await onProgress(
-      `Wave ${wave.index + 1}/${waves.length} ✅ ${totalSuccess} | ❌ ${totalFailed}`
+      `Wave ${wave.index + 1}/${waves.length} ✅ ${totalSuccess} | ❌ ${totalFailed} | 📈 Impacto: ${cumulativePriceImpact.toFixed(1)}%`
     );
   }
 
@@ -373,7 +413,12 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
   const finalStatus = totalFailed === allocations.length ? 'failed' : 'completed';
   await DistributedEntrySession.updateOne(
     { _id: session._id },
-    { $set: { status: finalStatus } }
+    {
+      $set: {
+        status: finalStatus,
+        ...(abortedByImpact ? { errorMessage: `Abortado por impacto acumulado: ${cumulativePriceImpact.toFixed(1)}%` } : {}),
+      },
+    }
   );
 
   return { sessionId, totalSuccess, totalFailed, totalSolSpent, totalTokensBought };

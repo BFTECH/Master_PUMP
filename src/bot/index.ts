@@ -2023,13 +2023,13 @@ bot.on('message', async (ctx) => {
     setState(userId, { step: 'esperando_perfil_compra', budgetSol, maxWallets });
     return ctx.reply(
       `Selecciona el *Perfil de Distribución* de capital:\n\n` +
-      `📏 *Uniforme:* Divide igualitariamente.\n` +
-      `📉 *Exponencial:* Pesos decrecientes suaves (Soft Decay).\n` +
-      `🎲 *Aleatorio:* Caos normalizado.`,
+      `📉 *Exponencial (Recomendado):* La 1ª wallet compra más barato en la bonding curve. Ideal para Pump.fun.\n` +
+      `📏 *Uniforme:* Divide igualitariamente (menor eficiencia en curvas).\n` +
+      `🎲 *Aleatorio:* Caos normalizado (mayor organicidad visual).`,
       {
         parse_mode: 'Markdown',
         ...Markup.keyboard([
-          ['📏 Uniforme', '📉 Exponencial', '🎲 Aleatorio'],
+          ['📉 Exponencial', '📏 Uniforme', '🎲 Aleatorio'],
           ['❌ Cancelar']
         ]).resize()
       }
@@ -2051,10 +2051,11 @@ bot.on('message', async (ctx) => {
 
     return ctx.reply(
       `⚠️ *Confirmación de Motor Distribuido*\n\n` +
-      `Presupuesto: *${budgetSol} SOL*\n` +
-      `Max Wallets: *${maxWallets}*\n` +
-      `Perfil: *${profile}*\n` +
-      `Token: \`${project?.tokenAddress}\`\n\n` +
+      `💸 Presupuesto: *${budgetSol} SOL*\n` +
+      `💼 Max Wallets: *${maxWallets}*\n` +
+      `📊 Perfil: *${profile}*\n` +
+      `🧪 Token: \`${project?.tokenAddress}\`\n` +
+      `📈 Modo: *Bonding Curve Secuencial* (1 wallet por ola)\n\n` +
       `${isDryRun ? '🧪 *MODO SIMULACRO ACTIVO*' : '🔴 *MODO PRODUCCIÓN*'}\n\n` +
       `¿Iniciar compra escalonada?`,
       {

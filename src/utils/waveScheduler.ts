@@ -8,13 +8,23 @@ export interface Wave {
 }
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
-const DEFAULT_WAVE_SIZE = 3;
+/**
+ * Pump.fun Bonding Curve Optimization:
+ * Wave size = 1 wallet per wave to prevent self-price-impact.
+ * On a bonding curve, each buy pushes the price up for the next buyer.
+ * Sending 3 wallets simultaneously means wallets 2 and 3 pay artificially
+ * inflated prices caused by wallet 1's own purchase.
+ * Sequential execution (size=1) ensures each wallet gets an honest JIT quote.
+ */
+const DEFAULT_WAVE_SIZE = 1;
 
 // Adaptive delay ranges in ms
-const DELAY_HEALTHY_MIN_MS  = 1000;
-const DELAY_HEALTHY_MAX_MS  = 3000;
-const DELAY_DEGRADED_MIN_MS = 5000;
-const DELAY_DEGRADED_MAX_MS = 10000;
+// Pump.fun bonding curve needs slightly wider spacing to let the curve
+// state propagate across RPC nodes before the next wallet quotes.
+const DELAY_HEALTHY_MIN_MS  = 2000;
+const DELAY_HEALTHY_MAX_MS  = 4000;
+const DELAY_DEGRADED_MIN_MS = 6000;
+const DELAY_DEGRADED_MAX_MS = 12000;
 
 // ─── MAIN ─────────────────────────────────────────────────────────────────────
 
@@ -22,9 +32,14 @@ const DELAY_DEGRADED_MAX_MS = 10000;
  * Splits allocations into waves and assigns adaptive pre-wave delays based on
  * current RPC health state.
  *
+ * Pump.fun Strategy: Each wallet is its own wave (waveSize=1) to avoid
+ * self-inflating the bonding curve price with parallel buys.
+ * Allocations are executed IN ORDER — the first wallet (with the largest
+ * budget in exponential mode) buys at the cheapest bonding curve price.
+ *
  * @param allocations  Ordered list of wallet allocations
  * @param rpcHealthy   True when RPC latency < 2000ms AND errors429 < 3
- * @param waveSize     Number of wallets per wave (default: 3)
+ * @param waveSize     Number of wallets per wave (default: 1 for Pump.fun)
  */
 export function buildWaves(
   allocations: WalletAllocation[],
@@ -53,7 +68,7 @@ export function buildWaves(
  * Returns a human-readable estimated duration string for the full execution.
  */
 export function estimateDuration(waves: Wave[]): string {
-  const EXECUTION_EST_MS_PER_WAVE = 1500;
+  const EXECUTION_EST_MS_PER_WAVE = 2500; // Pump.fun tx confirmation time
   const totalMs = waves.reduce((sum, w) => sum + w.delayMsBeforeWave + EXECUTION_EST_MS_PER_WAVE, 0);
   if (totalMs < 60000) return `~${Math.round(totalMs / 1000)}s`;
   return `~${(totalMs / 60000).toFixed(1)} min`;
