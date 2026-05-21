@@ -40,7 +40,7 @@ async function sendAndConfirmTransactionPoll(
 
 const MIN_SOL_BUFFER = 0.005 * LAMPORTS_PER_SOL;
 const TOP_UP_AMOUNT = 0.007 * LAMPORTS_PER_SOL;
-const MAX_RECLAIM_THRESHOLD = 0.02 * LAMPORTS_PER_SOL;
+const MAX_RECLAIM_THRESHOLD = 0.1 * LAMPORTS_PER_SOL;
 const MAX_BATCH_SIZE = 20;
 
 export async function runSolvencyCheck(rpc: Connection, logFn: (msg: string) => Promise<void>) {
