@@ -14,7 +14,11 @@ async function sendAndConfirmTransactionPoll(
   transaction.sign(...signers);
   const rawTx = transaction.serialize();
   
-  const signature = await connection.sendRawTransaction(rawTx, { skipPreflight: false });
+  const signature = await connection.sendRawTransaction(rawTx, {
+    skipPreflight: true,
+    maxRetries: 3,
+    preflightCommitment: commitment,
+  });
   
   const start = Date.now();
   const timeout = 45000; // 45 seconds timeout
