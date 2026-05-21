@@ -1,0 +1,379 @@
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  VersionedTransaction,
+  Transaction,
+  LAMPORTS_PER_SOL,
+} from '@solana/web3.js';
+import bs58 from 'bs58';
+import mongoose from 'mongoose';
+import { decryptWalletKey } from '../models/Wallet';
+import DistributedEntrySession, { DistributionProfile } from '../models/DistributedEntrySession';
+import DistributedEntryAllocation from '../models/DistributedEntryAllocation';
+import { ExecutionRiskEngine } from './executionRiskEngine';
+import { computeAllocations, WalletAllocation } from './allocationEngine';
+import { buildWaves, estimateDuration } from './waveScheduler';
+import {
+  acquireExecutionSlot,
+  report429,
+  isRpcHealthy,
+} from './rpcHealth';
+
+// ─── CONSTANTS ────────────────────────────────────────────────────────────────
+const JUPITER_QUOTE_URL = 'https://api.jup.ag/swap/v1/quote';
+const JUPITER_SWAP_URL  = 'https://api.jup.ag/swap/v1/swap';
+
+/** Maximum price impact % tolerated before a wave is throttled */
+const MAX_PRICE_IMPACT_PCT = 5.0;
+
+/** Slippage tolerance in basis points (1.5%) */
+const SLIPPAGE_BPS = 150;
+
+/** Max swap retries per wallet */
+const MAX_RETRIES = 2;
+
+// ─── TYPES ────────────────────────────────────────────────────────────────────
+export interface EntryEngineOptions {
+  rpc: Connection;
+  tokenMintAddress: string;
+  totalBudgetSol: number;
+  maxWallets: number;
+  distributionProfile: DistributionProfile;
+  dryRun: boolean;
+  /** Called after every individual tx attempt with a progress update string */
+  onProgress: (msg: string) => Promise<void>;
+}
+
+export interface EntryEngineResult {
+  sessionId: string;
+  totalSuccess: number;
+  totalFailed: number;
+  totalSolSpent: number;
+  totalTokensBought: number;
+}
+
+// ─── JUPITER HELPERS ──────────────────────────────────────────────────────────
+
+interface JupiterQuote {
+  outAmount: string;
+  priceImpactPct: string;
+  routePlan: unknown[];
+  [key: string]: unknown;
+}
+
+/**
+ * Fetches a fresh Jupiter v6 quote immediately before executing each wave.
+ * This is the "liquidity-aware" approach: we re-quote so the current bonding
+ * curve / pool state is reflected, not a stale price from the session start.
+ */
+async function fetchQuote(
+  inputMintAddress: string, // SOL mint
+  outputMintAddress: string,
+  lamports: number
+): Promise<JupiterQuote | null> {
+  try {
+    const url =
+      `${JUPITER_QUOTE_URL}` +
+      `?inputMint=${inputMintAddress}` +
+      `&outputMint=${outputMintAddress}` +
+      `&amount=${lamports}` +
+      `&slippageBps=${SLIPPAGE_BPS}`;
+
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return null;
+    const data = await res.json() as JupiterQuote;
+    if (!data.routePlan) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Requests the swap transaction from Jupiter for a specific wallet.
+ * Returns the base64-encoded transaction or null on failure.
+ */
+async function fetchSwapTransaction(
+  quote: JupiterQuote,
+  userPublicKey: string,
+  maxLamports: number,
+  priorityLevel: string
+): Promise<string | null> {
+  try {
+    const res = await fetch(JUPITER_SWAP_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quoteResponse: quote,
+        userPublicKey,
+        wrapAndUnwrapSol: true,
+        prioritizationFeeLamports: {
+          priorityLevelWithMaxLamports: { maxLamports, priorityLevel },
+        },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as { swapTransaction?: string };
+    return data.swapTransaction ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// ─── SINGLE WALLET EXECUTOR ───────────────────────────────────────────────────
+
+/**
+ * Executes one swap for a single wallet.
+ * Re-fetches a fresh quote (liquidity-aware) right before signing.
+ */
+async function executeSwapForWallet(
+  rpc: Connection,
+  allocation: WalletAllocation,
+  tokenMintAddress: string,
+  dryRun: boolean
+): Promise<{ success: boolean; sig?: string; tokensBought?: number; priceImpactPct?: number; error?: string }> {
+  const SOL_MINT = 'So11111111111111111111111111111111111111112';
+  const lamports = Math.floor(allocation.amountSol * LAMPORTS_PER_SOL);
+
+  // ── Dry run simulation ────────────────────────────────────────────────────
+  if (dryRun) {
+    await new Promise(r => setTimeout(r, 200 + Math.random() * 300));
+    return {
+      success: true,
+      sig: `DRY_RUN_${Date.now()}_${allocation.walletAddress.slice(0, 8)}`,
+      tokensBought: Math.floor(lamports * (1 + Math.random()) * 100), // simulated amount
+      priceImpactPct: Math.random() * 2,
+    };
+  }
+
+  // ── Live execution ────────────────────────────────────────────────────────
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      // Step 1: Acquire RPC slot (circuit breaker / throttle)
+      await acquireExecutionSlot();
+
+      // Step 2: Fresh JIT quote (liquidity-aware)
+      const quote = await fetchQuote(SOL_MINT, tokenMintAddress, lamports);
+      if (!quote) {
+        return { success: false, error: 'Jupiter quote fallida' };
+      }
+
+      // Step 3: Price impact guard
+      const impact = parseFloat(quote.priceImpactPct) || 0;
+      if (impact > MAX_PRICE_IMPACT_PCT) {
+        return {
+          success: false,
+          priceImpactPct: impact,
+          error: `Price impact demasiado alto: ${impact.toFixed(2)}% > ${MAX_PRICE_IMPACT_PCT}%`,
+        };
+      }
+
+      // Step 4: Priority fee from ExecutionRiskEngine
+      const engine = ExecutionRiskEngine.getInstance();
+      const feeParams = engine.reserveFee(allocation.walletId, lamports);
+
+      // Step 5: Swap transaction from Jupiter
+      const swapTxB64 = await fetchSwapTransaction(
+        quote,
+        allocation.walletAddress,
+        feeParams.maxLamports,
+        feeParams.priorityLevel
+      );
+      if (!swapTxB64) {
+        throw new Error('Jupiter swap tx construction failed');
+      }
+
+      // Step 6: Deserialize, sign, send
+      const kp = Keypair.fromSecretKey(bs58.decode(decryptWalletKey(allocation.encryptedPrivateKey)));
+      const txBuf = Buffer.from(swapTxB64, 'base64');
+      let sig: string;
+      let txBlockhash: string;
+      let lastValidBlockHeight: number;
+
+      try {
+        const vTx = VersionedTransaction.deserialize(txBuf);
+        txBlockhash = vTx.message.recentBlockhash;
+        const bh = await rpc.getLatestBlockhash('confirmed');
+        lastValidBlockHeight = bh.lastValidBlockHeight;
+        vTx.sign([kp]);
+        sig = await rpc.sendRawTransaction(vTx.serialize(), { maxRetries: 2 });
+      } catch {
+        // Fallback: legacy transaction
+        const tx = Transaction.from(txBuf);
+        const bh = await rpc.getLatestBlockhash('confirmed');
+        txBlockhash = tx.recentBlockhash ?? bh.blockhash;
+        lastValidBlockHeight = bh.lastValidBlockHeight;
+        tx.sign(kp);
+        sig = await rpc.sendRawTransaction(tx.serialize(), { maxRetries: 2 });
+      }
+
+      // Step 7: Confirm
+      await rpc.confirmTransaction(
+        { signature: sig, blockhash: txBlockhash, lastValidBlockHeight },
+        'confirmed'
+      );
+
+      engine.settleFee(feeParams.reservationId);
+
+      const tokensBought = parseInt(quote.outAmount, 10);
+      return { success: true, sig, tokensBought, priceImpactPct: parseFloat(quote.priceImpactPct) };
+
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      // Report 429 if relevant so circuit breaker state is accurate
+      if (errMsg.includes('429') || errMsg.includes('Too Many')) {
+        await report429().catch(() => {});
+      }
+      if (attempt === MAX_RETRIES) {
+        return { success: false, error: errMsg };
+      }
+      // Exponential backoff before retry
+      const backoff = 1000 * Math.pow(2, attempt);
+      await new Promise(r => setTimeout(r, backoff));
+    }
+  }
+  return { success: false, error: 'Máximo de reintentos alcanzado' };
+}
+
+// ─── MAIN ENGINE ──────────────────────────────────────────────────────────────
+
+/**
+ * Orchestrates the full distributed entry (buy) operation:
+ *  1. Compute allocations (post-prune)
+ *  2. Persist session + per-wallet allocation records
+ *  3. Schedule waves
+ *  4. Execute wave-by-wave with adaptive delays and JIT quotes
+ *  5. Update session status on completion
+ */
+export async function runDistributedEntry(opts: EntryEngineOptions): Promise<EntryEngineResult> {
+  const {
+    rpc, tokenMintAddress, totalBudgetSol, maxWallets,
+    distributionProfile, dryRun, onProgress,
+  } = opts;
+
+  // ── Step 1: Compute allocations ────────────────────────────────────────────
+  let allocations: WalletAllocation[];
+  try {
+    allocations = await computeAllocations(
+      rpc, tokenMintAddress, totalBudgetSol, maxWallets, distributionProfile
+    );
+  } catch (err: unknown) {
+    throw new Error(`Preflight fallido: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // ── Step 2: Persist session ────────────────────────────────────────────────
+  const session = await DistributedEntrySession.create({
+    tokenAddress: tokenMintAddress,
+    totalBudgetSol,
+    maxWallets,
+    distributionProfile,
+    status: 'running',
+    dryRun,
+  });
+  const sessionId = (session._id as mongoose.Types.ObjectId).toString();
+
+  // Persist individual allocation records (separate collection — no bloat)
+  await DistributedEntryAllocation.insertMany(
+    allocations.map(a => ({
+      sessionId: session._id,
+      walletAddress: a.walletAddress,
+      amountSol: a.amountSol,
+      status: 'pending',
+    }))
+  );
+
+  // ── Step 3: Build waves with adaptive delays ───────────────────────────────
+  const healthy = await isRpcHealthy();
+  const waves = buildWaves(allocations, healthy);
+  const estDuration = estimateDuration(waves);
+
+  await onProgress(
+    `🌊 *${allocations.length} wallets* en *${waves.length} waves* de ~3 c/u.\n` +
+    `⏱ Duración estimada: *${estDuration}*\n` +
+    `${dryRun ? '🧪 Modo Simulacro — sin transacciones reales.' : '🔴 Ejecución en Mainnet.'}`
+  );
+
+  // ── Step 4: Execute waves ──────────────────────────────────────────────────
+  let totalSuccess = 0;
+  let totalFailed  = 0;
+  let totalSolSpent = 0;
+  let totalTokensBought = 0;
+
+  for (const wave of waves) {
+    // Pre-wave delay (first wave = 0ms)
+    if (wave.delayMsBeforeWave > 0) {
+      await new Promise(r => setTimeout(r, wave.delayMsBeforeWave));
+    }
+
+    // Execute wallets within this wave in parallel
+    const results = await Promise.allSettled(
+      wave.allocations.map(allocation =>
+        executeSwapForWallet(rpc, allocation, tokenMintAddress, dryRun)
+      )
+    );
+
+    // Process results
+    for (let i = 0; i < results.length; i++) {
+      const allocation = wave.allocations[i];
+      const result = results[i];
+
+      if (result.status === 'fulfilled' && result.value.success) {
+        totalSuccess++;
+        totalSolSpent    += allocation.amountSol;
+        totalTokensBought += result.value.tokensBought ?? 0;
+
+        await DistributedEntryAllocation.updateOne(
+          { sessionId: session._id, walletAddress: allocation.walletAddress },
+          {
+            $set: {
+              status: 'success',
+              txSignature: result.value.sig,
+              amountTokenBought: result.value.tokensBought,
+              priceImpactPct: result.value.priceImpactPct,
+            },
+          }
+        );
+      } else {
+        totalFailed++;
+        const errMsg =
+          result.status === 'rejected'
+            ? String(result.reason)
+            : result.value.error ?? 'Error desconocido';
+
+        await DistributedEntryAllocation.updateOne(
+          { sessionId: session._id, walletAddress: allocation.walletAddress },
+          { $set: { status: 'failed', error: errMsg }, $inc: { retryCount: 1 } }
+        );
+      }
+    }
+
+    // Update session metrics after each wave
+    await DistributedEntrySession.updateOne(
+      { _id: session._id },
+      {
+        $set: {
+          totalTxSent:      totalSuccess + totalFailed,
+          totalTxSuccess:   totalSuccess,
+          totalTxFailed:    totalFailed,
+          totalSolSpent,
+          totalTokensBought,
+        },
+      }
+    );
+
+    await onProgress(
+      `Wave ${wave.index + 1}/${waves.length} ✅ ${totalSuccess} | ❌ ${totalFailed}`
+    );
+  }
+
+  // ── Step 5: Finalize session ───────────────────────────────────────────────
+  const finalStatus = totalFailed === allocations.length ? 'failed' : 'completed';
+  await DistributedEntrySession.updateOne(
+    { _id: session._id },
+    { $set: { status: finalStatus } }
+  );
+
+  return { sessionId, totalSuccess, totalFailed, totalSolSpent, totalTokensBought };
+}

@@ -9,7 +9,8 @@ import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
 import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling } from '../utils/rpcHealth';
 import { ExecutionRiskEngine } from '../utils/executionRiskEngine';
-
+import { runDistributedEntry } from '../utils/distributedEntryEngine';
+import DistributedEntrySession, { DistributionProfile } from '../models/DistributedEntrySession';
 
 
 dotenv.config();
@@ -202,7 +203,11 @@ type UserState =
   | { step: 'esperando_token_address' }
   | { step: 'esperando_intervalo_monitoreo' }
   | { step: 'esperando_monto_fondeo' }
-  | { step: 'confirmando_fondeo'; montoPorWallet: number };
+  | { step: 'confirmando_fondeo'; montoPorWallet: number }
+  | { step: 'esperando_presupuesto_compra' }
+  | { step: 'esperando_max_wallets_compra'; budgetSol: number }
+  | { step: 'esperando_perfil_compra'; budgetSol: number; maxWallets: number }
+  | { step: 'confirmando_compra_distribuida'; budgetSol: number; maxWallets: number; profile: DistributionProfile };
 
 const userStates = new Map<number, UserState>();
 
@@ -227,12 +232,12 @@ const progressBar = (current: number, total: number, len = 10): string => {
 // ─── MENÚ PRINCIPAL ───────────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
   ['📂 Crear wallets', '👛 Ver wallets'],
-  ['💰 Fondear', '🚨 Vender Todo'],
-  ['📈 Auto-Monitoreo', '🔑 Wallet Maestra'],
-  ['🏷️ Token a Trabajar', '🔄 Refund Master'],
-  ['🗑️ Eliminar Wallets', '💣 Wipe DB'],
-  ['🧪 Modo Simulacro', '🩺 Estado del Sistema'],
-  ['❓ Ayuda', '❓ FAQ'],
+  ['💰 Fondear', '📥 Compra Distribuida'],
+  ['🚨 Vender Todo', '📈 Auto-Monitoreo'],
+  ['🔑 Wallet Maestra', '🏷️ Token a Trabajar'],
+  ['🔄 Refund Master', '🗑️ Eliminar Wallets'],
+  ['💣 Wipe DB', '🧪 Modo Simulacro'],
+  ['🩺 Estado del Sistema', '❓ Ayuda', '❓ FAQ'],
 ]).resize();
 
 connectDB();
@@ -794,6 +799,34 @@ bot.hears('👛 Ver wallets', async (ctx) => {
   } catch (error) {
     ctx.reply('❌ Error al consultar wallets.', mainMenu);
   }
+});
+
+// ─── COMPRA DISTRIBUIDA ───────────────────────────────────────────────────────
+bot.hears('📥 Compra Distribuida', async (ctx) => {
+  const masterWallet = await Wallet.findOne({ type: 'master' });
+  if (!masterWallet) {
+    return ctx.reply('❌ No tienes configurada la *Wallet Maestra*.', { parse_mode: 'Markdown' });
+  }
+
+  const project = await Project.findOne({});
+  if (!project?.tokenAddress) {
+    return ctx.reply('❌ No hay ningún *Token a Trabajar* configurado. Usa el menú para definirlo.', { parse_mode: 'Markdown' });
+  }
+
+  const walletCount = await Wallet.countDocuments({ type: { $ne: 'master' } });
+  if (walletCount === 0) {
+    return ctx.reply('❌ No hay wallets generadas.');
+  }
+
+  setState(ctx.from!.id, { step: 'esperando_presupuesto_compra' });
+  ctx.reply(
+    `📥 *Compra Distribuida (Distributed Entry Engine)*\n\n` +
+    `Se utilizará el RPC Público para no consumir los créditos de emergencia (Helius).\n` +
+    `Wallets disponibles: *${walletCount}*\n\n` +
+    `¿Cuál es el *Presupuesto Total en SOL* que deseas invertir?\n` +
+    `_Ejemplo: 2.5_`,
+    { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
+  );
 });
 
 // ─── FONDEAR ──────────────────────────────────────────────────────────────────
@@ -1896,6 +1929,129 @@ bot.on('message', async (ctx) => {
       await logToGroup(`💰 *FONDEO FINALIZADO*\n${resumen}`);
       await bot.telegram.editMessageText(ctx.chat!.id, statusMsg2.message_id, undefined, resumen, { parse_mode: 'Markdown' });
       return ctx.reply('✅ Fondeo terminado.', mainMenu);
+    }
+  }
+
+  // ── Paso 8: Configuración de Compra Distribuida ──────────────────────────────
+  if (state.step === 'esperando_presupuesto_compra') {
+    const budgetSol = parseFloat(text.replace(',', '.'));
+    if (isNaN(budgetSol) || budgetSol <= 0) {
+      return ctx.reply('⚠️ Presupuesto inválido. Debe ser un número mayor a 0.');
+    }
+    setState(userId, { step: 'esperando_max_wallets_compra', budgetSol });
+    return ctx.reply(
+      `💸 Presupuesto: *${budgetSol} SOL*\n\n` +
+      `¿Cuál es el *número MÁXIMO* de wallets a utilizar?\n` +
+      `_El motor descartará las insolventes, por lo que el número real podría ser menor._`,
+      { parse_mode: 'Markdown', ...Markup.keyboard([['❌ Cancelar']]).resize() }
+    );
+  }
+
+  if (state.step === 'esperando_max_wallets_compra') {
+    const maxWallets = parseInt(text, 10);
+    if (isNaN(maxWallets) || maxWallets < 1) {
+      return ctx.reply('⚠️ Por favor ingresa un número entero mayor a 0.');
+    }
+    const { budgetSol } = state as any;
+    setState(userId, { step: 'esperando_perfil_compra', budgetSol, maxWallets });
+    return ctx.reply(
+      `Selecciona el *Perfil de Distribución* de capital:\n\n` +
+      `📏 *Uniforme:* Divide igualitariamente.\n` +
+      `📉 *Exponencial:* Pesos decrecientes suaves (Soft Decay).\n` +
+      `🎲 *Aleatorio:* Caos normalizado.`,
+      {
+        parse_mode: 'Markdown',
+        ...Markup.keyboard([
+          ['📏 Uniforme', '📉 Exponencial', '🎲 Aleatorio'],
+          ['❌ Cancelar']
+        ]).resize()
+      }
+    );
+  }
+
+  if (state.step === 'esperando_perfil_compra') {
+    let profile: DistributionProfile;
+    if (text.includes('Uniforme')) profile = 'uniform';
+    else if (text.includes('Exponencial')) profile = 'exponential';
+    else if (text.includes('Aleatorio')) profile = 'random';
+    else return ctx.reply('⚠️ Selección inválida. Usa los botones.');
+
+    const { budgetSol, maxWallets } = state as any;
+    setState(userId, { step: 'confirmando_compra_distribuida', budgetSol, maxWallets, profile });
+
+    const project = await Project.findOne({});
+    const isDryRun = !!(project as any)?.dryRunEnabled;
+
+    return ctx.reply(
+      `⚠️ *Confirmación de Motor Distribuido*\n\n` +
+      `Presupuesto: *${budgetSol} SOL*\n` +
+      `Max Wallets: *${maxWallets}*\n` +
+      `Perfil: *${profile}*\n` +
+      `Token: \`${project?.tokenAddress}\`\n\n` +
+      `${isDryRun ? '🧪 *MODO SIMULACRO ACTIVO*' : '🔴 *MODO PRODUCCIÓN*'}\n\n` +
+      `¿Iniciar compra escalonada?`,
+      {
+        parse_mode: 'Markdown',
+        ...Markup.keyboard([['✅ Sí, iniciar motor distribuido'], ['❌ Cancelar']]).resize()
+      }
+    );
+  }
+
+  if (state.step === 'confirmando_compra_distribuida') {
+    if (text.includes('Sí, iniciar motor distribuido')) {
+      const { budgetSol, maxWallets, profile } = state as any;
+      resetState(userId);
+
+      const project = await Project.findOne({});
+      const isDryRun = !!(project as any)?.dryRunEnabled;
+
+      await logToGroup(
+        `📥 *COMPRA DISTRIBUIDA INICIADA*\n` +
+        `👤 *Admin:* ${ctx.from?.first_name}\n` +
+        `💸 Presupuesto: ${budgetSol} SOL\n` +
+        `💼 Max Wallets: ${maxWallets}\n` +
+        `📊 Perfil: ${profile}\n` +
+        `🧪 Simulación: ${isDryRun ? 'SI' : 'NO'}`
+      );
+
+      const statusMsg = await ctx.reply(`Iniciando orquestador de compra... (0%)`);
+
+      // Ejecución en segundo plano para no bloquear el bot
+      runDistributedEntry({
+        rpc,
+        tokenMintAddress: project!.tokenAddress!,
+        totalBudgetSol: budgetSol,
+        maxWallets,
+        distributionProfile: profile,
+        dryRun: isDryRun,
+        onProgress: async (msg: string) => {
+          try {
+            await bot.telegram.editMessageText(
+              ctx.chat!.id,
+              statusMsg.message_id,
+              undefined,
+              msg,
+              { parse_mode: 'Markdown' }
+            );
+          } catch { } // Ignorar errores de "message is not modified" o flood de telegram
+        }
+      })
+      .then(async (res) => {
+        const resultMsg =
+          `✅ *MOTOR DISTRIBUIDO FINALIZADO*\n\n` +
+          `🎯 Éxitos: ${res.totalSuccess}\n` +
+          `❌ Fallos: ${res.totalFailed}\n` +
+          `💸 SOL Invertido: ${res.totalSolSpent.toFixed(4)}\n` +
+          `🪙 Tokens Adquiridos: ${res.totalTokensBought}`;
+
+        await logToGroup(`📥 *RESULTADO DE COMPRA*\n${resultMsg}`);
+        await ctx.reply(resultMsg, { parse_mode: 'Markdown', ...mainMenu });
+      })
+      .catch(async (err) => {
+        const errStr = err instanceof Error ? err.message : String(err);
+        await logToGroup(`❌ *ERROR EN MOTOR DISTRIBUIDO*\n${errStr}`);
+        await ctx.reply(`❌ Fallo crítico en motor: ${errStr}`, mainMenu);
+      });
     }
   }
 });

@@ -275,3 +275,70 @@ export function startRpcHealthPolling(
   check().catch(console.error);
   setInterval(() => check().catch(console.error), intervalMs);
 }
+
+// ─── RPC BUDGET MANAGER (integrated — no standalone module needed) ─────────────
+// These functions replace the standalone rpcBudgetManager.ts to avoid
+// fragmenting RPC state across multiple modules.
+
+/** Thresholds */
+const CIRCUIT_BREAKER_THRESHOLD = 8;  // 429 errors in last 60s → hard pause
+const CIRCUIT_BREAKER_PAUSE_MS  = 15000; // pause duration before retry
+
+/**
+ * Returns true when the public RPC is healthy enough for normal buy operations:
+ *  - status is 'ok' or 'slow' (not 'down')
+ *  - latency < 2000ms
+ *  - fewer than 3 errors 429 in the last 60s
+ */
+export async function isRpcHealthy(): Promise<boolean> {
+  const status = getPublicRpcStatus();
+  if (status.status === 'down') return false;
+  if (status.latencyMs !== null && status.latencyMs > 2000) return false;
+  const err429 = await getErrors429Last60s();
+  return err429 < 3;
+}
+
+/**
+ * Acquires a slot to execute a swap transaction.
+ * - If errors 429 >= CIRCUIT_BREAKER_THRESHOLD → waits CIRCUIT_BREAKER_PAUSE_MS (circuit breaker)
+ * - If errors 429 > 0 but < threshold → applies a proportional soft delay
+ * Throws if the RPC is completely down.
+ */
+export async function acquireExecutionSlot(): Promise<void> {
+  const status = getPublicRpcStatus();
+  if (status.status === 'down') {
+    throw new Error('RPC público caído. No se pueden ejecutar transacciones de compra ahora.');
+  }
+
+  const err429 = await getErrors429Last60s();
+
+  if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
+    // Hard circuit breaker — wait before allowing any further tx
+    console.warn(`[RPC_BUDGET] Circuit breaker activo (${err429} errores 429). Pausando ${CIRCUIT_BREAKER_PAUSE_MS / 1000}s...`);
+    await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
+  } else if (err429 > 0) {
+    // Soft throttle: linear backoff proportional to error count
+    const softDelay = err429 * 500; // 500ms per error, max ~3500ms before circuit breaker
+    await new Promise(r => setTimeout(r, softDelay));
+  }
+}
+
+/**
+ * Returns the recommended delay in ms before the next wave based on RPC health.
+ * Used by the wave scheduler to adapt pacing in real time.
+ */
+export async function adaptiveDelay(): Promise<number> {
+  const healthy = await isRpcHealthy();
+  if (healthy) {
+    // 1–3s range when RPC is clean
+    return 1000 + Math.floor(Math.random() * 2000);
+  }
+  // 5–10s when degraded
+  return 5000 + Math.floor(Math.random() * 5000);
+}
+
+/**
+ * Convenience wrapper to record a 429 error from within the entry engine.
+ * Delegates to the existing register429Error() function.
+ */
+export { register429Error as report429 };
