@@ -7,6 +7,7 @@ import Wallet from '../models/Wallet';
 import Project from '../models/Project';
 import { startRpcHealthPolling } from '../utils/rpcHealth';
 import { runSolvencyCheck } from '../utils/solvencyBuffer';
+import { getTokenProgramId } from '../utils/tokenUtils';
 
 dotenv.config();
 
@@ -105,6 +106,7 @@ const balanceCacheLoop = async () => {
     }
 
     const mint = new PublicKey(project.tokenAddress);
+    const tokenProgramId = await getTokenProgramId(monitorRpc, mint);
     const subWallets = await Wallet.find({ type: 'sub', retired: { $ne: true } });
     if (!subWallets.length) return;
 
@@ -113,7 +115,7 @@ const balanceCacheLoop = async () => {
       let tokenAta = w.tokenAta;
       if (!tokenAta) {
         try {
-          tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(w.address)).toBase58();
+          tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(w.address), true, tokenProgramId).toBase58();
         } catch {
           tokenAta = '';
         }

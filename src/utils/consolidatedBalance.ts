@@ -1,6 +1,7 @@
 import { Connection, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { getAssociatedTokenAddressSync, getMint } from '@solana/spl-token';
 import { enqueueRpcRequest } from './rpcHealth';
+import { getTokenProgramId } from './tokenUtils';
 
 // ─── TYPES ──────────────────────────────────────────────────────────────────
 export interface WalletData {
@@ -106,12 +107,15 @@ export async function getConsolidatedBalances(
   const mintPubkey = new PublicKey(tokenMintAddress);
   const decimals = await fetchDynamicDecimals(rpc, tokenMintAddress);
   const tokenDivisor = Math.pow(10, decimals);
+  
+  // FIX: Dynamic Token Program ID for Token-2022 Support
+  const tokenProgramId = await getTokenProgramId(rpc, mintPubkey);
 
   const results: NormalizedBalance[] = [];
   
   // Predict ATAs locally for all wallets (avoids getTokenAccountsByOwner)
   const walletPubkeys = wallets.map(w => new PublicKey(w.address));
-  const ataPubkeys = walletPubkeys.map(pk => getAssociatedTokenAddressSync(mintPubkey, pk, true));
+  const ataPubkeys = walletPubkeys.map(pk => getAssociatedTokenAddressSync(mintPubkey, pk, true, tokenProgramId));
 
   // We process wallets in chunks of 25 to respect getMultipleAccountsInfo limits
   const CHUNK_SIZE = 25;

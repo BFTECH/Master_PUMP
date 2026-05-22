@@ -3,6 +3,7 @@ import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { Connection, PublicKey } from '@solana/web3.js';
 import WalletModel from '../models/Wallet';
 import { enqueueRpcRequest } from './rpcHealth';
+import { getTokenProgramId } from './tokenUtils';
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 /** Minimum SOL per buy to produce a valid Jupiter swap (avoid dust/failed quotes)
@@ -105,8 +106,9 @@ export async function computeAllocations(
   if (subs.length === 0) throw new Error('No hay sub-wallets disponibles.');
 
   const mint = new PublicKey(tokenMintAddress);
+  const tokenProgramId = await getTokenProgramId(rpc, mint);
   const walletPubkeys = subs.map(w => new PublicKey(w.address));
-  const ataPubkeys    = walletPubkeys.map(pk => getAssociatedTokenAddressSync(mint, pk, true));
+  const ataPubkeys    = walletPubkeys.map(pk => getAssociatedTokenAddressSync(mint, pk, true, tokenProgramId));
 
   // ── Step 2 (BUG-A1 FIX): Batch ATA + SOL balance check ──────────────────
   // Build a combined array: [wallet0, ata0, wallet1, ata1, ...] per batch

@@ -13,6 +13,7 @@ import { runDistributedEntry } from '../utils/distributedEntryEngine';
 import DistributedEntrySession, { DistributionProfile } from '../models/DistributedEntrySession';
 import DistributedEntryAllocation from '../models/DistributedEntryAllocation';
 import { buildConsolidatedReport } from '../utils/consolidatedBalance';
+import { getTokenProgramId } from '../utils/tokenUtils';
 
 
 dotenv.config();
@@ -1702,6 +1703,7 @@ bot.on('message', async (ctx) => {
       try {
         const project = await Project.findOne({});
         const tokenMint = project?.tokenAddress ? new PublicKey(project.tokenAddress) : null;
+        const tokenProgramId = tokenMint ? await getTokenProgramId(rpc, tokenMint) : undefined;
 
         // Build all keypairs in memory first (fast, no DB yet)
         const docs = [];
@@ -1710,8 +1712,8 @@ bot.on('message', async (ctx) => {
           const address = keypair.publicKey.toBase58();
           const privateKey = bs58.encode(keypair.secretKey);
           let tokenAta: string | undefined;
-          if (tokenMint) {
-            tokenAta = getAssociatedTokenAddressSync(tokenMint, keypair.publicKey).toBase58();
+          if (tokenMint && tokenProgramId) {
+            tokenAta = getAssociatedTokenAddressSync(tokenMint, keypair.publicKey, true, tokenProgramId).toBase58();
           }
           // BUG-03 FIX: Cifrado EXPLÍCITO antes de insertMany (los hooks pre-save NO se ejecutan con insertMany)
           const encryptedPK = encrypt(privateKey);
@@ -1774,9 +1776,10 @@ bot.on('message', async (ctx) => {
         // Bulk update tokenAta for all existing sub-wallets
         try {
           const mint = new PublicKey(text);
+          const tokenProgramId = await getTokenProgramId(rpc, mint);
           const wallets = await Wallet.find({ type: 'sub' }).select('address');
           const bulkOps = wallets.map(w => {
-            const tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(w.address)).toBase58();
+            const tokenAta = getAssociatedTokenAddressSync(mint, new PublicKey(w.address), true, tokenProgramId).toBase58();
             return {
               updateOne: {
                 filter: { _id: w._id },
