@@ -83,7 +83,8 @@ export class ExecutionRiskEngine {
     dynamicMaxLamports = Math.floor(dynamicMaxLamports * budgetStressIndex);
     
     // Hard floors and caps per wallet
-    dynamicMaxLamports = Math.max(10000, Math.min(dynamicMaxLamports, 50000000)); // Min 0.00001, Max 0.05 SOL
+    // Cap at 3M lamports (0.003 SOL) to stay within the gas buffer reserved during allocation
+    dynamicMaxLamports = Math.max(10000, Math.min(dynamicMaxLamports, 3000000)); // Min 0.00001, Max 0.003 SOL
 
     // Priority Level Degradation
     let priorityLevel = "veryHigh";

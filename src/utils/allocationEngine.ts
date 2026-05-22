@@ -9,8 +9,13 @@ import { enqueueRpcRequest } from './rpcHealth';
  *  Pump.fun bonding curve accepts very small buys, but Jupiter needs a floor. */
 export const MIN_BUY_SOL = 0.005;
 
-/** Minimum SOL to keep in wallet as gas buffer for the swap transaction itself */
-const GAS_BUFFER_SOL = 0.003;
+/** Minimum SOL to keep in wallet as gas buffer:
+ *  - Base tx fee: ~0.000005 SOL
+ *  - Priority fee cap: up to 0.003 SOL (conservative)
+ *  - ATA creation buffer: ~0.00204 SOL
+ *  - Safety margin: ~0.002 SOL
+ *  Total: ~0.008 SOL to safely cover all on-chain costs */
+const GAS_BUFFER_SOL = 0.008;
 
 /** Approximate ATA rent cost on Solana mainnet (~0.00204 SOL) */
 const ATA_RENT_SOL = 0.00204;
