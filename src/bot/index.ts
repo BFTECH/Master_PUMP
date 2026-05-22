@@ -2283,7 +2283,7 @@ const monitoringTimerHandle = setInterval(async () => {
     if (now - lastRun >= project.monitoringInterval) {
       // Es hora de monitorear
       const address = project.tokenAddress;
-      let tokenInfoText = `<b>📊 REPORTE AUTOMÁTICO DE MONITOREO</b>\n🎯 Token: <code>${address}</code>\n\n`;
+      let tokenInfoText = `<b>📊 MONITOREO</b>\n🎯 Token: <code>${address}</code>\n\n`;
 
       try {
         const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
@@ -2294,13 +2294,15 @@ const monitoringTimerHandle = setInterval(async () => {
           const mc = pair.marketCap ? `$${pair.marketCap.toLocaleString('en-US')}` : 'N/A';
           const vol = pair.volume?.h24 ? `$${pair.volume.h24.toLocaleString('en-US')}` : 'N/A';
           const liquidez = pair.liquidity?.usd ? `$${pair.liquidity.usd.toLocaleString('en-US')}` : 'N/A';
+          const holders = 'N/A'; // DexScreener no provee holders, y RPC público bloquea getProgramAccounts
 
           tokenInfoText += `🪙 <b>Token:</b> ${pair.baseToken.name} (${pair.baseToken.symbol})\n`;
           tokenInfoText += `<pre>\n`;
-          tokenInfoText += `Precio:     ${precio}\n`;
-          tokenInfoText += `Market Cap: ${mc}\n`;
-          tokenInfoText += `Volumen 24h:${vol}\n`;
-          tokenInfoText += `Liquidez:   ${liquidez}\n`;
+          tokenInfoText += `Precio:             ${precio}\n`;
+          tokenInfoText += `Market Cap:         ${mc}\n`;
+          tokenInfoText += `Volumen 24h:        ${vol}\n`;
+          tokenInfoText += `Liquidez Acumulada: ${liquidez}\n`;
+          tokenInfoText += `Numero de Holders:  ${holders}\n`;
           tokenInfoText += `</pre>\n`;
         } else {
           tokenInfoText += `⚠️ Token no encontrado en DexScreener.\n`;
