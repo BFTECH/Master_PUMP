@@ -61,7 +61,9 @@ async function fetchDynamicDecimals(rpc: Connection, mintAddress: string): Promi
   
   try {
     const mintPubkey = new PublicKey(mintAddress);
-    const mintInfo = await enqueueRpcRequest(() => getMint(rpc, mintPubkey), 'high');
+    // FIX: Resolve the correct program ID (Token vs Token-2022) before calling getMint
+    const tokenProgramId = await getTokenProgramId(rpc, mintAddress);
+    const mintInfo = await enqueueRpcRequest(() => getMint(rpc, mintPubkey, undefined, tokenProgramId), 'high');
     decimalsCache.set(mintAddress, mintInfo.decimals);
     return mintInfo.decimals;
   } catch (err) {
