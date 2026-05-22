@@ -85,7 +85,7 @@ let jupiterRateLimitedUntil = 0;
 let jupiterPromiseChain = Promise.resolve();
 
 async function throttleJupiter(): Promise<void> {
-  if (process.env.JUPITER_API_KEY || process.env.JUPITER_QUOTE_URL !== 'https://api.jup.ag/swap/v1/quote') {
+  if (process.env.JUPITER_API_KEY || JUPITER_QUOTE_URL !== 'https://api.jup.ag/swap/v1/quote') {
     return; // paid or custom endpoints have their own high limits
   }
 
