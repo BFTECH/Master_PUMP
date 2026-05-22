@@ -1076,7 +1076,7 @@ bot.hears('✅ Sí, hacer Refund', async (ctx) => {
   const masterPK = decryptWalletKey(masterW.privateKey);
   const masterPub = Keypair.fromSecretKey(bs58.decode(masterPK)).publicKey;
 
-  await ctx.reply(`🔄 Iniciando Refund en Cascada (Subs -> Nodos -> Master)${isDryRun ? ' [SIMULACIÓN]' : ''}...`);
+  await ctx.reply(`🔄 Iniciando Refund en Cascada (Subs -> Nodos -> Master)${isDryRun ? ' [SIMULACIÓN]' : ''}...`, Markup.removeKeyboard());
   const statusMsg1 = await ctx.reply(`Fase 1/2 (Subs -> Nodos): 0%`);
 
   let okSub = 0, failSub = 0, procesadas = 0;
@@ -1916,7 +1916,7 @@ bot.on('message', async (ctx) => {
       const clusterSize = 10;
       const numNodes = Math.ceil(totalWallets / clusterSize);
 
-      await ctx.reply(`⏳ Iniciando Árbol de Fondeo (Funding Tree v3.0)...\nCreando/asignando ${numNodes} nodos intermedios para ofuscar transferencias a ${totalWallets} wallets.`);
+      await ctx.reply(`⏳ Iniciando Árbol de Fondeo (Funding Tree v3.0)...\nCreando/asignando ${numNodes} nodos intermedios para ofuscar transferencias a ${totalWallets} wallets.`, Markup.removeKeyboard());
       await logToGroup(`💰 *FONDEO INICIADO (STEALTH)*\n👤 *Admin:* ${ctx.from?.first_name}\n📦 ${montoPorWallet} SOL x ${totalWallets} wallets.\n🌳 Nodos Intermedios: ${numNodes}`);
 
       const statusMsg = await ctx.reply(`Fase 1/2 (Master -> Nodos): 0%`);
@@ -2185,7 +2185,7 @@ bot.on('message', async (ctx) => {
         `🧪 Simulación: ${isDryRun ? 'SI' : 'NO'}`
       );
 
-      const statusMsg = await ctx.reply(`Iniciando orquestador de compra... (0%)`);
+      const statusMsg = await ctx.reply(`Iniciando orquestador de compra... (0%)`, Markup.removeKeyboard());
 
       // Ejecución en segundo plano para no bloquear el bot
       runDistributedEntry({

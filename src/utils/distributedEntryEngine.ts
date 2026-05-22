@@ -5,6 +5,7 @@ import {
   VersionedTransaction,
   Transaction,
   LAMPORTS_PER_SOL,
+  SendTransactionError,
 } from '@solana/web3.js';
 import bs58 from 'bs58';
 import mongoose from 'mongoose';
@@ -212,6 +213,47 @@ async function fetchSwapTransaction(
   }
 }
 
+/**
+ * Polls the network to confirm a transaction without relying on websocket subscriptions.
+ * Useful for public RPCs or endpoints that don't support `signatureSubscribe`.
+ */
+async function confirmTransactionPoll(
+  connection: Connection,
+  signature: string,
+  lastValidBlockHeight: number,
+  commitment: import('@solana/web3.js').Commitment = 'confirmed'
+): Promise<void> {
+  const start = Date.now();
+  const timeout = 60000; // 60s max polling
+  while (Date.now() - start < timeout) {
+    try {
+      const currentBlockHeight = await connection.getBlockHeight(commitment);
+      if (currentBlockHeight > lastValidBlockHeight) {
+        throw new Error('Blockhash expired');
+      }
+    } catch (_) { }
+
+    try {
+      const statuses = await connection.getSignatureStatuses([signature]);
+      const status = statuses?.value?.[0];
+      if (status) {
+        if (status.err) {
+          throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.err)}`);
+        }
+        if (status.confirmationStatus === commitment || status.confirmationStatus === 'finalized') {
+          return;
+        }
+      }
+    } catch (err: any) {
+      if (err.message?.includes('failed on-chain') || err.message?.includes('expired')) {
+        throw err;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  throw new Error(`Transaction confirmation timeout for signature ${signature}`);
+}
+
 // ─── SINGLE WALLET EXECUTOR ───────────────────────────────────────────────────
 
 /**
@@ -301,10 +343,7 @@ async function executeSwapForWallet(
       }
 
       // Step 7: Confirm
-      await rpc.confirmTransaction(
-        { signature: sig, blockhash: txBlockhash, lastValidBlockHeight },
-        'confirmed'
-      );
+      await confirmTransactionPoll(rpc, sig, lastValidBlockHeight, 'confirmed');
 
       engine.settleFee(feeParams.reservationId);
 
@@ -312,7 +351,31 @@ async function executeSwapForWallet(
       return { success: true, sig, tokensBought, priceImpactPct: parseFloat(quote.priceImpactPct) };
 
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
+      let errMsg = err instanceof Error ? err.message : String(err);
+      
+      if (err instanceof SendTransactionError) {
+        let logs: string[] | null = null;
+        if (err.logs) {
+          logs = err.logs;
+        } else if (typeof err.getLogs === 'function') {
+          // getLogs returns a Promise in some web3.js versions, but we'll try to handle it gracefully
+          try {
+            const logsResult = err.getLogs(rpc);
+            if (logsResult instanceof Promise) {
+              logs = await logsResult.catch(() => null);
+            } else {
+              logs = logsResult;
+            }
+          } catch (e) {
+            logs = null;
+          }
+        }
+        
+        if (logs) {
+          errMsg = `${errMsg}. \nLogs: \n${JSON.stringify(logs, null, 2)}`;
+        }
+      }
+
       // Report 429 if relevant so circuit breaker state is accurate
       if (errMsg.includes('429') || errMsg.includes('Too Many')) {
         await report429().catch(() => {});
