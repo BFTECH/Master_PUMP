@@ -65,6 +65,8 @@ export interface EntryEngineResult {
   totalFailed: number;
   totalSolSpent: number;
   totalTokensBought: number;
+  elapsedMs: number;
+  failures: { walletAddress: string; error: string }[];
 }
 
 // ─── JUPITER HELPERS ──────────────────────────────────────────────────────────
@@ -85,35 +87,41 @@ async function fetchQuote(
   inputMintAddress: string, // SOL mint
   outputMintAddress: string,
   lamports: number
-): Promise<JupiterQuote | null> {
-  try {
-    const url =
-      `${JUPITER_QUOTE_URL}` +
-      `?inputMint=${inputMintAddress}` +
-      `&outputMint=${outputMintAddress}` +
-      `&amount=${lamports}` +
-      `&slippageBps=${SLIPPAGE_BPS}`;
+): Promise<JupiterQuote> {
+  const url =
+    `${JUPITER_QUOTE_URL}` +
+    `?inputMint=${inputMintAddress}` +
+    `&outputMint=${outputMintAddress}` +
+    `&amount=${lamports}` +
+    `&slippageBps=${SLIPPAGE_BPS}`;
 
+  try {
     const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
+    }
     const data = await res.json() as JupiterQuote;
-    if (!data.routePlan) return null;
+    if (!data.routePlan || data.routePlan.length === 0) {
+      throw new Error('No liquidity route found on Jupiter. The token may still be on pump.fun and hasn\'t migrated to Raydium.');
+    }
     return data;
-  } catch {
-    return null;
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Jupiter Quote failed: ${errMsg}`);
   }
 }
 
 /**
  * Requests the swap transaction from Jupiter for a specific wallet.
- * Returns the base64-encoded transaction or null on failure.
+ * Returns the base64-encoded transaction.
  */
 async function fetchSwapTransaction(
   quote: JupiterQuote,
   userPublicKey: string,
   maxLamports: number,
   priorityLevel: string
-): Promise<string | null> {
+): Promise<string> {
   try {
     const res = await fetch(JUPITER_SWAP_URL, {
       method: 'POST',
@@ -128,11 +136,21 @@ async function fetchSwapTransaction(
       }),
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) return null;
-    const data = await res.json() as { swapTransaction?: string };
-    return data.swapTransaction ?? null;
-  } catch {
-    return null;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
+    }
+    const data = await res.json() as { swapTransaction?: string; error?: string };
+    if (data.error) {
+      throw new Error(data.error);
+    }
+    if (!data.swapTransaction) {
+      throw new Error('No swapTransaction returned by Jupiter Swap API');
+    }
+    return data.swapTransaction;
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Jupiter Swap failed: ${errMsg}`);
   }
 }
 
@@ -170,9 +188,6 @@ async function executeSwapForWallet(
 
       // Step 2: Fresh JIT quote (liquidity-aware)
       const quote = await fetchQuote(SOL_MINT, tokenMintAddress, lamports);
-      if (!quote) {
-        throw new Error('Jupiter quote fallida');
-      }
 
       // Step 3: Price impact guard
       const impact = parseFloat(quote.priceImpactPct) || 0;
@@ -195,9 +210,6 @@ async function executeSwapForWallet(
         feeParams.maxLamports,
         feeParams.priorityLevel
       );
-      if (!swapTxB64) {
-        throw new Error('Jupiter swap tx construction failed');
-      }
 
       // Step 6: Deserialize, sign, send
       const kp = Keypair.fromSecretKey(bs58.decode(decryptWalletKey(allocation.encryptedPrivateKey)));
@@ -206,15 +218,22 @@ async function executeSwapForWallet(
       let txBlockhash: string;
       let lastValidBlockHeight: number;
 
+      let isVersioned = false;
+      let vTx: VersionedTransaction | null = null;
       try {
-        const vTx = VersionedTransaction.deserialize(txBuf);
+        vTx = VersionedTransaction.deserialize(txBuf);
+        isVersioned = true;
+      } catch (e) {
+        // Not a versioned transaction, will try legacy fallback below
+      }
+
+      if (isVersioned && vTx) {
         txBlockhash = vTx.message.recentBlockhash;
         const bh = await getSharedBlockhash(rpc);
         lastValidBlockHeight = bh.lastValidBlockHeight;
         vTx.sign([kp]);
         sig = await rpc.sendRawTransaction(vTx.serialize(), { maxRetries: 2 });
-      } catch {
-        // Fallback: legacy transaction
+      } else {
         const tx = Transaction.from(txBuf);
         const bh = await getSharedBlockhash(rpc);
         txBlockhash = tx.recentBlockhash ?? bh.blockhash;
@@ -304,11 +323,29 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
   const waves = buildWaves(allocations, healthy);
   const estDuration = estimateDuration(waves);
 
+  const startTime = Date.now();
+
+  const buildBar = (current: number, total: number, len = 20): string => {
+    if (total === 0) return '░'.repeat(len);
+    const filled = Math.round((current / total) * len);
+    return '▓'.repeat(filled) + '░'.repeat(len - filled);
+  };
+
+  const formatElapsed = (ms: number): string => {
+    const secs = Math.floor(ms / 1000);
+    if (secs < 60) return `${secs}s`;
+    const mins = Math.floor(secs / 60);
+    const remainSecs = secs % 60;
+    return `${mins}m ${remainSecs}s`;
+  };
+
   await onProgress(
-    `🌊 *${allocations.length} wallets* en *${waves.length} waves* secuenciales.\n` +
-    `📈 Modo Bonding Curve: compra secuencial para minimizar auto-impacto.\n` +
-    `⏱ Duración estimada: *${estDuration}*\n` +
-    `${dryRun ? '🧪 Modo Simulacro — sin transacciones reales.' : '🔴 Ejecución en Mainnet.'}`
+    `⏳ *Iniciando Compra Distribuida...*\n\n` +
+    `\`[${buildBar(0, 1)}]\` *0%*\n\n` +
+    `🌊 *${allocations.length} wallets* en *${waves.length} waves* secuenciales\n` +
+    `📈 Modo: Bonding Curve secuencial (anti-autoimpacto)\n` +
+    `⏱ Duración estimada: *${estDuration}*\n\n` +
+    `${dryRun ? '🧪 _Modo Simulacro — sin transacciones reales._' : '🔴 _Ejecución en Mainnet._'}`
   );
 
   // ── Step 4: Execute waves ──────────────────────────────────────────────────
@@ -318,6 +355,9 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
   let totalTokensBought = 0;
   let cumulativePriceImpact = 0;
   let abortedByImpact = false;
+
+  const failures: { walletAddress: string; error: string }[] = [];
+  const formatAddress = (addr: string): string => `${addr.slice(0, 4)}...${addr.slice(-4)}`;
 
   for (const wave of waves) {
     // ── Cumulative Price Impact Guard (Pump.fun Bonding Curve Protection) ────
@@ -383,6 +423,8 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
             ? String(result.reason)
             : result.value.error ?? 'Error desconocido';
 
+        failures.push({ walletAddress: allocation.walletAddress, error: errMsg });
+
         await DistributedEntryAllocation.updateOne(
           { sessionId: session._id, walletAddress: allocation.walletAddress },
           { $set: { status: 'failed', error: errMsg }, $inc: { retryCount: 1 } }
@@ -404,8 +446,24 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
       }
     );
 
+    const pct = Math.round(((wave.index + 1) / waves.length) * 100);
+    const elapsed = Date.now() - startTime;
+
+    let failureSection = '';
+    if (failures.length > 0) {
+      failureSection = `\n\n⚠️ *Últimos Fallos:*\n` +
+        failures.slice(-3).map(f => `• \`${formatAddress(f.walletAddress)}\`: _${f.error}_`).join('\n');
+    }
+
     await onProgress(
-      `Wave ${wave.index + 1}/${waves.length} ✅ ${totalSuccess} | ❌ ${totalFailed} | 📈 Impacto: ${cumulativePriceImpact.toFixed(1)}%`
+      `⏳ *Progreso de Compra Distribuida:*\n\n` +
+      `\`[${buildBar(wave.index + 1, waves.length)}]\` *${pct}%*\n\n` +
+      `🌊 *Wave:* ${wave.index + 1}/${waves.length}\n` +
+      `✅ *Éxitos:* ${totalSuccess} | ❌ *Fallos:* ${totalFailed}\n` +
+      `💰 *SOL Invertido:* ${totalSolSpent.toFixed(4)}\n` +
+      `📈 *Impacto Acumulado:* ${cumulativePriceImpact.toFixed(1)}%\n` +
+      `⏱ *Tiempo:* ${formatElapsed(elapsed)}` +
+      failureSection
     );
   }
 
@@ -421,5 +479,5 @@ export async function runDistributedEntry(opts: EntryEngineOptions): Promise<Ent
     }
   );
 
-  return { sessionId, totalSuccess, totalFailed, totalSolSpent, totalTokensBought };
+  return { sessionId, totalSuccess, totalFailed, totalSolSpent, totalTokensBought, elapsedMs: Date.now() - startTime, failures };
 }

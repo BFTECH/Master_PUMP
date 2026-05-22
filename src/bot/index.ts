@@ -2208,12 +2208,44 @@ bot.on('message', async (ctx) => {
         }
       })
       .then(async (res) => {
+        const total = res.totalSuccess + res.totalFailed;
+        const successPct = total > 0 ? Math.round((res.totalSuccess / total) * 100) : 0;
+
+        const buildFinalBar = (current: number, totalVal: number, len = 20): string => {
+          if (totalVal === 0) return '░'.repeat(len);
+          const filled = Math.round((current / totalVal) * len);
+          return '▓'.repeat(filled) + '░'.repeat(len - filled);
+        };
+
+        const formatElapsed = (ms: number): string => {
+          const secs = Math.floor(ms / 1000);
+          if (secs < 60) return `${secs}s`;
+          const mins = Math.floor(secs / 60);
+          const remainSecs = secs % 60;
+          return `${mins}m ${remainSecs}s`;
+        };
+
+        let failuresDetail = '';
+        if (res.failures && res.failures.length > 0) {
+          const displayedFailures = res.failures.slice(0, 10);
+          failuresDetail = `\n\n⚠️ *Detalle de Errores (${res.failures.length}):*\n` +
+            displayedFailures.map(f => `• \`${f.walletAddress.slice(0, 4)}...${f.walletAddress.slice(-4)}\`: _${f.error}_`).join('\n');
+          if (res.failures.length > 10) {
+            failuresDetail += `\n_...y ${res.failures.length - 10} fallos más registrados._`;
+          }
+        }
+
         const resultMsg =
-          `✅ *MOTOR DISTRIBUIDO FINALIZADO*\n\n` +
-          `🎯 Éxitos: ${res.totalSuccess}\n` +
-          `❌ Fallos: ${res.totalFailed}\n` +
-          `💸 SOL Invertido: ${res.totalSolSpent.toFixed(4)}\n` +
-          `🪙 Tokens Adquiridos: ${res.totalTokensBought}`;
+          `🏁 *MOTOR DISTRIBUIDO FINALIZADO*\n\n` +
+          `\`[${buildFinalBar(res.totalSuccess, total)}]\` *${successPct}% Éxito*\n\n` +
+          `📊 *Métricas Generales:*\n` +
+          `👤 *Wallets Procesadas:* ${total}\n` +
+          `✅ *Éxitos:* ${res.totalSuccess}\n` +
+          `❌ *Fallos:* ${res.totalFailed}\n` +
+          `💸 *SOL Invertido:* ${res.totalSolSpent.toFixed(4)} SOL\n` +
+          `🪙 *Tokens Adquiridos:* ${res.totalTokensBought.toLocaleString()}\n` +
+          `⏱ *Tiempo Total:* ${formatElapsed(res.elapsedMs)}` +
+          failuresDetail;
 
         await logToGroup(`📥 *RESULTADO DE COMPRA*\n${resultMsg}`);
         await ctx.reply(resultMsg, { parse_mode: 'Markdown', ...mainMenu });
