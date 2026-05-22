@@ -81,18 +81,39 @@ interface JupiterQuote {
 // Global throttle to respect Jupiter unauthenticated rate limits on shared VPS IPs.
 // Paid/custom endpoints (if custom JUPITER_QUOTE_URL or JUPITER_API_KEY is defined) do not throttle.
 let lastJupiterCall = 0;
+let jupiterRateLimitedUntil = 0;
+let jupiterPromiseChain = Promise.resolve();
+
 async function throttleJupiter(): Promise<void> {
   if (process.env.JUPITER_API_KEY || process.env.JUPITER_QUOTE_URL !== 'https://api.jup.ag/swap/v1/quote') {
     return; // paid or custom endpoints have their own high limits
   }
-  const now = Date.now();
-  const timeSinceLastCall = now - lastJupiterCall;
-  const minimumInterval = 2000; // 2 seconds between Jupiter API calls is very safe for unauthenticated endpoints
-  if (timeSinceLastCall < minimumInterval) {
-    const delay = minimumInterval - timeSinceLastCall;
-    await new Promise(resolve => setTimeout(resolve, delay));
-  }
-  lastJupiterCall = Date.now();
+
+  // Chain the request to ensure strict sequential execution and thread-safety
+  const nextPromise = jupiterPromiseChain.then(async () => {
+    // 1. Respect global cooldown if rate limited recently
+    const cooldownRemaining = jupiterRateLimitedUntil - Date.now();
+    if (cooldownRemaining > 0) {
+      await new Promise(resolve => setTimeout(resolve, cooldownRemaining));
+    }
+
+    // 2. Ensure minimum interval of 2 seconds between successive requests
+    const now = Date.now();
+    const timeSinceLastCall = now - lastJupiterCall;
+    const minimumInterval = 2000; // 2 seconds between Jupiter API calls is very safe for unauthenticated endpoints
+    if (timeSinceLastCall < minimumInterval) {
+      const delay = minimumInterval - timeSinceLastCall;
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+
+    lastJupiterCall = Date.now();
+  }).catch(() => {
+    // Prevent chain from breaking
+    lastJupiterCall = Date.now();
+  });
+
+  jupiterPromiseChain = nextPromise;
+  await nextPromise;
 }
 
 /**
@@ -123,6 +144,9 @@ async function fetchQuote(
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      if (res.status === 429) {
+        jupiterRateLimitedUntil = Date.now() + 15000; // 15 seconds global cooldown
+      }
       throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
     }
     const data = await res.json() as JupiterQuote;
@@ -169,6 +193,9 @@ async function fetchSwapTransaction(
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      if (res.status === 429) {
+        jupiterRateLimitedUntil = Date.now() + 15000; // 15 seconds global cooldown
+      }
       throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
     }
     const data = await res.json() as { swapTransaction?: string; error?: string };
@@ -296,7 +323,7 @@ async function executeSwapForWallet(
       // Exponential backoff before retry — with extended delay for 429s
       let backoff = 1000 * Math.pow(2, attempt);
       if (errMsg.includes('429') || errMsg.includes('Too Many')) {
-        backoff = 3000 * (attempt + 1); // 3s on first retry, 6s on second retry
+        backoff = 15000 + Math.random() * 5000; // Wait 15-20s on 429 to let it clear
       }
       await new Promise(r => setTimeout(r, backoff));
     }
