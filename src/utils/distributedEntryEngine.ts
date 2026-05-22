@@ -22,8 +22,8 @@ import {
 } from './rpcHealth';
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
-const JUPITER_QUOTE_URL = 'https://api.jup.ag/swap/v1/quote';
-const JUPITER_SWAP_URL  = 'https://api.jup.ag/swap/v1/swap';
+const JUPITER_QUOTE_URL = process.env.JUPITER_QUOTE_URL || 'https://api.jup.ag/swap/v1/quote';
+const JUPITER_SWAP_URL  = process.env.JUPITER_SWAP_URL || 'https://api.jup.ag/swap/v1/swap';
 
 /**
  * Pump.fun Bonding Curve Tolerances:
@@ -78,6 +78,23 @@ interface JupiterQuote {
   [key: string]: unknown;
 }
 
+// Global throttle to respect Jupiter unauthenticated rate limits on shared VPS IPs.
+// Paid/custom endpoints (if custom JUPITER_QUOTE_URL or JUPITER_API_KEY is defined) do not throttle.
+let lastJupiterCall = 0;
+async function throttleJupiter(): Promise<void> {
+  if (process.env.JUPITER_API_KEY || process.env.JUPITER_QUOTE_URL !== 'https://api.jup.ag/swap/v1/quote') {
+    return; // paid or custom endpoints have their own high limits
+  }
+  const now = Date.now();
+  const timeSinceLastCall = now - lastJupiterCall;
+  const minimumInterval = 2000; // 2 seconds between Jupiter API calls is very safe for unauthenticated endpoints
+  if (timeSinceLastCall < minimumInterval) {
+    const delay = minimumInterval - timeSinceLastCall;
+    await new Promise(resolve => setTimeout(resolve, delay));
+  }
+  lastJupiterCall = Date.now();
+}
+
 /**
  * Fetches a fresh Jupiter v6 quote immediately before executing each wave.
  * This is the "liquidity-aware" approach: we re-quote so the current bonding
@@ -88,6 +105,8 @@ async function fetchQuote(
   outputMintAddress: string,
   lamports: number
 ): Promise<JupiterQuote> {
+  await throttleJupiter();
+
   const url =
     `${JUPITER_QUOTE_URL}` +
     `?inputMint=${inputMintAddress}` +
@@ -96,7 +115,12 @@ async function fetchQuote(
     `&slippageBps=${SLIPPAGE_BPS}`;
 
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    const headers: Record<string, string> = {};
+    if (process.env.JUPITER_API_KEY) {
+      headers['x-api-key'] = process.env.JUPITER_API_KEY;
+    }
+
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       throw new Error(`HTTP ${res.status}: ${errText || res.statusText}`);
@@ -122,10 +146,17 @@ async function fetchSwapTransaction(
   maxLamports: number,
   priorityLevel: string
 ): Promise<string> {
+  await throttleJupiter();
+
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.JUPITER_API_KEY) {
+      headers['x-api-key'] = process.env.JUPITER_API_KEY;
+    }
+
     const res = await fetch(JUPITER_SWAP_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         quoteResponse: quote,
         userPublicKey,
@@ -262,8 +293,11 @@ async function executeSwapForWallet(
       if (attempt === MAX_RETRIES) {
         return { success: false, error: errMsg };
       }
-      // Exponential backoff before retry
-      const backoff = 1000 * Math.pow(2, attempt);
+      // Exponential backoff before retry — with extended delay for 429s
+      let backoff = 1000 * Math.pow(2, attempt);
+      if (errMsg.includes('429') || errMsg.includes('Too Many')) {
+        backoff = 3000 * (attempt + 1); // 3s on first retry, 6s on second retry
+      }
       await new Promise(r => setTimeout(r, backoff));
     }
   }
