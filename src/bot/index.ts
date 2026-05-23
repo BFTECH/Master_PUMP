@@ -2346,7 +2346,7 @@ const monitoringTimerHandle = setInterval(async () => {
           const virtualSol = (pumpCoin.virtual_sol_reserves || 0) / 1e9;
           if (virtualSol > 0) {
             const calcLiq = virtualSol * solPrice;
-            liquidez = `~$${calcLiq.toLocaleString('en-US', { maximumFractionDigits: 2 })} (BC)`;
+            liquidez = `~$${calcLiq.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
           }
 
           if (precio === 'N/A') {
