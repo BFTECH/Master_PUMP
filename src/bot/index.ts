@@ -2396,7 +2396,7 @@ const monitoringTimerHandle = setInterval(async () => {
       tokenInfoText += `Precio:             ${precio}\n`;
       tokenInfoText += `Market Cap:         ${mc}\n`;
       tokenInfoText += `Volumen 24h:        ${vol}\n`;
-      tokenInfoText += `Liquidez Acumulada: ${liquidez}\n`;
+      tokenInfoText += `Liquidez:           ${liquidez}\n`;
       tokenInfoText += `Numero de Holders:  ${holders}\n`;
       tokenInfoText += `</pre>\n`;
 
