@@ -7,7 +7,7 @@ import { encrypt } from '../utils/crypto';
 import { connectDB } from '../utils/db';
 import Project from '../models/Project';
 import Wallet, { decryptWalletKey } from '../models/Wallet';
-import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, getHeliusCredits, startRpcHealthPolling, enqueueRpcRequest } from '../utils/rpcHealth';
 import { ExecutionRiskEngine } from '../utils/executionRiskEngine';
 import { runDistributedEntry } from '../utils/distributedEntryEngine';
 import DistributedEntrySession, { DistributionProfile } from '../models/DistributedEntrySession';
@@ -2283,33 +2283,122 @@ const monitoringTimerHandle = setInterval(async () => {
     if (now - lastRun >= project.monitoringInterval) {
       // Es hora de monitorear
       const address = project.tokenAddress;
-      let tokenInfoText = `<b>📊 MONITOREO</b>\n🎯 Token: <code>${address}</code>\n\n`;
+      let tokenInfoText = `<b>MONITOREO</b>\n🎯 Token: <code>${address}</code>\n\n`;
 
+      let name = 'N/A';
+      let symbol = 'N/A';
+      let precio = 'N/A';
+      let mc = 'N/A';
+      let vol = 'N/A';
+      let liquidez = 'N/A';
+      let holders = 'N/A';
+
+      // 1. Fetch from DexScreener
+      let dexPair: any = null;
       try {
         const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
         const data = await response.json();
         if (data && data.pairs && data.pairs.length > 0) {
-          const pair = data.pairs[0];
-          const precio = `$${pair.priceUsd}`;
-          const mc = pair.marketCap ? `$${pair.marketCap.toLocaleString('en-US')}` : 'N/A';
-          const vol = pair.volume?.h24 ? `$${pair.volume.h24.toLocaleString('en-US')}` : 'N/A';
-          const liquidez = pair.liquidity?.usd ? `$${pair.liquidity.usd.toLocaleString('en-US')}` : 'N/A';
-          const holders = 'N/A'; // DexScreener no provee holders, y RPC público bloquea getProgramAccounts
-
-          tokenInfoText += `🪙 <b>Token:</b> ${pair.baseToken.name} (${pair.baseToken.symbol})\n`;
-          tokenInfoText += `<pre>\n`;
-          tokenInfoText += `Precio:             ${precio}\n`;
-          tokenInfoText += `Market Cap:         ${mc}\n`;
-          tokenInfoText += `Volumen 24h:        ${vol}\n`;
-          tokenInfoText += `Liquidez Acumulada: ${liquidez}\n`;
-          tokenInfoText += `Numero de Holders:  ${holders}\n`;
-          tokenInfoText += `</pre>\n`;
-        } else {
-          tokenInfoText += `⚠️ Token no encontrado en DexScreener.\n`;
+          dexPair = data.pairs[0];
         }
       } catch (err) {
-        tokenInfoText += `⚠️ No se pudo obtener información en este momento.\n`;
+        console.error('[Monitor] Error fetching DexScreener:', err);
       }
+
+      // 2. Fetch from pump.fun API
+      let pumpCoin: any = null;
+      let solPrice = 0;
+      try {
+        const coinRes = await fetch(`https://frontend-api-v3.pump.fun/coins/${address}`);
+        if (coinRes.ok) {
+          pumpCoin = await coinRes.json();
+        }
+        const spRes = await fetch('https://frontend-api-v3.pump.fun/sol-price');
+        if (spRes.ok) {
+          const spData = await spRes.json();
+          solPrice = spData.solPrice || 0;
+        }
+      } catch (err) {
+        console.error('[Monitor] Error fetching pump.fun data:', err);
+      }
+
+      // 3. Resolve base information
+      if (dexPair) {
+        name = dexPair.baseToken.name;
+        symbol = dexPair.baseToken.symbol;
+        precio = `$${dexPair.priceUsd}`;
+        mc = dexPair.marketCap ? `$${dexPair.marketCap.toLocaleString('en-US')}` : 'N/A';
+        vol = dexPair.volume?.h24 ? `$${dexPair.volume.h24.toLocaleString('en-US')}` : 'N/A';
+        liquidez = dexPair.liquidity?.usd ? `$${dexPair.liquidity.usd.toLocaleString('en-US')}` : 'N/A';
+      } else if (pumpCoin) {
+        name = pumpCoin.name;
+        symbol = pumpCoin.symbol;
+        if (pumpCoin.usd_market_cap) {
+          mc = `$${pumpCoin.usd_market_cap.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+        }
+      }
+
+      // 4. Fallback for bonding curve tokens / missing liquidity
+      // BUG-FIX: use !pumpCoin.complete instead of === false (API may return 0, null, or omit the field)
+      if ((liquidez === 'N/A' || liquidez === '$0') && pumpCoin && solPrice > 0) {
+        if (!pumpCoin.complete) {
+          // Token still in pump.fun bonding curve
+          const virtualSol = (pumpCoin.virtual_sol_reserves || 0) / 1e9;
+          if (virtualSol > 0) {
+            const calcLiq = virtualSol * solPrice;
+            liquidez = `~$${calcLiq.toLocaleString('en-US', { maximumFractionDigits: 2 })} (BC)`;
+          }
+
+          if (precio === 'N/A') {
+            const virtualToken = (pumpCoin.virtual_token_reserves || 0) / Math.pow(10, pumpCoin.base_decimals || 6);
+            if (virtualToken > 0 && virtualSol > 0) {
+              const tokenPriceSol = virtualSol / virtualToken;
+              const tokenPriceUsd = tokenPriceSol * solPrice;
+              precio = `$${tokenPriceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 9 })}`;
+            }
+          }
+        } else {
+          // Graduated token — DexScreener not yet indexed
+          liquidez = 'Graduado (indexando...)';
+        }
+      }
+
+      // 5. Fetch holders count
+      // BUG-FIX: Use pump.fun holder_count as primary source (exact count).
+      // getTokenLargestAccounts only returns top-20 and frequently throttles/fails.
+      if (pumpCoin && pumpCoin.holder_count != null && pumpCoin.holder_count > 0) {
+        holders = `${pumpCoin.holder_count}`;
+      } else {
+        // Fallback: RPC getTokenLargestAccounts (top-20 only)
+        try {
+          const mintPubkey = new PublicKey(address);
+          const largestAccs = await enqueueRpcRequest(() => rpc.getTokenLargestAccounts(mintPubkey), 'normal');
+          if (largestAccs && largestAccs.value) {
+            const activeHolders = largestAccs.value.filter(acc => {
+              const amount = BigInt(acc.amount || '0');
+              return amount > 0n;
+            });
+
+            if (largestAccs.value.length < 20) {
+              holders = `${activeHolders.length}`;
+            } else {
+              holders = activeHolders.length === 20 ? '>20' : `${activeHolders.length}`;
+            }
+          }
+        } catch (err) {
+          console.error('[Monitor] Error fetching token holders (RPC fallback):', err);
+        }
+      }
+
+      // Build text representation
+      tokenInfoText += `🪙 <b>Token:</b> ${name} (${symbol})\n`;
+      tokenInfoText += `<pre>\n`;
+      tokenInfoText += `Precio:             ${precio}\n`;
+      tokenInfoText += `Market Cap:         ${mc}\n`;
+      tokenInfoText += `Volumen 24h:        ${vol}\n`;
+      tokenInfoText += `Liquidez Acumulada: ${liquidez}\n`;
+      tokenInfoText += `Numero de Holders:  ${holders}\n`;
+      tokenInfoText += `</pre>\n`;
 
       // Update last run immediately to avoid race conditions
       await Project.updateOne({ _id: project._id }, { lastMonitorRun: new Date() });
