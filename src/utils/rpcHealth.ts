@@ -122,14 +122,28 @@ export async function getHeliusCredits(): Promise<{ remaining: number | null; us
 
 // ─── PING A SINGLE RPC ────────────────────────────────────────────────────────
 async function pingRpc(url: string): Promise<{ latencyMs: number; blockHeight: number } | null> {
-  const conn = new Connection(url, 'confirmed');
   const start = Date.now();
   try {
-    const slot = await Promise.race([
-      conn.getSlot(),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000)),
-    ]);
-    return { latencyMs: Date.now() - start, blockHeight: slot as number };
+    // Validate JSON-RPC response directly via fetch to detect invalid API keys
+    // (e.g. Helius returns HTTP 200 with a JSON error body for invalid keys,
+    //  which means getSlot() does NOT throw but data calls will fail with -32401)
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSlot' }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    const json = await res.json() as any;
+    // If the JSON-RPC body contains an error (e.g. -32401 Invalid API key), treat as down
+    if (json?.error) {
+      console.warn(`[RPC Health] ${url} returned JSON-RPC error: ${json.error.message}`);
+      return null;
+    }
+    const slot = json?.result;
+    return { latencyMs: Date.now() - start, blockHeight: slot ?? 0 };
   } catch {
     return null;
   }
