@@ -1346,32 +1346,62 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
         const batchSize = 100;
         const bulkUpdates = [];
 
+        // Resolve token program ID once
+        let tokenProgramId = TOKEN_PROGRAM_ID;
+        try {
+          tokenProgramId = await getTokenProgramId(panicRpc, new PublicKey(project.tokenAddress!));
+        } catch { }
+
         for (let i = 0; i < subsRaw.length; i += batchSize) {
           const batch = subsRaw.slice(i, i + batchSize);
-          const publicKeys = batch.map(w => w.tokenAta ? new PublicKey(w.tokenAta) : null).filter(Boolean) as PublicKey[];
+          const ataToWalletMap = new Map<string, typeof batch[0]>();
+          const publicKeys: PublicKey[] = [];
+
+          for (const w of batch) {
+            let tokenAta = w.tokenAta;
+            if (!tokenAta) {
+              try {
+                tokenAta = getAssociatedTokenAddressSync(new PublicKey(project.tokenAddress!), new PublicKey(w.address), true, tokenProgramId).toBase58();
+                w.tokenAta = tokenAta; // cache in memory
+              } catch {
+                tokenAta = '';
+              }
+            }
+            if (tokenAta) {
+              const pubKey = new PublicKey(tokenAta);
+              publicKeys.push(pubKey);
+              ataToWalletMap.set(tokenAta, w);
+            } else {
+              w.lastKnownBalance = '0';
+            }
+          }
 
           if (publicKeys.length > 0) {
             const accountsInfo = await panicRpc.getMultipleAccountsInfo(publicKeys);
-            for (let j = 0; j < batch.length; j++) {
-              const info = accountsInfo[j];
-              let balance = '0';
-              if (info && info.data) {
-                try {
-                  const data = Buffer.from(info.data);
-                  const amount = data.readBigUInt64LE(64);
-                  balance = amount.toString();
-                } catch { }
-              }
-              // Actualizar en el objeto en memoria
-              batch[j].lastKnownBalance = balance;
-
-              // Preparar actualización en DB
-              bulkUpdates.push({
-                updateOne: {
-                  filter: { address: batch[j].address },
-                  update: { $set: { lastKnownBalance: balance, lastKnownBalanceUpdatedAt: new Date() } }
+            for (let k = 0; k < publicKeys.length; k++) {
+              const ataStr = publicKeys[k].toBase58();
+              const info = accountsInfo[k];
+              const walletItem = ataToWalletMap.get(ataStr);
+              if (walletItem) {
+                let balance = '0';
+                if (info && info.data) {
+                  try {
+                    const data = Buffer.from(info.data);
+                    const amount = data.readBigUInt64LE(64);
+                    balance = amount.toString();
+                  } catch { }
                 }
-              });
+                // Actualizar en el objeto en memoria
+                walletItem.lastKnownBalance = balance;
+
+                // Preparar actualización en DB
+                bulkUpdates.push({
+                  updateOne: {
+                    filter: { address: walletItem.address },
+                    update: { $set: { tokenAta: walletItem.tokenAta, lastKnownBalance: balance, lastKnownBalanceUpdatedAt: new Date() } }
+                  }
+                });
+              }
             }
           }
           // Pequeño delay anti rate-limit
