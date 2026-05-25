@@ -1332,10 +1332,19 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
     const errors: { wallet: string; cause: string }[] = [];
     const startTime = Date.now();
 
+    // Resilient RPC Selection: Fallback to rpc (Alchemy) if Helius is unauthorized/down
+    let workingRpc = panicRpc;
+    try {
+      await panicRpc.getSlot('confirmed');
+    } catch (rpcErr) {
+      console.warn('⚠️ Helius RPC is unauthorized or down. Falling back to primary SOLANA_RPC_URL (Alchemy).', rpcErr);
+      workingRpc = rpc;
+    }
+
     // Obtener decimales del token para el reporte final
     let decimals = 6;
     try {
-      const mintInfo = await panicRpc.getParsedAccountInfo(new PublicKey(project.tokenAddress!));
+      const mintInfo = await workingRpc.getParsedAccountInfo(new PublicKey(project.tokenAddress!));
       decimals = (mintInfo.value?.data as any)?.parsed?.info?.decimals ?? 6;
     } catch { }
 
@@ -1349,7 +1358,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
         // Resolve token program ID once
         let tokenProgramId = TOKEN_PROGRAM_ID;
         try {
-          tokenProgramId = await getTokenProgramId(panicRpc, new PublicKey(project.tokenAddress!));
+          tokenProgramId = await getTokenProgramId(workingRpc, new PublicKey(project.tokenAddress!));
         } catch { }
 
         for (let i = 0; i < subsRaw.length; i += batchSize) {
@@ -1377,7 +1386,7 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           }
 
           if (publicKeys.length > 0) {
-            const accountsInfo = await panicRpc.getMultipleAccountsInfo(publicKeys);
+            const accountsInfo = await workingRpc.getMultipleAccountsInfo(publicKeys);
             for (let k = 0; k < publicKeys.length; k++) {
               const ataStr = publicKeys[k].toBase58();
               const info = accountsInfo[k];
@@ -1536,22 +1545,22 @@ bot.hears('🛑 TODO EL SALDO DE TODAS LAS WALLETS SERA VENDIDO', async (ctx) =>
           let sig: string;
           // BUG-06 FIX: Extraer el blockhash REAL de la tx y obtener lastValidBlockHeight fresco
           // El pool (getHotBlockhash) puede devolver un blockhash diferente al de la tx → confirmación incorrecta
-          const bh = await getHotBlockhash(panicRpc); // Para lastValidBlockHeight (ventana de expiración)
+          const bh = await getHotBlockhash(workingRpc); // Para lastValidBlockHeight (ventana de expiración)
           let txBlockhash: string = bh.blockhash; // Fallback
           try {
             const vTx = VersionedTransaction.deserialize(txBuf);
             txBlockhash = vTx.message.recentBlockhash; // Blockhash real embebido en la tx por Jupiter
             vTx.sign([kp]);
-            sig = await panicRpc.sendRawTransaction(vTx.serialize(), { maxRetries: 3 });
+            sig = await workingRpc.sendRawTransaction(vTx.serialize(), { maxRetries: 3 });
           } catch {
             const tx = Transaction.from(txBuf);
             txBlockhash = tx.recentBlockhash || bh.blockhash;
             tx.sign(kp);
-            sig = await panicRpc.sendRawTransaction(tx.serialize(), { maxRetries: 3 });
+            sig = await workingRpc.sendRawTransaction(tx.serialize(), { maxRetries: 3 });
           }
 
           // Confirmar con el blockhash REAL de la transacción (no uno genérico del pool)
-          await panicRpc.confirmTransaction({
+          await workingRpc.confirmTransaction({
             signature: sig,
             blockhash: txBlockhash,
             lastValidBlockHeight: bh.lastValidBlockHeight,
