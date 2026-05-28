@@ -24,7 +24,7 @@ export class QueueManager {
     if (!this.queues[name]) {
       const connection = this.getRedisConnection();
       const queueOptions: QueueOptions = {
-        connection,
+        connection: connection as any,
         defaultJobOptions: {
           removeOnComplete: 1000,
           removeOnFail: 500,
