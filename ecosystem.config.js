@@ -3,9 +3,10 @@ require('dotenv').config({ path: '/var/www/master_pump/.env' });
 module.exports = {
   apps: [
     {
-      name: 'tg-bot',
+      name: 'tg-bot-legacy',
       script: './dist/bot/index.js',
       watch: false,
+      autorestart: false,
       env_production: {
         NODE_ENV: 'production',
         TELEGRAM_TOKEN: process.env.TELEGRAM_TOKEN,
@@ -19,9 +20,10 @@ module.exports = {
       },
     },
     {
-      name: 'token-worker',
+      name: 'token-worker-legacy',
       script: './dist/worker/index.js',
       watch: false,
+      autorestart: false,
       env_production: {
         NODE_ENV: 'production',
         TELEGRAM_TOKEN: process.env.TELEGRAM_TOKEN,
@@ -80,7 +82,7 @@ module.exports = {
     },
     {
       name: 'pulse-bot',
-      script: './dist/bot/index.js',
+      script: './dist/bot/pulseBot.js',
       watch: false,
       env_production: {
         NODE_ENV: 'production',

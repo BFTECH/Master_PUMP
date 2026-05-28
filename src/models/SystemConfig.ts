@@ -19,6 +19,7 @@ export interface ISystemConfig extends Document {
   rugScoreKillThreshold: number;
   emergencyAlphaThreshold: number;
   trackedWallets: string[];
+  watchlistTokens: string[];
 }
 
 const SystemConfigSchema = new Schema<ISystemConfig>({
@@ -39,6 +40,7 @@ const SystemConfigSchema = new Schema<ISystemConfig>({
   rugScoreKillThreshold: { type: Number, default: config.defaultAlertSettings.rugScoreKillThreshold },
   emergencyAlphaThreshold: { type: Number, default: config.defaultAlertSettings.emergencyAlphaThreshold },
   trackedWallets: { type: [String], default: [] },
+  watchlistTokens: { type: [String], default: [] },
 });
 
 const SystemConfigModel = mongoose.model<ISystemConfig>('SystemConfig', SystemConfigSchema);
