@@ -52,7 +52,7 @@ export const alertWorker = new Worker(
         logger.info(`[alertWorker] Sending Telegram alert for ${alert.tokenMint} to channel ${channelId}`);
         const tgMsg = await telegramClient.sendMessage(channelId, formattedMessage, {
           parse_mode: 'HTML',
-          disable_web_page_preview: true
+          link_preview_options: { is_disabled: true }
         });
 
         // Update alert document
