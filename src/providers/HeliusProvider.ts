@@ -1,0 +1,111 @@
+import { config } from '../shared/config';
+import { logger } from '../shared/logger';
+import { MetricsCollector } from '../shared/metrics';
+
+export class HeliusProvider {
+  /**
+   * Fetches token metadata using the Helius DAS API (getAsset).
+   */
+  public static async getTokenMetadata(mint: string): Promise<any> {
+    if (!config.heliusRpcUrl) {
+      logger.warn('[HELIUS_PROVIDER] Helius RPC URL not configured');
+      return null;
+    }
+
+    try {
+      const response = await fetch(config.heliusRpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'das-metadata',
+          method: 'getAsset',
+          params: { id: mint }
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const json = await response.json() as any;
+      if (json.error) {
+        throw new Error(`DAS error! code: ${json.error.code}, message: ${json.error.message}`);
+      }
+
+      return json.result;
+    } catch (error: any) {
+      logger.error(`[HELIUS_PROVIDER] Failed to fetch token metadata for ${mint}:`, error.message);
+      MetricsCollector.incrementError('HELIUS_PROVIDER');
+      return null;
+    }
+  }
+
+  /**
+   * Fetches priority fee estimates from Helius.
+   */
+  public static async getPriorityFeeEstimate(accountKeys: string[]): Promise<number> {
+    if (!config.heliusRpcUrl) {
+      return 1000; // default micro-lamports fallback
+    }
+
+    try {
+      const response = await fetch(config.heliusRpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'priority-fee',
+          method: 'getPriorityFeeEstimate',
+          params: [{
+            accountKeys,
+            options: { recommended: true }
+          }]
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const json = await response.json() as any;
+      if (json.error) {
+        throw new Error(`Helius RPC error: ${json.error.message}`);
+      }
+
+      return json.result?.priorityFeeEstimate || 1000;
+    } catch (error: any) {
+      logger.warn('[HELIUS_PROVIDER] Failed to fetch priority fee estimate, using default:', error.message);
+      return 1000;
+    }
+  }
+
+  /**
+   * Fetches enhanced transactions for a token/address to detect bundles or dev activity.
+   */
+  public static async getParsedTransactions(address: string, limit = 20): Promise<any[]> {
+    if (!config.heliusRpcUrl) {
+      return [];
+    }
+
+    const apiKey = config.heliusRpcUrl.split('api-key=')[1]?.split('&')[0];
+    if (!apiKey) {
+      logger.warn('[HELIUS_PROVIDER] API key not found in Helius RPC URL');
+      return [];
+    }
+
+    try {
+      const url = `https://api.helius.xyz/v0/addresses/${address}/transactions?api-key=${apiKey}&limit=${limit}`;
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      return await response.json() as any[];
+    } catch (error: any) {
+      logger.error(`[HELIUS_PROVIDER] Failed to fetch parsed transactions for ${address}:`, error.message);
+      MetricsCollector.incrementError('HELIUS_PROVIDER');
+      return [];
+    }
+  }
+}

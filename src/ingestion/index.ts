@@ -1,0 +1,107 @@
+import { connectDB } from '../utils/db';
+import { logger } from '../shared/logger';
+import { config } from '../shared/config';
+import { MetricsCollector } from '../shared/metrics';
+import { PumpPortalClient } from './PumpPortalClient';
+import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
+import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
+
+let trackedWallets = new Set<string>();
+let refreshInterval: NodeJS.Timeout | null = null;
+
+async function loadTrackedWallets() {
+  try {
+    const sysConfig = await getSystemConfig();
+    const currentWallets = sysConfig.trackedWallets || [];
+    
+    // Clear and update the Set
+    trackedWallets.clear();
+    currentWallets.forEach(w => trackedWallets.add(w));
+    
+    logger.info(`[INGESTION] Loaded ${trackedWallets.size} tracked smart wallets from DB.`);
+  } catch (error: any) {
+    logger.error('[INGESTION] Failed to load tracked wallets from DB:', error.message);
+  }
+}
+
+async function startIngestion() {
+  logger.info('Starting SolSwap Pulse AI Ingestion Service...');
+
+  // 1. Connect to MongoDB
+  await connectDB();
+
+  // 2. Load initially tracked wallets
+  await loadTrackedWallets();
+
+  // Periodically reload tracked wallets every 60s to pick up runtime updates
+  refreshInterval = setInterval(loadTrackedWallets, 60000);
+
+  // 3. Initialize metrics reporting
+  MetricsCollector.startReporting(60000);
+
+  // 4. Initialize client
+  const client = new PumpPortalClient();
+
+  // Register Event Handlers
+  client.on('NEW_TOKEN', async (event) => {
+    try {
+      logger.debug(`[INGESTION] New token detected: ${event.symbol} (${event.mint})`);
+      await newTokensQueue.add('new-token', event);
+    } catch (err: any) {
+      logger.error('[INGESTION] Failed to enqueue NEW_TOKEN event:', err.message);
+      MetricsCollector.incrementError('INGESTION_QUEUE');
+    }
+  });
+
+  client.on('TRADE', async (event) => {
+    try {
+      // Route based on whether the trader is a tracked smart wallet
+      if (trackedWallets.has(event.wallet)) {
+        logger.debug(`[INGESTION] Smart wallet trade: ${event.wallet} traded ${event.mint}`);
+        await accountTradesQueue.add('account-trade', event);
+      } else {
+        await tokenTradesQueue.add('token-trade', event);
+      }
+    } catch (err: any) {
+      logger.error('[INGESTION] Failed to enqueue TRADE event:', err.message);
+      MetricsCollector.incrementError('INGESTION_QUEUE');
+    }
+  });
+
+  client.on('MIGRATION', async (event) => {
+    try {
+      logger.info(`[INGESTION] Token migrated to Raydium: ${event.mint} -> Pool: ${event.pool}`);
+      await tokenTradesQueue.add('migration', event);
+    } catch (err: any) {
+      logger.error('[INGESTION] Failed to enqueue MIGRATION event:', err.message);
+      MetricsCollector.incrementError('INGESTION_QUEUE');
+    }
+  });
+
+  // Connect to PumpPortal WebSocket stream
+  client.connect();
+
+  // Subscribe client to all tracked wallets
+  trackedWallets.forEach(wallet => {
+    client.subscribeAccount(wallet);
+  });
+
+  // Handle graceful shutdown
+  const shutdown = async (signal: string) => {
+    logger.info(`Received ${signal}. Shutting down Ingestion Service...`);
+    if (refreshInterval) clearInterval(refreshInterval);
+    MetricsCollector.stopReporting();
+    client.disconnect();
+    
+    // Close DB connection if needed
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+startIngestion().catch(error => {
+  logger.error('Fatal error starting Ingestion Service:', error);
+  process.exit(1);
+});

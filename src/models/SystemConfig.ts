@@ -1,0 +1,60 @@
+import mongoose, { Schema, Document } from 'mongoose';
+import { config } from '../shared/config';
+
+export interface ISystemConfig extends Document {
+  key: string;
+  alertsEnabled: boolean;
+  alertChannelId: string;
+  weights: {
+    walletQuality: number;
+    buyVelocity: number;
+    liquidityGrowth: number;
+    holderDistribution: number;
+    momentum: number;
+    narrative: number;
+    marketConditions: number;
+  };
+  minAlphaScoreForAlert: number;
+  maxRugProbForAlert: number;
+  rugScoreKillThreshold: number;
+  emergencyAlphaThreshold: number;
+  trackedWallets: string[];
+}
+
+const SystemConfigSchema = new Schema<ISystemConfig>({
+  key: { type: String, default: 'pulse_config', unique: true, index: true },
+  alertsEnabled: { type: Boolean, default: true },
+  alertChannelId: { type: String, default: '' },
+  weights: {
+    walletQuality: { type: Number, default: config.defaultWeights.walletQuality },
+    buyVelocity: { type: Number, default: config.defaultWeights.buyVelocity },
+    liquidityGrowth: { type: Number, default: config.defaultWeights.liquidityGrowth },
+    holderDistribution: { type: Number, default: config.defaultWeights.holderDistribution },
+    momentum: { type: Number, default: config.defaultWeights.momentum },
+    narrative: { type: Number, default: config.defaultWeights.narrative },
+    marketConditions: { type: Number, default: config.defaultWeights.marketConditions },
+  },
+  minAlphaScoreForAlert: { type: Number, default: config.defaultAlertSettings.minAlphaScoreForAlert },
+  maxRugProbForAlert: { type: Number, default: config.defaultAlertSettings.maxRugProbForAlert },
+  rugScoreKillThreshold: { type: Number, default: config.defaultAlertSettings.rugScoreKillThreshold },
+  emergencyAlphaThreshold: { type: Number, default: config.defaultAlertSettings.emergencyAlphaThreshold },
+  trackedWallets: { type: [String], default: [] },
+});
+
+const SystemConfigModel = mongoose.model<ISystemConfig>('SystemConfig', SystemConfigSchema);
+
+export default SystemConfigModel;
+
+/**
+ * Gets or creates the singleton configuration.
+ */
+export async function getSystemConfig(): Promise<ISystemConfig> {
+  let doc = await SystemConfigModel.findOne({ key: 'pulse_config' });
+  if (!doc) {
+    doc = await SystemConfigModel.create({
+      key: 'pulse_config',
+      alertChannelId: config.pulseAlertChatId
+    });
+  }
+  return doc;
+}
