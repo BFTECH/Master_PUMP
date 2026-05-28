@@ -1,0 +1,173 @@
+import Token from '../../models/Token';
+import Trade from '../../models/Trade';
+import { NormalizedTrade } from '../../ingestion/types';
+import { logger } from '../../shared/logger';
+import { QueueManager } from '../../queue/QueueManager';
+import { TokenMetricsUpdate } from './types';
+import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
+import { riskAnalysisQueue } from '../../queue/queues';
+import { MetricsCollector as SystemMetrics } from '../../shared/metrics';
+
+export class MetricsCollector {
+  /**
+   * Process an incoming trade to update sliding-window metrics.
+   */
+  public static async handleTrade(event: NormalizedTrade): Promise<TokenMetricsUpdate | null> {
+    try {
+      const mint = event.mint;
+      const redis = QueueManager.getRedisConnection();
+      const now = Date.now();
+
+      // 1. Get SOL Price from stub
+      const marketConditions = await DefiLlamaStub.getMarketConditions();
+      const solPriceUsd = marketConditions.solPriceUsd;
+
+      // 2. Save trade to MongoDB
+      const trade = new Trade({
+        wallet: event.wallet,
+        mint: event.mint,
+        side: event.side,
+        amountSol: event.amountSol,
+        amountToken: event.amountToken,
+        timestamp: event.timestamp || new Date(),
+        source: event.source,
+        txSignature: event.txSignature,
+      });
+      await trade.save();
+
+      // 3. Find token in MongoDB
+      const token = await Token.findOne({ mint });
+      if (!token) {
+        logger.warn(`[METRICS_COLLECTOR] Trade received for unregistered token: ${mint}`);
+        return null;
+      }
+
+      // 4. Update virtual SOL in Redis (bonding curve liquidity tracking)
+      const netSolKey = `pulse:token:${mint}:net_sol`;
+      // Check if netSol exists in Redis, if not initialize from token liquidity or 30 SOL
+      let netSolStr = await redis.get(netSolKey);
+      if (!netSolStr) {
+        // Initialize at 30 SOL (pump.fun starting virtual SOL)
+        netSolStr = '30';
+        await redis.set(netSolKey, netSolStr);
+      }
+      
+      const change = event.side === 'buy' ? event.amountSol : -event.amountSol;
+      const newNetSolStr = await redis.incrbyfloat(netSolKey, change);
+      const newNetSol = parseFloat(newNetSolStr);
+      // Ensure virtual SOL doesn't go below 30
+      const virtualSol = Math.max(30, newNetSol);
+      if (virtualSol !== newNetSol) {
+        await redis.set(netSolKey, virtualSol.toString());
+      }
+
+      const liquidityUsd = virtualSol * solPriceUsd;
+
+      // 5. Track slide window events in Redis (60s and 120s windows)
+      const buysKey = `pulse:token:${mint}:buys`;
+      const sellsKey = `pulse:token:${mint}:sells`;
+      const volumeKey = `pulse:token:${mint}:volume`;
+
+      if (event.side === 'buy') {
+        await redis.zadd(buysKey, now, `${now}:${event.txSignature || Math.random()}`);
+      } else {
+        await redis.zadd(sellsKey, now, `${now}:${event.txSignature || Math.random()}`);
+      }
+      await redis.zadd(volumeKey, now, `${event.amountSol}:${now}:${event.txSignature || Math.random()}`);
+
+      // Cleanup old entries (older than 120 seconds to compute velocity and momentum)
+      const cleanupTime = now - 120000;
+      await redis.zremrangebyscore(buysKey, '-inf', cleanupTime);
+      await redis.zremrangebyscore(sellsKey, '-inf', cleanupTime);
+      await redis.zremrangebyscore(volumeKey, '-inf', cleanupTime);
+
+      // 6. Calculate Metrics
+      // Buy velocity in last 60s
+      const buyCount60s = await redis.zcount(buysKey, now - 60000, now);
+      const sellCount60s = await redis.zcount(sellsKey, now - 60000, now);
+
+      // Buy velocity in [now - 120s, now - 60s] for momentum
+      const buyCountPrev60s = await redis.zcount(buysKey, now - 120000, now - 60000);
+      const buyVelocity = buyCount60s;
+      const momentum = buyCount60s - buyCountPrev60s; // Acceleration
+
+      // Volume in last 60s
+      const recentVolumeLogs = await redis.zrangebyscore(volumeKey, now - 60000, now);
+      let volumeSol60s = 0;
+      for (const log of recentVolumeLogs) {
+        const parts = log.split(':');
+        volumeSol60s += parseFloat(parts[0]) || 0;
+      }
+
+      // Calculate Market Cap
+      // pump.fun tokens total supply = 1,000,000,000
+      let priceSol = 0;
+      if (event.amountToken > 0) {
+        priceSol = event.amountSol / event.amountToken;
+      }
+      const marketcapSol = priceSol * 1000000000;
+      const marketcapUsd = marketcapSol * solPriceUsd;
+
+      // Unique Holders Count (distinct wallets from trades)
+      const holderWallets = await Trade.distinct('wallet', { mint });
+      const holdersCount = holderWallets.length;
+
+      // 7. Update Token document in DB
+      token.marketcap = marketcapUsd;
+      token.liquidity = liquidityUsd;
+      token.holders = holdersCount;
+      token.buyVelocity = buyVelocity;
+      token.momentum = momentum;
+      token.lastUpdatedAt = new Date();
+      
+      // If token status is still 'new', but we see active trades, upgrade to 'watching'
+      if (token.status === 'new' && (buyCount60s + sellCount60s) > 2) {
+        token.status = 'watching';
+      }
+      
+      await token.save();
+
+      // 8. Save snapshot in metrics[] if 60s lock is available
+      const snapshotLockKey = `pulse:token:${mint}:snapshot_lock`;
+      const locked = await redis.set(snapshotLockKey, '1', 'PX', 59000, 'NX');
+      if (locked === 'OK') {
+        logger.debug(`[METRICS_COLLECTOR] Saving 60s metrics snapshot for ${token.symbol} (${mint})`);
+        token.metrics.push({
+          timestamp: new Date(),
+          marketcap: marketcapUsd,
+          liquidity: liquidityUsd,
+          holders: holdersCount,
+          buyCount: buyCount60s,
+          sellCount: sellCount60s,
+          volume: volumeSol60s,
+        });
+
+        // Limit the metrics array size to last 60 snapshots to avoid document bloating
+        if (token.metrics.length > 60) {
+          token.metrics.shift();
+        }
+        await token.save();
+      }
+
+      // 9. Enqueue to Risk analysis
+      await riskAnalysisQueue.add('risk-analysis', { mint });
+
+      return {
+        mint,
+        ageMs: now - token.firstSeenAt.getTime(),
+        marketcap: marketcapUsd,
+        liquidity: liquidityUsd,
+        holders: holdersCount,
+        buyVelocity,
+        momentum,
+        buyCount60s,
+        sellCount60s,
+        volume60s: volumeSol60s,
+      };
+    } catch (error: any) {
+      logger.error(`[METRICS_COLLECTOR] Error processing trade metrics for ${event.mint}:`, error.message);
+      SystemMetrics.incrementError('METRICS_COLLECTOR');
+      return null;
+    }
+  }
+}

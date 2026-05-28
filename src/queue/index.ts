@@ -3,6 +3,12 @@ import { logger } from '../shared/logger';
 import { MetricsCollector } from '../shared/metrics';
 import { QueueManager } from './QueueManager';
 
+import { closeTokenAnalysisWorkers } from './workers/tokenAnalysisWorker';
+import { closeSmartMoneyWorker } from './workers/smartMoneyWorker';
+import { closeRiskAnalysisWorker } from './workers/riskAnalysisWorker';
+import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
+import { closeAlertWorker } from './workers/alertWorker';
+
 async function startWorkers() {
   logger.info('Starting SolSwap Pulse AI Workers process...');
 
@@ -17,6 +23,18 @@ async function startWorkers() {
   // Handle graceful shutdown
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}. Shutting down workers...`);
+    
+    try {
+      await closeTokenAnalysisWorkers();
+      await closeSmartMoneyWorker();
+      await closeRiskAnalysisWorker();
+      await closeAlphaScoreWorker();
+      await closeAlertWorker();
+      logger.info('All worker connections closed successfully.');
+    } catch (err: any) {
+      logger.error('Error closing workers during shutdown:', err.message);
+    }
+
     MetricsCollector.stopReporting();
     await QueueManager.closeAll();
     process.exit(0);

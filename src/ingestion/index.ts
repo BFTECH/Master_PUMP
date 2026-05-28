@@ -5,9 +5,11 @@ import { MetricsCollector } from '../shared/metrics';
 import { PumpPortalClient } from './PumpPortalClient';
 import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
+import IORedis from 'ioredis';
 
 let trackedWallets = new Set<string>();
 let refreshInterval: NodeJS.Timeout | null = null;
+let redisSubscriber: IORedis | null = null;
 
 async function loadTrackedWallets() {
   try {
@@ -41,6 +43,39 @@ async function startIngestion() {
 
   // 4. Initialize client
   const client = new PumpPortalClient();
+
+  // 5. Initialize Redis command subscriber
+  redisSubscriber = new IORedis(config.redisUrl);
+  redisSubscriber.on('error', (err) => logger.error('[INGESTION] Redis Command Subscriber error:', err));
+  
+  await redisSubscriber.subscribe('pulse:ingestion:commands');
+  redisSubscriber.on('message', async (channel, message) => {
+    if (channel === 'pulse:ingestion:commands') {
+      try {
+        const cmd = JSON.parse(message);
+        logger.info(`[INGESTION] Received Redis command: ${message}`);
+        
+        switch (cmd.command) {
+          case 'subscribe_token':
+            client.subscribeToken(cmd.mint);
+            break;
+          case 'unsubscribe_token':
+            client.unsubscribeToken(cmd.mint);
+            break;
+          case 'subscribe_account':
+            client.subscribeAccount(cmd.wallet);
+            break;
+          case 'unsubscribe_account':
+            client.unsubscribeAccount(cmd.wallet);
+            break;
+          default:
+            logger.warn(`[INGESTION] Unknown Redis command received: ${cmd.command}`);
+        }
+      } catch (err: any) {
+        logger.error(`[INGESTION] Failed to process Redis command message:`, err.message);
+      }
+    }
+  });
 
   // Register Event Handlers
   client.on('NEW_TOKEN', async (event) => {
@@ -90,6 +125,13 @@ async function startIngestion() {
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}. Shutting down Ingestion Service...`);
     if (refreshInterval) clearInterval(refreshInterval);
+    if (redisSubscriber) {
+      try {
+        await redisSubscriber.quit();
+      } catch (err: any) {
+        logger.error('[INGESTION] Error closing Redis command subscriber:', err.message);
+      }
+    }
     MetricsCollector.stopReporting();
     client.disconnect();
     

@@ -1,0 +1,79 @@
+import { Worker } from 'bullmq';
+import { Telegram } from 'telegraf';
+import { QueueManager } from '../QueueManager';
+import { QUEUE_NAMES } from '../queues';
+import Alert from '../../models/Alert';
+import { AlertFormatter } from '../../bot/alerts/alertFormatter';
+import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
+import { getSystemConfig } from '../../models/SystemConfig';
+
+let telegramClient: Telegram | null = null;
+try {
+  if (config.telegramToken) {
+    telegramClient = new Telegram(config.telegramToken);
+    logger.info('Telegram client initialized for Alert Worker.');
+  } else {
+    logger.warn('TELEGRAM_TOKEN is missing in config. Alerts will not be sent to Telegram.');
+  }
+} catch (error: any) {
+  logger.error('Failed to initialize Telegram client in Alert Worker:', error.message);
+}
+
+export const alertWorker = new Worker(
+  QUEUE_NAMES.ALERTS,
+  async (job) => {
+    logger.debug(`[alertWorker] Processing job ${job.id} - alert: ${job.data.alertId}`);
+    try {
+      const alertId = job.data.alertId;
+      const alert = await Alert.findById(alertId);
+      if (!alert) {
+        logger.warn(`[alertWorker] Alert document not found: ${alertId}`);
+        return;
+      }
+
+      // Format Bloomberg style HTML message
+      const formattedMessage = await AlertFormatter.format(alert);
+      if (!formattedMessage) {
+        logger.warn(`[alertWorker] Failed to format message for alert: ${alertId}`);
+        return;
+      }
+
+      // Load channel configuration
+      const sysConfig = await getSystemConfig();
+      const channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
+
+      if (!channelId) {
+        logger.warn(`[alertWorker] No Telegram channel ID configured for alerts. Skipping send.`);
+        return;
+      }
+
+      if (telegramClient) {
+        logger.info(`[alertWorker] Sending Telegram alert for ${alert.tokenMint} to channel ${channelId}`);
+        const tgMsg = await telegramClient.sendMessage(channelId, formattedMessage, {
+          parse_mode: 'HTML',
+          disable_web_page_preview: true
+        });
+
+        // Update alert document
+        alert.telegramSent = true;
+        alert.telegramMessageId = tgMsg.message_id;
+        await alert.save();
+      } else {
+        logger.warn(`[alertWorker] Telegram client unavailable. Alert printed to logs: \n${formattedMessage}`);
+      }
+    } catch (error: any) {
+      logger.error(`[alertWorker] Error sending alert in job ${job.id}:`, error.message);
+      throw error;
+    }
+  },
+  {
+    connection: QueueManager.getRedisConnection() as any,
+    concurrency: 2, // Low concurrency is sufficient for alerts and respects Telegram rate limits
+  }
+);
+
+logger.info('Initialized Telegram Alert Worker.');
+export async function closeAlertWorker() {
+  await alertWorker.close();
+}
