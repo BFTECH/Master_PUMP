@@ -13,14 +13,6 @@ import { renderTrendingMenu } from './menus/trendingMenu';
 import { renderWatchlistMenu } from './menus/watchlistMenu';
 import Token from '../models/Token';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
-import {
-  newTokensQueue,
-  tokenTradesQueue,
-  accountTradesQueue,
-  riskAnalysisQueue,
-  alphaScoringQueue,
-  alertsQueue
-} from '../queue/queues';
 import { MetricsCollector } from '../shared/metrics';
 
 if (!config.telegramToken) {
@@ -218,23 +210,36 @@ bot.action('watchlist:add_prompt', async (ctx) => {
 // Callback route: System Health status page
 bot.action('menu:system', async (ctx) => {
   const snapshot = MetricsCollector.getSnapshot();
-  
-  // Query queue job sizes
-  const [
-    newTokensCount,
-    tokenTradesCount,
-    accountTradesCount,
-    riskCount,
-    alphaCount,
-    alertsCount
-  ] = await Promise.all([
-    newTokensQueue.getWaitingCount(),
-    tokenTradesQueue.getWaitingCount(),
-    accountTradesQueue.getWaitingCount(),
-    riskAnalysisQueue.getWaitingCount(),
-    alphaScoringQueue.getWaitingCount(),
-    alertsQueue.getWaitingCount()
-  ]);
+
+  // Lazy-load queues to avoid crashing bot on startup if Redis is not ready
+  let queueStats = 'N/A (Redis no disponible)';
+  try {
+    const {
+      newTokensQueue,
+      tokenTradesQueue,
+      accountTradesQueue,
+      riskAnalysisQueue,
+      alphaScoringQueue,
+      alertsQueue
+    } = await import('../queue/queues');
+    const counts = await Promise.all([
+      newTokensQueue.getWaitingCount(),
+      tokenTradesQueue.getWaitingCount(),
+      accountTradesQueue.getWaitingCount(),
+      riskAnalysisQueue.getWaitingCount(),
+      alphaScoringQueue.getWaitingCount(),
+      alertsQueue.getWaitingCount()
+    ]);
+    queueStats =
+      `- pulse-new-tokens: ${counts[0]} jobs\n` +
+      `- pulse-token-trades: ${counts[1]} jobs\n` +
+      `- pulse-account-trades: ${counts[2]} jobs\n` +
+      `- pulse-risk-analysis: ${counts[3]} jobs\n` +
+      `- pulse-alpha-scoring: ${counts[4]} jobs\n` +
+      `- pulse-alerts: ${counts[5]} jobs`;
+  } catch (e) {
+    // Redis might not be available — non-fatal for the bot
+  }
 
   const healthText = `
 🩺 <b>ESTADO DEL SISTEMA PULSE AI</b>
@@ -246,12 +251,7 @@ bot.action('menu:system', async (ctx) => {
 - Errores registrados: ${JSON.stringify(snapshot.errorsByModule)}
 
 <b>Backlog de Colas (BullMQ):</b>
-- pulse:new-tokens: ${newTokensCount} jobs
-- pulse:token-trades: ${tokenTradesCount} jobs
-- pulse:account-trades: ${accountTradesCount} jobs
-- pulse:risk-analysis: ${riskCount} jobs
-- pulse:alpha-scoring: ${alphaCount} jobs
-- pulse:alerts: ${alertsCount} jobs
+${queueStats}
 
 <i>Pulse AI Terminal operando con normalidad.</i>
   `;

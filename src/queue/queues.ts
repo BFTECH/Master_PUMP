@@ -2,12 +2,12 @@ import { QueueManager } from './QueueManager';
 
 // Define names
 export const QUEUE_NAMES = {
-  NEW_TOKENS: 'pulse:new-tokens',
-  TOKEN_TRADES: 'pulse:token-trades',
-  ACCOUNT_TRADES: 'pulse:account-trades',
-  RISK_ANALYSIS: 'pulse:risk-analysis',
-  ALPHA_SCORING: 'pulse:alpha-scoring',
-  ALERTS: 'pulse:alerts',
+  NEW_TOKENS: 'pulse-new-tokens',
+  TOKEN_TRADES: 'pulse-token-trades',
+  ACCOUNT_TRADES: 'pulse-account-trades',
+  RISK_ANALYSIS: 'pulse-risk-analysis',
+  ALPHA_SCORING: 'pulse-alpha-scoring',
+  ALERTS: 'pulse-alerts',
 };
 
 // Export Queues
