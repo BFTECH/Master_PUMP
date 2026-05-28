@@ -44,4 +44,6 @@ jobs:
           script: |
             cd /var/www/master_pump
             npm install --production
-            pm2 restart ecosystem.config.js --env production || pm2 start ecosystem.config.js --env production
+            pm2 stop tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy || true
+            pm2 delete tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy || true
+            pm2 start ecosystem.config.js --env production
