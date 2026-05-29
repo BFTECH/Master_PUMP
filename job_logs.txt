@@ -1,0 +1,365 @@
+﻿2026-05-29T16:44:14.6411742Z Current runner version: '2.334.0'
+2026-05-29T16:44:14.6454270Z ##[group]Runner Image Provisioner
+2026-05-29T16:44:14.6456822Z Hosted Compute Agent
+2026-05-29T16:44:14.6458742Z Version: 20260520.533
+2026-05-29T16:44:14.6460699Z Commit: 189110e25284a9812c124fd27b339e2fb4f2f9db
+2026-05-29T16:44:14.6462891Z Build Date: 2026-05-20T17:44:04Z
+2026-05-29T16:44:14.6464847Z Worker ID: {f5129de4-1467-42a0-ab6f-b1ea7f668f03}
+2026-05-29T16:44:14.6467459Z Azure Region: centralus
+2026-05-29T16:44:14.6469309Z ##[endgroup]
+2026-05-29T16:44:14.6472423Z ##[group]Operating System
+2026-05-29T16:44:14.6474555Z Ubuntu
+2026-05-29T16:44:14.6476582Z 24.04.4
+2026-05-29T16:44:14.6478365Z LTS
+2026-05-29T16:44:14.6480017Z ##[endgroup]
+2026-05-29T16:44:14.6481836Z ##[group]Runner Image
+2026-05-29T16:44:14.6483726Z Image: ubuntu-24.04
+2026-05-29T16:44:14.6485701Z Version: 20260525.161.1
+2026-05-29T16:44:14.6489340Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20260525.161/images/ubuntu/Ubuntu2404-Readme.md
+2026-05-29T16:44:14.6493188Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20260525.161
+2026-05-29T16:44:14.6495660Z ##[endgroup]
+2026-05-29T16:44:14.6499521Z ##[group]GITHUB_TOKEN Permissions
+2026-05-29T16:44:14.6503250Z Contents: read
+2026-05-29T16:44:14.6505067Z Metadata: read
+2026-05-29T16:44:14.6507196Z Packages: read
+2026-05-29T16:44:14.6509187Z ##[endgroup]
+2026-05-29T16:44:14.6513176Z Secret source: Actions
+2026-05-29T16:44:14.6515388Z Prepare workflow directory
+2026-05-29T16:44:14.7011104Z Prepare all required actions
+2026-05-29T16:44:14.7067241Z Getting action download info
+2026-05-29T16:44:15.3433224Z Download action repository 'actions/checkout@v4' (SHA:34e114876b0b11c390a56381ad16ebd13914f8d5)
+2026-05-29T16:44:15.4777257Z Download action repository 'actions/setup-node@v4' (SHA:49933ea5288caeca8642d1e84afbd3f7d6820020)
+2026-05-29T16:44:15.5752320Z Download action repository 'appleboy/scp-action@v0.1.7' (SHA:917f8b81dfc1ccd331fef9e2d61bdc6c8be94634)
+2026-05-29T16:44:15.7911399Z Download action repository 'appleboy/ssh-action@v1.0.3' (SHA:029f5b4aeeeb58fdfe1410a5d17f967dacf36262)
+2026-05-29T16:44:16.1971058Z Complete job name: build-and-deploy
+2026-05-29T16:44:16.2541251Z ##[group]Build container for action use: '/home/runner/work/_actions/appleboy/scp-action/v0.1.7/Dockerfile'.
+2026-05-29T16:44:16.2585455Z ##[command]/usr/bin/docker build -t 249cd6:1cfad28eb6fe4e129896a8bd929d76e5 -f "/home/runner/work/_actions/appleboy/scp-action/v0.1.7/Dockerfile" "/home/runner/work/_actions/appleboy/scp-action/v0.1.7"
+2026-05-29T16:44:16.7988428Z #0 building with "default" instance using docker driver
+2026-05-29T16:44:16.8108284Z 
+2026-05-29T16:44:16.8109858Z #1 [internal] load build definition from Dockerfile
+2026-05-29T16:44:16.8112708Z #1 transferring dockerfile: 150B 0.0s done
+2026-05-29T16:44:16.8115747Z #1 DONE 0.0s
+2026-05-29T16:44:16.8117271Z 
+2026-05-29T16:44:16.8118971Z #2 [internal] load metadata for ghcr.io/appleboy/drone-scp:1.6.14
+2026-05-29T16:44:17.2666836Z #2 DONE 0.6s
+2026-05-29T16:44:17.4550771Z 
+2026-05-29T16:44:17.4551484Z #3 [internal] load .dockerignore
+2026-05-29T16:44:17.4552555Z #3 transferring context: 2B done
+2026-05-29T16:44:17.4553579Z #3 DONE 0.0s
+2026-05-29T16:44:17.4554062Z 
+2026-05-29T16:44:17.4554642Z #4 [internal] load build context
+2026-05-29T16:44:17.4555212Z #4 transferring context: 187B done
+2026-05-29T16:44:17.4555810Z #4 DONE 0.0s
+2026-05-29T16:44:17.4556083Z 
+2026-05-29T16:44:17.4556964Z #5 [1/2] FROM ghcr.io/appleboy/drone-scp:1.6.14@sha256:0e0597678b948b0aa09888c66ac75af904cce81baf6af955208527d259c61818
+2026-05-29T16:44:17.4558134Z #5 resolve ghcr.io/appleboy/drone-scp:1.6.14@sha256:0e0597678b948b0aa09888c66ac75af904cce81baf6af955208527d259c61818 done
+2026-05-29T16:44:17.4559183Z #5 sha256:0e0597678b948b0aa09888c66ac75af904cce81baf6af955208527d259c61818 2.38kB / 2.38kB done
+2026-05-29T16:44:17.4560107Z #5 sha256:b49e06fc857838320ee2682058d609a527fd05056650f6f6387b8a320d25aed5 1.24kB / 1.24kB done
+2026-05-29T16:44:17.4561025Z #5 sha256:6e1933d0a1a550dee7c2be05d0c681372d8661e12dec2bd66f028fd3f2e1eccb 3.65kB / 3.65kB done
+2026-05-29T16:44:17.4562300Z #5 sha256:1207c741d8c9b028d98c4006013f9de959da3c55f85b91ed5e4583438a0112ca 0B / 3.38MB 0.1s
+2026-05-29T16:44:17.4563244Z #5 sha256:57fce42a8fe3138af514e9b1be611ec437fe87def8a6946cad1d6b7608188ce2 0B / 284.84kB 0.1s
+2026-05-29T16:44:17.4564166Z #5 sha256:a7e706a435c2a53ff172ba5b50e2a06c2eaf63d2f764bdaabcca52d378beeb35 0B / 1.20kB 0.1s
+2026-05-29T16:44:17.5390049Z #5 sha256:57fce42a8fe3138af514e9b1be611ec437fe87def8a6946cad1d6b7608188ce2 284.84kB / 284.84kB 0.1s done
+2026-05-29T16:44:17.5396433Z #5 sha256:a7e706a435c2a53ff172ba5b50e2a06c2eaf63d2f764bdaabcca52d378beeb35 1.20kB / 1.20kB 0.2s done
+2026-05-29T16:44:17.5399328Z #5 sha256:c5ff66ca7e6bad6eb2c1b483c6c580ef147d04552f3bba4b13ac1b05cf474013 0B / 125B 0.2s
+2026-05-29T16:44:17.5402128Z #5 sha256:103b78775db928290fb85c370d3e47361a507a82b3b7c69c628783e018a9ffb8 0B / 2.49MB 0.2s
+2026-05-29T16:44:17.5403954Z #5 extracting sha256:1207c741d8c9b028d98c4006013f9de959da3c55f85b91ed5e4583438a0112ca
+2026-05-29T16:44:17.6835985Z #5 sha256:1207c741d8c9b028d98c4006013f9de959da3c55f85b91ed5e4583438a0112ca 3.38MB / 3.38MB 0.3s done
+2026-05-29T16:44:17.6839699Z #5 sha256:c5ff66ca7e6bad6eb2c1b483c6c580ef147d04552f3bba4b13ac1b05cf474013 125B / 125B 0.2s done
+2026-05-29T16:44:17.6845994Z #5 extracting sha256:1207c741d8c9b028d98c4006013f9de959da3c55f85b91ed5e4583438a0112ca 0.1s done
+2026-05-29T16:44:17.6848094Z #5 extracting sha256:57fce42a8fe3138af514e9b1be611ec437fe87def8a6946cad1d6b7608188ce2
+2026-05-29T16:44:17.8872588Z #5 sha256:103b78775db928290fb85c370d3e47361a507a82b3b7c69c628783e018a9ffb8 2.49MB / 2.49MB 0.4s done
+2026-05-29T16:44:17.8875195Z #5 extracting sha256:57fce42a8fe3138af514e9b1be611ec437fe87def8a6946cad1d6b7608188ce2 0.1s done
+2026-05-29T16:44:20.2900311Z #5 extracting sha256:a7e706a435c2a53ff172ba5b50e2a06c2eaf63d2f764bdaabcca52d378beeb35
+2026-05-29T16:44:20.3970613Z #5 extracting sha256:a7e706a435c2a53ff172ba5b50e2a06c2eaf63d2f764bdaabcca52d378beeb35 done
+2026-05-29T16:44:20.3973655Z #5 extracting sha256:c5ff66ca7e6bad6eb2c1b483c6c580ef147d04552f3bba4b13ac1b05cf474013 done
+2026-05-29T16:44:20.3977890Z #5 extracting sha256:103b78775db928290fb85c370d3e47361a507a82b3b7c69c628783e018a9ffb8 0.0s done
+2026-05-29T16:44:20.3984150Z #5 DONE 3.1s
+2026-05-29T16:44:20.3984918Z 
+2026-05-29T16:44:20.3985520Z #6 [2/2] COPY entrypoint.sh /bin/entrypoint.sh
+2026-05-29T16:44:20.3987013Z #6 DONE 0.0s
+2026-05-29T16:44:20.5505316Z 
+2026-05-29T16:44:20.5506106Z #7 exporting to image
+2026-05-29T16:44:20.5507030Z #7 exporting layers
+2026-05-29T16:44:21.0040639Z #7 exporting layers 0.6s done
+2026-05-29T16:44:21.0213462Z #7 writing image sha256:73ec2d5fa966385782e60ffd2d645bbd74fe560c712ff06bee921641105a6f2a done
+2026-05-29T16:44:21.0218534Z #7 naming to docker.io/library/249cd6:1cfad28eb6fe4e129896a8bd929d76e5 done
+2026-05-29T16:44:21.0220088Z #7 DONE 0.6s
+2026-05-29T16:44:21.0449171Z ##[endgroup]
+2026-05-29T16:44:21.0485934Z ##[group]Build container for action use: '/home/runner/work/_actions/appleboy/ssh-action/v1.0.3/Dockerfile'.
+2026-05-29T16:44:21.0488584Z ##[command]/usr/bin/docker build -t 249cd6:8abe4a54ab094***6a704f53939c67727 -f "/home/runner/work/_actions/appleboy/ssh-action/v1.0.3/Dockerfile" "/home/runner/work/_actions/appleboy/ssh-action/v1.0.3"
+2026-05-29T16:44:21.3419696Z #0 building with "default" instance using docker driver
+2026-05-29T16:44:21.3420255Z 
+2026-05-29T16:44:21.3420840Z #1 [internal] load build definition from Dockerfile
+2026-05-29T16:44:21.3421522Z #1 transferring dockerfile: 149B done
+2026-05-29T16:44:21.3422144Z #1 DONE 0.0s
+2026-05-29T16:44:21.3422530Z 
+2026-05-29T16:44:21.3423049Z #2 [internal] load metadata for ghcr.io/appleboy/drone-ssh:1.7.3
+2026-05-29T16:44:21.7998339Z #2 DONE 0.6s
+2026-05-29T16:44:21.9164750Z 
+2026-05-29T16:44:21.9175307Z #3 [internal] load .dockerignore
+2026-05-29T16:44:21.9176733Z #3 transferring context: 2B done
+2026-05-29T16:44:21.9177996Z #3 DONE 0.0s
+2026-05-29T16:44:21.9179170Z 
+2026-05-29T16:44:21.9179755Z #4 [internal] load build context
+2026-05-29T16:44:21.9181777Z #4 transferring context: 108B done
+2026-05-29T16:44:21.9182928Z #4 DONE 0.0s
+2026-05-29T16:44:21.9183969Z 
+2026-05-29T16:44:21.9184969Z #5 [1/2] FROM ghcr.io/appleboy/drone-ssh:1.7.3@sha256:179cbd253771007f2ebcaf7a3860afe059207351de1f3378efafac93bd310158
+2026-05-29T16:44:21.9187863Z #5 resolve ghcr.io/appleboy/drone-ssh:1.7.3@sha256:179cbd253771007f2ebcaf7a3860afe059207351de1f3378efafac93bd310158 done
+2026-05-29T16:44:21.9189917Z #5 sha256:1a52f94820e830bc9734623deb03bbafa6a248fba19cdc2e5605c70d90d91441 1.24kB / 1.24kB done
+2026-05-29T16:44:21.9192733Z #5 sha256:c4781b8d012b16b6c7468dc9104fad0a63f2a8815b2af8b7176bb544253ea8c7 3.86kB / 3.86kB done
+2026-05-29T16:44:21.9194514Z #5 sha256:654aaee5654be60f81172539ecd74485cf8bbe2e9137bab0d429862c31c676f6 0B / 284.83kB 0.1s
+2026-05-29T16:44:21.9197133Z #5 sha256:7e20f48a19643465f486f59127b8f4e0f4114bedc8bd5260fb4f92d5fda95f1c 0B / 1.20kB 0.1s
+2026-05-29T16:44:21.9199041Z #5 sha256:066e5b821e26d8313055e0314c056e6c297847bcf963e5df10e7aa03107f***46 0B / 125B 0.1s
+2026-05-29T16:44:21.9201177Z #5 sha256:179cbd253771007f2ebcaf7a3860afe059207351de1f3378efafac93bd310158 2.38kB / 2.38kB done
+2026-05-29T16:44:22.0445369Z #5 sha256:654aaee5654be60f81172539ecd74485cf8bbe2e9137bab0d429862c31c676f6 284.83kB / 284.83kB 0.1s done
+2026-05-29T16:44:22.0451841Z #5 sha256:7e20f48a19643465f486f59127b8f4e0f4114bedc8bd5260fb4f92d5fda95f1c 1.20kB / 1.20kB 0.1s done
+2026-05-29T16:44:22.0457506Z #5 sha256:066e5b821e26d8313055e0314c056e6c297847bcf963e5df10e7aa03107f***46 125B / 125B 0.2s done
+2026-05-29T16:44:22.0461015Z #5 extracting sha256:654aaee5654be60f81172539ecd74485cf8bbe2e9137bab0d429862c31c676f6 0.1s done
+2026-05-29T16:44:22.0462419Z #5 sha256:47353a6f9201a145b687290e5ae0278ac269faf4bb61bee3e9246c37a8d74277 0B / 2.44MB 0.2s
+2026-05-29T16:44:22.0463732Z #5 extracting sha256:7e20f48a19643465f486f59127b8f4e0f4114bedc8bd5260fb4f92d5fda95f1c
+2026-05-29T16:44:22.1549136Z #5 sha256:47353a6f9201a145b687290e5ae0278ac269faf4bb61bee3e9246c37a8d74277 1.05MB / 2.44MB 0.3s
+2026-05-29T16:44:22.1552516Z #5 extracting sha256:7e20f48a19643465f486f59127b8f4e0f4114bedc8bd5260fb4f92d5fda95f1c done
+2026-05-29T16:44:22.1556015Z #5 extracting sha256:066e5b821e26d8313055e0314c056e6c297847bcf963e5df10e7aa03107f***46 done
+2026-05-29T16:44:22.1562957Z #5 extracting sha256:47353a6f9201a145b687290e5ae0278ac269faf4bb61bee3e9246c37a8d74277
+2026-05-29T16:44:22.3731495Z #5 sha256:47353a6f9201a145b687290e5ae0278ac269faf4bb61bee3e9246c37a8d74277 2.44MB / 2.44MB 0.3s done
+2026-05-29T16:44:22.3732836Z #5 extracting sha256:47353a6f9201a145b687290e5ae0278ac269faf4bb61bee3e9246c37a8d74277 0.0s done
+2026-05-29T16:44:22.3733710Z #5 DONE 0.4s
+2026-05-29T16:44:22.3734375Z 
+2026-05-29T16:44:22.3734872Z #6 [2/2] COPY entrypoint.sh /bin/entrypoint.sh
+2026-05-29T16:44:22.3736083Z #6 DONE 0.0s
+2026-05-29T16:44:22.3736632Z 
+2026-05-29T16:44:22.3737021Z #7 exporting to image
+2026-05-29T16:44:22.3737703Z #7 exporting layers
+2026-05-29T16:44:23.0045569Z #7 exporting layers 0.8s done
+2026-05-29T16:44:23.0304583Z #7 writing image sha256:1d5da0dfb41a4a0e5e399bf886edaab7b16c489f37569fb5f80bb9609f68a845 done
+2026-05-29T16:44:23.0306404Z #7 naming to docker.io/library/249cd6:8abe4a54ab094***6a704f53939c67727 done
+2026-05-29T16:44:23.0307400Z #7 DONE 0.8s
+2026-05-29T16:44:23.0347531Z ##[endgroup]
+2026-05-29T16:44:23.0660253Z ##[group]Run actions/checkout@v4
+2026-05-29T16:44:23.0660949Z with:
+2026-05-29T16:44:23.0661359Z   repository: BFTECH/Master_PUMP
+2026-05-29T16:44:23.0664391Z   token: ***
+2026-05-29T16:44:23.0664792Z   ssh-strict: true
+2026-05-29T16:44:23.0665199Z   ssh-user: git
+2026-05-29T16:44:23.0665614Z   persist-credentials: true
+2026-05-29T16:44:23.0666044Z   clean: true
+2026-05-29T16:44:23.0666837Z   sparse-checkout-cone-mode: true
+2026-05-29T16:44:23.0667288Z   fetch-depth: 1
+2026-05-29T16:44:23.0667685Z   fetch-tags: false
+2026-05-29T16:44:23.0668086Z   show-progress: true
+2026-05-29T16:44:23.0668503Z   lfs: false
+2026-05-29T16:44:23.0668898Z   submodules: false
+2026-05-29T16:44:23.0669295Z   set-safe-directory: true
+2026-05-29T16:44:23.0670258Z ##[endgroup]
+2026-05-29T16:44:23.1870995Z Syncing repository: BFTECH/Master_PUMP
+2026-05-29T16:44:23.1874333Z ##[group]Getting Git version info
+2026-05-29T16:44:23.1887530Z Working directory is '/home/runner/work/Master_PUMP/Master_PUMP'
+2026-05-29T16:44:23.1897059Z [command]/usr/bin/git version
+2026-05-29T16:44:23.1897837Z git version 2.54.0
+2026-05-29T16:44:23.1926336Z ##[endgroup]
+2026-05-29T16:44:23.1957981Z Temporarily overriding HOME='/home/runner/work/_temp/444686f4-a992-4ad7-a3ff-77351708a41c' before making global git config changes
+2026-05-29T16:44:23.1959951Z Adding repository directory to the temporary git global config as a safe directory
+2026-05-29T16:44:23.1963273Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Master_PUMP/Master_PUMP
+2026-05-29T16:44:23.2003937Z Deleting the contents of '/home/runner/work/Master_PUMP/Master_PUMP'
+2026-05-29T16:44:23.2009152Z ##[group]Initializing the repository
+2026-05-29T16:44:23.2013982Z [command]/usr/bin/git init /home/runner/work/Master_PUMP/Master_PUMP
+2026-05-29T16:44:23.2090765Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-05-29T16:44:23.2096653Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-05-29T16:44:23.2098578Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-05-29T16:44:23.2099991Z hint: call:
+2026-05-29T16:44:23.2101283Z hint:
+2026-05-29T16:44:23.2102423Z hint: 	git config --global init.defaultBranch <name>
+2026-05-29T16:44:23.2103754Z hint:
+2026-05-29T16:44:23.2104752Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-05-29T16:44:23.2106805Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-05-29T16:44:23.2108227Z hint:
+2026-05-29T16:44:23.2109458Z hint: 	git branch -m <name>
+2026-05-29T16:44:23.2110509Z hint:
+2026-05-29T16:44:23.2111901Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-05-29T16:44:23.2113497Z Initialized empty Git repository in /home/runner/work/Master_PUMP/Master_PUMP/.git/
+2026-05-29T16:44:23.2119695Z [command]/usr/bin/git remote add origin https://github.com/BFTECH/Master_PUMP
+2026-05-29T16:44:23.2165028Z ##[endgroup]
+2026-05-29T16:44:23.2166074Z ##[group]Disabling automatic garbage collection
+2026-05-29T16:44:23.2167425Z [command]/usr/bin/git config --local gc.auto 0
+2026-05-29T16:44:23.2200474Z ##[endgroup]
+2026-05-29T16:44:23.2201447Z ##[group]Setting up auth
+2026-05-29T16:44:23.2202307Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-05-29T16:44:23.2238564Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-05-29T16:44:23.2559136Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-05-29T16:44:23.2590779Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-05-29T16:44:23.2835118Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-05-29T16:44:23.2876557Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-05-29T16:44:23.3130009Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-05-29T16:44:23.3167489Z ##[endgroup]
+2026-05-29T16:44:23.3168526Z ##[group]Fetching the repository
+2026-05-29T16:44:23.3174292Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +f251b24132e73a6fd925881ca0fec7f14027e966:refs/remotes/origin/main
+2026-05-29T16:44:23.7314998Z From https://github.com/BFTECH/Master_PUMP
+2026-05-29T16:44:23.7342374Z  * [new ref]         f251b24132e73a6fd925881ca0fec7f14027e966 -> origin/main
+2026-05-29T16:44:23.7428203Z ##[endgroup]
+2026-05-29T16:44:23.7438245Z ##[group]Determining the checkout info
+2026-05-29T16:44:23.7439482Z ##[endgroup]
+2026-05-29T16:44:23.7440505Z [command]/usr/bin/git sparse-checkout disable
+2026-05-29T16:44:23.7444300Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-05-29T16:44:23.7533220Z ##[group]Checking out the ref
+2026-05-29T16:44:23.7547322Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-05-29T16:44:23.7687346Z Switched to a new branch 'main'
+2026-05-29T16:44:23.7699760Z branch 'main' set up to track 'origin/main'.
+2026-05-29T16:44:23.7728171Z ##[endgroup]
+2026-05-29T16:44:23.7786763Z [command]/usr/bin/git log -1 --format=%H
+2026-05-29T16:44:23.7793419Z f251b24132e73a6fd925881ca0fec7f14027e966
+2026-05-29T16:44:23.8031692Z ##[group]Run actions/setup-node@v4
+2026-05-29T16:44:23.8032153Z with:
+2026-05-29T16:44:23.8032531Z   node-version: 20
+2026-05-29T16:44:23.8032942Z   cache: npm
+2026-05-29T16:44:23.8033321Z   always-auth: false
+2026-05-29T16:44:23.8033728Z   check-latest: false
+2026-05-29T16:44:23.8036771Z   token: ***
+2026-05-29T16:44:23.8037157Z ##[endgroup]
+2026-05-29T16:44:23.9838135Z Attempting to download 20...
+2026-05-29T16:44:24.6794281Z Acquiring 20.20.2 - x64 from https://github.com/actions/node-versions/releases/download/20.20.2-23521894959/node-20.20.2-linux-x64.tar.gz
+2026-05-29T16:44:25.2898834Z Extracting ...
+2026-05-29T16:44:25.3020530Z [command]/usr/bin/tar xz --strip 1 --warning=no-unknown-keyword --overwrite -C /home/runner/work/_temp/71d12319-57c4-4a0f-a3ac-3602a76dd09a -f /home/runner/work/_temp/04ef9ca8-18ac-4c31-8002-65a733254df4
+2026-05-29T16:44:26.4952620Z Adding to the cache ...
+2026-05-29T16:44:28.4736037Z ##[group]Environment details
+2026-05-29T16:44:28.7390957Z node: v20.20.2
+2026-05-29T16:44:28.7392208Z npm: 10.8.2
+2026-05-29T16:44:28.7394973Z yarn: 1.***.***
+2026-05-29T16:44:28.7396010Z ##[endgroup]
+2026-05-29T16:44:28.7409882Z [command]/opt/hostedtoolcache/node/20.20.2/x64/bin/npm config get cache
+2026-05-29T16:44:28.8493941Z /home/runner/.npm
+2026-05-29T16:44:29.0128746Z Cache hit for: node-cache-Linux-x64-npm-79623cbabc90257a1e47f68b56de3635df8342bf5923bd48f77c9cd2150ffe03
+2026-05-29T16:44:29.9801234Z Received 17334152 of 17334152 (100.0%), 21.0 MBs/sec
+2026-05-29T16:44:29.9802446Z Cache Size: ~17 MB (17334152 B)
+2026-05-29T16:44:29.9990368Z [command]/usr/bin/tar -xf /home/runner/work/_temp/46b2ac6a-68cf-4245-a1d0-42f8d***cdf0c/cache.tzst -P -C /home/runner/work/Master_PUMP/Master_PUMP --use-compress-program unzstd
+2026-05-29T16:44:30.0777522Z Cache restored successfully
+2026-05-29T16:44:30.0797857Z Cache restored from key: node-cache-Linux-x64-npm-79623cbabc90257a1e47f68b56de3635df8342bf5923bd48f77c9cd2150ffe03
+2026-05-29T16:44:30.0982384Z ##[group]Run npm install
+2026-05-29T16:44:30.0982898Z [36;1mnpm install[0m
+2026-05-29T16:44:30.1019096Z shell: /usr/bin/bash -e {0}
+2026-05-29T16:44:30.1019561Z ##[endgroup]
+2026-05-29T16:44:31.9337599Z npm warn deprecated uuid@8.3.2: uuid@10 and below is no longer supported.  For ESM codebases, update to uuid@latest.  For CommonJS codebases, use uuid@11 (but be aware this version will likely be deprecated in 2028).
+2026-05-29T16:44:36.6197799Z 
+2026-05-29T16:44:36.6199302Z added 188 packages, and audited 189 packages in 6s
+2026-05-29T16:44:36.6216725Z 
+2026-05-29T16:44:36.6233423Z 15 packages are looking for funding
+2026-05-29T16:44:36.6240111Z   run `npm fund` for details
+2026-05-29T16:44:36.6645346Z 
+2026-05-29T16:44:36.6647280Z 8 vulnerabilities (5 moderate, 3 high)
+2026-05-29T16:44:36.6647796Z 
+2026-05-29T16:44:36.6657805Z To address all issues (including breaking changes), run:
+2026-05-29T16:44:36.6658626Z   npm audit fix --force
+2026-05-29T16:44:36.6658975Z 
+2026-05-29T16:44:36.6659404Z Run `npm audit` for details.
+2026-05-29T16:44:36.6885732Z ##[group]Run npm run build
+2026-05-29T16:44:36.6886546Z [36;1mnpm run build[0m
+2026-05-29T16:44:36.6917532Z shell: /usr/bin/bash -e {0}
+2026-05-29T16:44:36.6918234Z ##[endgroup]
+2026-05-29T16:44:36.8097905Z 
+2026-05-29T16:44:36.8098834Z > master-pump-bot@1.0.0 build
+2026-05-29T16:44:36.8101523Z > tsc
+2026-05-29T16:44:36.8101874Z 
+2026-05-29T16:44:43.5947204Z ##[group]Run appleboy/scp-action@v0.1.7
+2026-05-29T16:44:43.5947744Z with:
+2026-05-29T16:44:43.5948199Z   host: ***
+2026-05-29T16:44:43.5948601Z   username: ***
+2026-05-29T16:44:43.5949019Z   port: ***
+2026-05-29T16:44:43.5963398Z   key: ***
+2026-05-29T16:44:43.5963943Z   source: dist/,package.json,package-lock.json,ecosystem.config.js
+2026-05-29T16:44:43.5964542Z   target: /var/www/master_pump
+2026-05-29T16:44:43.5964989Z   strip_components: 0
+2026-05-29T16:44:43.5965403Z   timeout: 30s
+2026-05-29T16:44:43.5965788Z   command_timeout: 10m
+2026-05-29T16:44:43.5966309Z   use_insecure_cipher: false
+2026-05-29T16:44:43.5966741Z   rm: false
+2026-05-29T16:44:43.5967112Z   debug: false
+2026-05-29T16:44:43.5967496Z   overwrite: false
+2026-05-29T16:44:43.5967901Z   tar_dereference: false
+2026-05-29T16:44:43.5968327Z   tar_exec: tar
+2026-05-29T16:44:43.5968731Z   proxy_port: ***
+2026-05-29T16:44:43.5969129Z   proxy_timeout: 30s
+2026-05-29T16:44:43.5969584Z   proxy_use_insecure_cipher: false
+2026-05-29T16:44:43.5970041Z ##[endgroup]
+2026-05-29T16:44:43.6101087Z ##[command]/usr/bin/docker run --name cd61cfad28eb6fe4e129896a8bd929d76e5_6452ef --label 249cd6 --workdir /github/workspace --rm -e "INPUT_HOST" -e "INPUT_USERNAME" -e "INPUT_PORT" -e "INPUT_KEY" -e "INPUT_SOURCE" -e "INPUT_TARGET" -e "INPUT_STRIP_COMPONENTS" -e "INPUT_PASSWORD" -e "INPUT_TIMEOUT" -e "INPUT_COMMAND_TIMEOUT" -e "INPUT_KEY_PATH" -e "INPUT_PASSPHRASE" -e "INPUT_FINGERPRINT" -e "INPUT_USE_INSECURE_CIPHER" -e "INPUT_RM" -e "INPUT_DEBUG" -e "INPUT_OVERWRITE" -e "INPUT_TAR_DEREFERENCE" -e "INPUT_TAR_TMP_PATH" -e "INPUT_TAR_EXEC" -e "INPUT_PROXY_HOST" -e "INPUT_PROXY_PORT" -e "INPUT_PROXY_USERNAME" -e "INPUT_PROXY_PASSWORD" -e "INPUT_PROXY_PASSPHRASE" -e "INPUT_PROXY_TIMEOUT" -e "INPUT_PROXY_KEY" -e "INPUT_PROXY_KEY_PATH" -e "INPUT_PROXY_FINGERPRINT" -e "INPUT_PROXY_USE_INSECURE_CIPHER" -e "HOME" -e "GITHUB_JOB" -e "GITHUB_REF" -e "GITHUB_SHA" -e "GITHUB_REPOSITORY" -e "GITHUB_REPOSITORY_OWNER" -e "GITHUB_REPOSITORY_OWNER_ID" -e "GITHUB_RUN_ID" -e "GITHUB_RUN_NUMBER" -e "GITHUB_RETENTION_DAYS" -e "GITHUB_RUN_ATTEMPT" -e "GITHUB_ACTOR_ID" -e "GITHUB_ACTOR" -e "GITHUB_WORKFLOW" -e "GITHUB_HEAD_REF" -e "GITHUB_BASE_REF" -e "GITHUB_EVENT_NAME" -e "GITHUB_SERVER_URL" -e "GITHUB_API_URL" -e "GITHUB_GRAPHQL_URL" -e "GITHUB_REF_NAME" -e "GITHUB_REF_PROTECTED" -e "GITHUB_REF_TYPE" -e "GITHUB_WORKFLOW_REF" -e "GITHUB_WORKFLOW_SHA" -e "GITHUB_REPOSITORY_ID" -e "GITHUB_TRIGGERING_ACTOR" -e "GITHUB_WORKSPACE" -e "GITHUB_ACTION" -e "GITHUB_EVENT_PATH" -e "GITHUB_ACTION_REPOSITORY" -e "GITHUB_ACTION_REF" -e "GITHUB_PATH" -e "GITHUB_ENV" -e "GITHUB_STEP_SUMMARY" -e "GITHUB_STATE" -e "GITHUB_OUTPUT" -e "RUNNER_OS" -e "RUNNER_ARCH" -e "RUNNER_NAME" -e "RUNNER_ENVIRONMENT" -e "RUNNER_TOOL_CACHE" -e "RUNNER_TEMP" -e "RUNNER_WORKSPACE" -e "ACTIONS_RUNTIME_URL" -e "ACTIONS_RUNTIME_TOKEN" -e "ACTIONS_CACHE_URL" -e "ACTIONS_RESULTS_URL" -e "ACTIONS_ORCHESTRATION_ID" -e GITHUB_ACTIONS=true -e CI=true -v "/var/run/docker.sock":"/var/run/docker.sock" -v "/home/runner/work/_temp":"/github/runner_temp" -v "/home/runner/work/_temp/_github_home":"/github/home" -v "/home/runner/work/_temp/_github_workflow":"/github/workflow" -v "/home/runner/work/_temp/_runner_file_commands":"/github/file_commands" -v "/home/runner/work/Master_PUMP/Master_PUMP":"/github/workspace" 249cd6:1cfad28eb6fe4e129896a8bd929d76e5
+2026-05-29T16:44:45.7645982Z drone-scp version: v1.6.14
+2026-05-29T16:44:45.7656972Z tar all files into /tmp/qBWGFPqTXu.tar.gz
+2026-05-29T16:44:46.3471984Z remote server os type is unix
+2026-05-29T16:44:46.3473068Z scp file to server.
+2026-05-29T16:44:47.1957459Z create folder /var/www/master_pump
+2026-05-29T16:44:47.6018229Z untar file qBWGFPqTXu.tar.gz
+2026-05-29T16:44:48.0199382Z remove file qBWGFPqTXu.tar.gz
+2026-05-29T16:44:48.4284980Z ===================================================
+2026-05-29T16:44:48.4287095Z ✅ Successfully executed transfer data to all host
+2026-05-29T16:44:48.4287964Z ===================================================
+2026-05-29T16:44:48.5131951Z ##[group]Run appleboy/ssh-action@v1.0.3
+2026-05-29T16:44:48.5132666Z with:
+2026-05-29T16:44:48.5133231Z   host: ***
+2026-05-29T16:44:48.5133773Z   username: ***
+2026-05-29T16:44:48.5134349Z   port: ***
+2026-05-29T16:44:48.5159424Z   key: ***
+2026-05-29T16:44:48.5163120Z   script: cd /var/www/master_pump
+npm install --production
+pm2 stop tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy || true
+pm2 delete tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy || true
+pm2 start ecosystem.config.js --env production
+
+2026-05-29T16:44:48.5165556Z   timeout: 30s
+2026-05-29T16:44:48.5166335Z   command_timeout: 10m
+2026-05-29T16:44:48.5167087Z   proxy_port: ***
+2026-05-29T16:44:48.5167651Z   proxy_timeout: 30s
+2026-05-29T16:44:48.5168284Z ##[endgroup]
+2026-05-29T16:44:48.5232591Z ##[command]/usr/bin/docker run --name cd68abe4a54ab094***6a704f53939c67727_7fbc84 --label 249cd6 --workdir /github/workspace --rm -e "INPUT_HOST" -e "INPUT_USERNAME" -e "INPUT_PORT" -e "INPUT_KEY" -e "INPUT_SCRIPT" -e "INPUT_PASSPHRASE" -e "INPUT_PASSWORD" -e "INPUT_SYNC" -e "INPUT_USE_INSECURE_CIPHER" -e "INPUT_CIPHER" -e "INPUT_TIMEOUT" -e "INPUT_COMMAND_TIMEOUT" -e "INPUT_KEY_PATH" -e "INPUT_FINGERPRINT" -e "INPUT_PROXY_HOST" -e "INPUT_PROXY_PORT" -e "INPUT_PROXY_USERNAME" -e "INPUT_PROXY_PASSWORD" -e "INPUT_PROXY_PASSPHRASE" -e "INPUT_PROXY_TIMEOUT" -e "INPUT_PROXY_KEY" -e "INPUT_PROXY_KEY_PATH" -e "INPUT_PROXY_FINGERPRINT" -e "INPUT_PROXY_CIPHER" -e "INPUT_PROXY_USE_INSECURE_CIPHER" -e "INPUT_SCRIPT_STOP" -e "INPUT_ENVS" -e "INPUT_ENVS_FORMAT" -e "INPUT_DEBUG" -e "INPUT_ALLENVS" -e "INPUT_REQUEST_PTY" -e "HOME" -e "GITHUB_JOB" -e "GITHUB_REF" -e "GITHUB_SHA" -e "GITHUB_REPOSITORY" -e "GITHUB_REPOSITORY_OWNER" -e "GITHUB_REPOSITORY_OWNER_ID" -e "GITHUB_RUN_ID" -e "GITHUB_RUN_NUMBER" -e "GITHUB_RETENTION_DAYS" -e "GITHUB_RUN_ATTEMPT" -e "GITHUB_ACTOR_ID" -e "GITHUB_ACTOR" -e "GITHUB_WORKFLOW" -e "GITHUB_HEAD_REF" -e "GITHUB_BASE_REF" -e "GITHUB_EVENT_NAME" -e "GITHUB_SERVER_URL" -e "GITHUB_API_URL" -e "GITHUB_GRAPHQL_URL" -e "GITHUB_REF_NAME" -e "GITHUB_REF_PROTECTED" -e "GITHUB_REF_TYPE" -e "GITHUB_WORKFLOW_REF" -e "GITHUB_WORKFLOW_SHA" -e "GITHUB_REPOSITORY_ID" -e "GITHUB_TRIGGERING_ACTOR" -e "GITHUB_WORKSPACE" -e "GITHUB_ACTION" -e "GITHUB_EVENT_PATH" -e "GITHUB_ACTION_REPOSITORY" -e "GITHUB_ACTION_REF" -e "GITHUB_PATH" -e "GITHUB_ENV" -e "GITHUB_STEP_SUMMARY" -e "GITHUB_STATE" -e "GITHUB_OUTPUT" -e "RUNNER_OS" -e "RUNNER_ARCH" -e "RUNNER_NAME" -e "RUNNER_ENVIRONMENT" -e "RUNNER_TOOL_CACHE" -e "RUNNER_TEMP" -e "RUNNER_WORKSPACE" -e "ACTIONS_RUNTIME_URL" -e "ACTIONS_RUNTIME_TOKEN" -e "ACTIONS_CACHE_URL" -e "ACTIONS_RESULTS_URL" -e "ACTIONS_ORCHESTRATION_ID" -e GITHUB_ACTIONS=true -e CI=true -v "/var/run/docker.sock":"/var/run/docker.sock" -v "/home/runner/work/_temp":"/github/runner_temp" -v "/home/runner/work/_temp/_github_home":"/github/home" -v "/home/runner/work/_temp/_github_workflow":"/github/workflow" -v "/home/runner/work/_temp/_runner_file_commands":"/github/file_commands" -v "/home/runner/work/Master_PUMP/Master_PUMP":"/github/workspace" 249cd6:8abe4a54ab094***6a704f53939c67727
+2026-05-29T16:44:48.6819808Z ======CMD======
+2026-05-29T16:44:48.6827455Z cd /var/www/master_pump
+2026-05-29T16:44:48.6828605Z npm install --production
+2026-05-29T16:44:48.6830222Z pm2 stop tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy || true
+2026-05-29T16:44:48.6833622Z pm2 delete tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy || true
+2026-05-29T16:44:48.6837370Z pm2 start ecosystem.config.js --env production
+2026-05-29T16:44:48.6838488Z 
+2026-05-29T16:44:48.6839031Z ======END======
+2026-05-29T16:44:49.2337513Z err: npm warn config production Use `--omit=dev` instead.
+2026-05-29T16:44:51.2309499Z out: up to date, audited 170 packages in 2s
+2026-05-29T16:44:51.2310352Z out: 15 packages are looking for funding
+2026-05-29T16:44:51.2311641Z out:   run `npm fund` for details
+2026-05-29T16:44:51.2821828Z out: 8 vulnerabilities (5 moderate, 3 high)
+2026-05-29T16:44:51.2822874Z out: To address all issues (including breaking changes), run:
+2026-05-29T16:44:51.2823751Z out:   npm audit fix --force
+2026-05-29T16:44:51.2824478Z out: Run `npm audit` for details.
+2026-05-29T16:44:51.9256002Z err: [PM2][ERROR] Process or Namespace tg-bot not found
+2026-05-29T16:44:52.1103532Z err: [PM2][ERROR] Process or Namespace tg-bot not found
+2026-05-29T16:44:52.5221087Z out: [PM2] Applying action restartProcessId on app [pulse-ingestion](ids: [ 13 ])
+2026-05-29T16:44:52.5234017Z out: [PM2] Applying action restartProcessId on app [pulse-workers](ids: [ 14 ])
+2026-05-29T16:44:52.8672701Z out: [PM2] [pulse-workers](14) ✓
+2026-05-29T16:44:52.8923564Z out: [PM2] [pulse-ingestion](13) ✓
+2026-05-29T16:44:52.9085316Z out: [PM2] Applying action restartProcessId on app [pulse-bot](ids: [ 15 ])
+2026-05-29T16:44:53.1432898Z out: [PM2] [pulse-bot](15) ✓
+2026-05-29T16:44:53.1605394Z out: ┌────┬────────────────────┬─────────────┬─────────┬─────────┬──────────┬────────┬──────┬───────────┬──────────┬──────────┬──────────┬──────────┐
+2026-05-29T16:44:53.1607712Z out: │ id │ name               │ namespace   │ version │ mode    │ pid      │ uptime │ ↺    │ status    │ cpu      │ mem      │ user     │ watching │
+2026-05-29T16:44:53.1609818Z out: ├────┼────────────────────┼─────────────┼─────────┼─────────┼──────────┼────────┼──────┼───────────┼──────────┼──────────┼──────────┼──────────┤
+2026-05-29T16:44:53.1611901Z out: │ 1  │ openqrmenu-serv    │ default     │ 0.1.0   │ fork    │ 185488   │ 7D     │ 7    │ online    │ 0%       │ 43.7mb   │ ***     │ disabled │
+2026-05-29T16:44:53.1613954Z out: │ 15 │ pulse-bot          │ default     │ 1.0.0   │ fork    │ 392898   │ 0s     │ 433  │ online    │ 0%       │ 17.5mb   │ ***     │ disabled │
+2026-05-29T16:44:53.1616044Z out: │ 13 │ pulse-ingestion    │ default     │ 1.0.0   │ fork    │ 392882   │ 0s     │ 617  │ online    │ 0%       │ 48.7mb   │ ***     │ disabled │
+2026-05-29T16:44:53.1618375Z out: │ 14 │ pulse-workers      │ default     │ 1.0.0   │ fork    │ 392875   │ 0s     │ 614  │ online    │ 65.4%    │ 48.9mb   │ ***     │ disabled │
+2026-05-29T16:44:53.1620196Z out: └────┴────────────────────┴─────────────┴─────────┴─────────┴──────────┴────────┴──────┴───────────┴──────────┴──────────┴──────────┴──────────┘
+2026-05-29T16:44:53.1728370Z ==============================================
+2026-05-29T16:44:53.1729404Z ✅ Successfully executed commands to all host.
+2026-05-29T16:44:53.1730251Z ==============================================
+2026-05-29T16:44:53.2673303Z Post job cleanup.
+2026-05-29T16:44:53.4368859Z Cache hit occurred on the primary key node-cache-Linux-x64-npm-79623cbabc90257a1e47f68b56de3635df8342bf5923bd48f77c9cd2150ffe03, not saving cache.
+2026-05-29T16:44:53.4504248Z Post job cleanup.
+2026-05-29T16:44:53.5500501Z [command]/usr/bin/git version
+2026-05-29T16:44:53.5541565Z git version 2.54.0
+2026-05-29T16:44:53.5586611Z Temporarily overriding HOME='/home/runner/work/_temp/117d3a61-7f28-4432-b485-ab858ad61955' before making global git config changes
+2026-05-29T16:44:53.5588838Z Adding repository directory to the temporary git global config as a safe directory
+2026-05-29T16:44:53.5592940Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Master_PUMP/Master_PUMP
+2026-05-29T16:44:53.5657305Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-05-29T16:44:53.5690509Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-05-29T16:44:53.5941200Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-05-29T16:44:53.5968418Z http.https://github.com/.extraheader
+2026-05-29T16:44:53.5981787Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-05-29T16:44:53.6017311Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-05-29T16:44:53.6267606Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-05-29T16:44:53.6297890Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-05-29T16:44:53.6746868Z Cleaning up orphan processes
+2026-05-29T16:44:53.7058689Z ##[warning]Node.js 20 actions are deprecated. The following actions are running on Node.js 20 and may not work as expected: actions/checkout@v4, actions/setup-node@v4. Actions will be forced to run with Node.js 24 by default starting June 16th, 2026. Node.js 20 will be removed from the runner on September 16th, 2026. Please check if updated versions of these actions are available that support Node.js 24. To opt into Node.js 24 now, set the FORCE_JAVASCRIPT_ACTIONS_TO_NODE24=true environment variable on the runner or in your workflow file. Once Node.js 24 becomes the default, you can temporarily opt out by setting ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION=true. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

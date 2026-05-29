@@ -66,6 +66,13 @@ export class WebSocketManager extends EventEmitter {
       logger.warn(`[WS_MANAGER] Connection closed. Code: ${code}, Reason: ${reason.toString()}`);
       this.emit('disconnected', code, reason);
       this.cleanup();
+      
+      // If 530 (Unauthorized/Invalid Key) or similar, maybe slow down or notify
+      if (code === 1008 || (reason && reason.toString().includes('530'))) {
+        logger.error('[WS_MANAGER] Critical authentication error (530). Increasing backoff...');
+        this.maxDelayMs = 60000; 
+      }
+      
       this.scheduleReconnect();
     });
 

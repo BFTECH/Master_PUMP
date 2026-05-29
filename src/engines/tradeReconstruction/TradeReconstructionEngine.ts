@@ -30,7 +30,7 @@ export class TradeReconstructionEngine {
         } else {
           return await AlchemyProvider.getParsedTransactions(mint, limit);
         }
-      });
+      }, { maxRetries: 5, initialDelayMs: 2000 });
 
       if (!rawTxs || rawTxs.length === 0) {
         logger.warn(`[TRADE_RECON_ENGINE] No transactions fetched for token: ${mint}`);
@@ -139,15 +139,17 @@ export class TradeReconstructionEngine {
 
     const side = tokenChange > 0 ? 'buy' : 'sell';
     const amountToken = Math.abs(tokenChange);
-
-    // Find fee payer's SOL change
+    
+    // Find fee payer's SOL change (balance before - balance after)
     const preSol = tx.meta.preBalances[0] || 0;
     const postSol = tx.meta.postBalances[0] || 0;
     const fee = tx.meta.fee || 0;
     
-    const solChange = (preSol - postSol - (side === 'buy' ? fee : 0)) / 1e9;
-    const amountSol = Math.max(0.0001, Math.abs(solChange));
-
+    // SOL change = pre - post - fee (for buy) OR pre - post + fee (for sell)
+    // Simplest approach: total SOL flow for the fee payer
+    const solChange = (preSol - postSol) / 1e9;
+    const amountSol = Math.abs(solChange);
+    
     return {
       wallet: feePayer,
       mint: mintAddress,
