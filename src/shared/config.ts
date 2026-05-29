@@ -17,7 +17,7 @@ export const POLLING_INTERVAL_MEDIUM = 120_000;  // alpha 60-85
 export const POLLING_INTERVAL_LOW    = 300_000;  // alpha < 60
 
 /** Candidate filter thresholds — tokens below these are discarded early. */
-export const CANDIDATE_MIN_BUY_COUNT  = 2;   // minimum buys detected at first sight
+export const CANDIDATE_MIN_BUY_COUNT  = 1;   // Lowered to 1 to increase token analysis flow
 export const CANDIDATE_MIN_HOLDERS    = 1;   // minimum distinct holders
 export const CANDIDATE_MIN_MARKETCAP  = 0;   // USD — set to 0 to keep all, raise to filter
 
