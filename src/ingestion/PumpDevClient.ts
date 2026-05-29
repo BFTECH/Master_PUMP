@@ -56,7 +56,8 @@ export class PumpDevClient extends EventEmitter {
     this.ws.on('error', (error) => {
       logger.error('[PUMPDEV_CLIENT] Socket error:', error.message);
       MetricsCollector.incrementError('PUMPDEV_WEBSOCKET');
-      this.emit('error', error);
+      // Intentionally not emitting 'error' to avoid Uncaught Exception
+      // The socket will eventually close and trigger the 'close' event handler which schedules a reconnect.
     });
 
     this.ws.on('close', (code, reason) => {
