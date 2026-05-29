@@ -1,12 +1,9 @@
 import { logger } from './logger';
+import { QueueManager } from '../queue/QueueManager';
 
 export class MetricsCollector {
   private static eventsProcessed = 0;
-  private static tokensAnalyzed = 0;
-  private static tokensDiscarded = 0;
   private static pipelineLatencies: number[] = [];
-  private static errorsByModule: Record<string, number> = {};
-  
   private static intervalId: NodeJS.Timeout | null = null;
 
   public static incrementEvents() {
@@ -14,30 +11,29 @@ export class MetricsCollector {
   }
 
   public static incrementTokensAnalyzed() {
-    this.tokensAnalyzed++;
+    QueueManager.getRedisConnection().incr('pulse:metrics:tokens_analyzed').catch(e => logger.error('[METRICS] Redis error:', e.message));
   }
 
   public static incrementTokensDiscarded() {
-    this.tokensDiscarded++;
+    QueueManager.getRedisConnection().incr('pulse:metrics:tokens_discarded').catch(e => logger.error('[METRICS] Redis error:', e.message));
   }
 
   public static recordLatency(ms: number) {
     this.pipelineLatencies.push(ms);
-    // Keep a rolling window of the last 100 latencies
     if (this.pipelineLatencies.length > 100) {
       this.pipelineLatencies.shift();
     }
   }
 
   public static incrementError(moduleName: string) {
-    this.errorsByModule[moduleName] = (this.errorsByModule[moduleName] || 0) + 1;
+    QueueManager.getRedisConnection().hincrby('pulse:metrics:errors', moduleName, 1).catch(e => logger.error('[METRICS] Redis error:', e.message));
   }
 
   public static startReporting(intervalMs = 60000) {
     if (this.intervalId) return;
 
-    this.intervalId = setInterval(() => {
-      this.report();
+    this.intervalId = setInterval(async () => {
+      await this.report();
     }, intervalMs);
   }
 
@@ -48,33 +44,48 @@ export class MetricsCollector {
     }
   }
 
-  private static report() {
+  private static async report() {
     const avgLatency = this.pipelineLatencies.length > 0
       ? this.pipelineLatencies.reduce((a, b) => a + b, 0) / this.pipelineLatencies.length
       : 0;
+
+    const redis = QueueManager.getRedisConnection();
+    const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed').catch(() => '0');
+    const tokensDiscarded = await redis.get('pulse:metrics:tokens_discarded').catch(() => '0');
+    const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));
 
     logger.info('--- SYSTEM METRICS DUMP ---', {
       eventsProcessedPerMin: this.eventsProcessed,
-      tokensAnalyzed: this.tokensAnalyzed,
-      tokensDiscarded: this.tokensDiscarded,
+      tokensAnalyzed: parseInt(tokensAnalyzed || '0', 10),
+      tokensDiscarded: parseInt(tokensDiscarded || '0', 10),
       avgPipelineLatencyMs: avgLatency.toFixed(2),
-      errorsByModule: this.errorsByModule
+      errorsByModule
     });
 
-    // Reset periodic counters
     this.eventsProcessed = 0;
   }
 
-  public static getSnapshot() {
+  public static async getSnapshot() {
     const avgLatency = this.pipelineLatencies.length > 0
       ? this.pipelineLatencies.reduce((a, b) => a + b, 0) / this.pipelineLatencies.length
       : 0;
 
+    const redis = QueueManager.getRedisConnection();
+    const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed').catch(() => '0');
+    const tokensDiscarded = await redis.get('pulse:metrics:tokens_discarded').catch(() => '0');
+    const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));
+
+    // Convert object values to numbers
+    const formattedErrors: Record<string, number> = {};
+    for (const [key, val] of Object.entries(errorsByModule)) {
+      formattedErrors[key] = parseInt(val as string, 10);
+    }
+
     return {
-      tokensAnalyzed: this.tokensAnalyzed,
-      tokensDiscarded: this.tokensDiscarded,
+      tokensAnalyzed: parseInt(tokensAnalyzed || '0', 10),
+      tokensDiscarded: parseInt(tokensDiscarded || '0', 10),
       avgPipelineLatencyMs: avgLatency,
-      errorsByModule: { ...this.errorsByModule }
+      errorsByModule: formattedErrors
     };
   }
 }

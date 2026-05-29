@@ -209,7 +209,7 @@ bot.action('watchlist:add_prompt', async (ctx) => {
 
 // Callback route: System Health status page
 bot.action('menu:system', async (ctx) => {
-  const snapshot = MetricsCollector.getSnapshot();
+  const snapshot = await MetricsCollector.getSnapshot();
 
   // Lazy-load queues to avoid crashing bot on startup if Redis is not ready
   let queueStats = 'N/A (Redis no disponible)';
