@@ -3,6 +3,7 @@ import { logger } from '../../shared/logger';
 import { RugDetectors } from './RugDetectors';
 import { RiskAnalysisResult } from './types';
 import { alphaScoringQueue } from '../../queue/queues';
+import { TradeReconstructionEngine } from '../tradeReconstruction/TradeReconstructionEngine';
 
 export class RiskEngine {
   /**
@@ -15,6 +16,9 @@ export class RiskEngine {
         logger.warn(`[RISK_ENGINE] Token not found for risk analysis: ${mint}`);
         return null;
       }
+
+      // Reconstruct trades to ensure fresh data in MongoDB for detectors
+      await TradeReconstructionEngine.reconstructTrades(mint);
 
       // Run detectors in parallel
       const [

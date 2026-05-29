@@ -1,6 +1,31 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+// ─── GLOBAL THROTTLING CONSTANTS ─────────────────────────────────────────────
+// These are intentionally module-level constants (not in the config object) so
+// they can be imported independently without circular deps.
+
+/** Minimum ms between full heavy-analysis cycles for the SAME token. */
+export const TOKEN_ANALYSIS_COOLDOWN_MS = 60_000;
+
+/** Maximum concurrent heavy-analysis operations across all tokens. */
+export const MAX_CONCURRENT_HEAVY_ANALYSIS = 3;
+
+/** Score-based reanalysis intervals (ms). */
+export const POLLING_INTERVAL_HIGH   = 60_000;   // alpha > 85
+export const POLLING_INTERVAL_MEDIUM = 120_000;  // alpha 60-85
+export const POLLING_INTERVAL_LOW    = 300_000;  // alpha < 60
+
+/** Candidate filter thresholds — tokens below these are discarded early. */
+export const CANDIDATE_MIN_BUY_COUNT  = 2;   // minimum buys detected at first sight
+export const CANDIDATE_MIN_HOLDERS    = 1;   // minimum distinct holders
+export const CANDIDATE_MIN_MARKETCAP  = 0;   // USD — set to 0 to keep all, raise to filter
+
+/** Deduplication window for newly detected tokens (ms). */
+export const TOKEN_SEEN_DEDUP_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 export const config = {
   // Database & Redis
   mongoUri: process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/master_pump',
@@ -15,14 +40,17 @@ export const config = {
     .map(id => parseInt(id, 10)),
   pulseAlertChatId: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID || '',
 
-  // RPCs
+  // RPCs — Primary (Helius) + Secondary/Fallback (Alchemy)
   heliusRpcUrl: process.env.HELIUS_RPC_URL || '',
+  alchemyRpcUrl: process.env.ALCHEMY_RPC_URL || process.env.SOLANA_RPC_URL || '',   // Optional — system degrades gracefully without it
   solanaRpcUrl: process.env.SOLANA_RPC_URL || '',
 
   // PumpPortal & PumpDev APIs
   pumpPortalApiKey: process.env.PUMPPORTAL_API_KEY || '',
   pumpPortalWsUrl: process.env.PUMPPORTAL_WS_URL || 'wss://pumpportal.fun/api/data',
   pumpDevApiKey: process.env.PUMPDEV_API_KEY || '',
+  // PumpDev Socket.IO v4 WebSocket — free, no API key required
+  pumpDevWsUrl: process.env.PUMPDEV_WS_URL || 'wss://frontend-api.pump.fun/socket.io/?EIO=4&transport=websocket',
 
   // System Settings
   logLevel: process.env.PULSE_LOG_LEVEL || 'info',

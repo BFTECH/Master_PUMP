@@ -7,6 +7,7 @@ import { ScoreWeightsManager } from './ScoreWeights';
 import { getSystemConfig } from '../../models/SystemConfig';
 import { alertsQueue } from '../../queue/queues';
 import { RugDetectors } from '../risk/RugDetectors';
+import { PollingScheduler } from '../pollingScheduler/PollingScheduler';
 
 export class AlphaScoreEngine {
   /**
@@ -29,6 +30,7 @@ export class AlphaScoreEngine {
         logger.info(`[ALPHA_SCORE_ENGINE] Rug probability (${rugScore}%) exceeds kill threshold (${killThreshold}%). Score set to 0.`);
         token.alphaScore = 0;
         await token.save();
+        PollingScheduler.cancelReanalysis(mint);
         return 0;
       }
 
@@ -124,6 +126,9 @@ export class AlphaScoreEngine {
       await token.save();
 
       logger.info(`[ALPHA_SCORE_ENGINE] Token ${token.symbol} Alpha Score: ${finalScore} (Base: ${baseScore.toFixed(1)}, Penalty: ${totalPenalty.toFixed(1)})`);
+
+      // Update reanalysis interval based on new score
+      PollingScheduler.reschedule(mint, finalScore);
 
       // 5. Alert Triggering & Cooldown Evaluation
       // Standard: alphaScore >= minAlphaScoreForAlert AND rugScore <= maxRugProbForAlert

@@ -2,7 +2,11 @@ import { connectDB } from '../utils/db';
 import { logger } from '../shared/logger';
 import { config } from '../shared/config';
 import { MetricsCollector } from '../shared/metrics';
+import { HealthMonitor } from '../shared/HealthMonitor';
 import { PumpPortalClient } from './PumpPortalClient';
+import { PumpDevClient } from './PumpDevClient';
+import { HybridRequestManager } from './HybridRequestManager';
+import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import IORedis from 'ioredis';
@@ -11,38 +15,52 @@ let trackedWallets = new Set<string>();
 let refreshInterval: NodeJS.Timeout | null = null;
 let redisSubscriber: IORedis | null = null;
 
-async function loadTrackedWallets() {
+async function loadTrackedWallets(pumpPortalClient: PumpPortalClient) {
   try {
     const sysConfig = await getSystemConfig();
     const currentWallets = sysConfig.trackedWallets || [];
     
     // Clear and update the Set
+    const oldWallets = new Set(trackedWallets);
     trackedWallets.clear();
     currentWallets.forEach(w => trackedWallets.add(w));
     
     logger.info(`[INGESTION] Loaded ${trackedWallets.size} tracked smart wallets from DB.`);
+
+    // Subscribe to new ones, unsubscribe from removed ones
+    for (const w of currentWallets) {
+      if (!oldWallets.has(w)) {
+        pumpPortalClient.subscribeAccount(w);
+      }
+    }
+    for (const w of oldWallets) {
+      if (!trackedWallets.has(w)) {
+        pumpPortalClient.unsubscribeAccount(w);
+      }
+    }
   } catch (error: any) {
     logger.error('[INGESTION] Failed to load tracked wallets from DB:', error.message);
   }
 }
 
 async function startIngestion() {
-  logger.info('Starting SolSwap Pulse AI Ingestion Service...');
+  logger.info('Starting SolSwap Pulse Hyrbrid Ingestion Service...');
 
   // 1. Connect to MongoDB
   await connectDB();
 
-  // 2. Load initially tracked wallets
-  await loadTrackedWallets();
-
-  // Periodically reload tracked wallets every 60s to pick up runtime updates
-  refreshInterval = setInterval(loadTrackedWallets, 60000);
-
-  // 3. Initialize metrics reporting
+  // 2. Initialize metrics and health reporting
   MetricsCollector.startReporting(60000);
 
-  // 4. Initialize client
-  const client = new PumpPortalClient();
+  // 3. Initialize dual-source WebSocket clients
+  const pumpPortalClient = new PumpPortalClient();
+  const pumpDevClient = new PumpDevClient();
+
+  // 4. Load initially tracked wallets
+  await loadTrackedWallets(pumpPortalClient);
+
+  // Periodically reload tracked wallets every 60s
+  refreshInterval = setInterval(() => loadTrackedWallets(pumpPortalClient), 60000);
 
   // 5. Initialize Redis command subscriber
   redisSubscriber = new IORedis(config.redisUrl);
@@ -57,16 +75,18 @@ async function startIngestion() {
         
         switch (cmd.command) {
           case 'subscribe_token':
-            client.subscribeToken(cmd.mint);
+            pumpPortalClient.subscribeToken(cmd.mint);
             break;
           case 'unsubscribe_token':
-            client.unsubscribeToken(cmd.mint);
+            pumpPortalClient.unsubscribeToken(cmd.mint);
             break;
           case 'subscribe_account':
-            client.subscribeAccount(cmd.wallet);
+            pumpPortalClient.subscribeAccount(cmd.wallet);
+            trackedWallets.add(cmd.wallet);
             break;
           case 'unsubscribe_account':
-            client.unsubscribeAccount(cmd.wallet);
+            pumpPortalClient.unsubscribeAccount(cmd.wallet);
+            trackedWallets.delete(cmd.wallet);
             break;
           default:
             logger.warn(`[INGESTION] Unknown Redis command received: ${cmd.command}`);
@@ -77,35 +97,36 @@ async function startIngestion() {
     }
   });
 
-  // Register Event Handlers
-  client.on('NEW_TOKEN', async (event) => {
+  // Handler for Candidate Token routing
+  const handleNewTokenCandidate = async (event: any) => {
     try {
-      logger.debug(`[INGESTION] New token detected: ${event.symbol} (${event.mint})`);
-      await newTokensQueue.add('new-token', event);
+      // Pass candidate to the HybridRequestManager to lock, filter, and analyze
+      await HybridRequestManager.handleCandidate(event);
     } catch (err: any) {
-      logger.error('[INGESTION] Failed to enqueue NEW_TOKEN event:', err.message);
-      MetricsCollector.incrementError('INGESTION_QUEUE');
+      logger.error('[INGESTION] Failed to process candidate NEW_TOKEN event:', err.message);
+      MetricsCollector.incrementError('INGESTION_CANDIDATE');
     }
-  });
+  };
 
-  client.on('TRADE', async (event) => {
+  // Register PumpPortal Client Event Handlers
+  pumpPortalClient.on('NEW_TOKEN', handleNewTokenCandidate);
+
+  pumpPortalClient.on('TRADE', async (event) => {
     try {
-      // Route based on whether the trader is a tracked smart wallet
+      // Only route if the trader is a tracked smart wallet
       if (trackedWallets.has(event.wallet)) {
-        logger.debug(`[INGESTION] Smart wallet trade: ${event.wallet} traded ${event.mint}`);
+        logger.debug(`[INGESTION] [PumpPortal] Smart wallet trade: ${event.wallet} traded ${event.mint}`);
         await accountTradesQueue.add('account-trade', event);
-      } else {
-        await tokenTradesQueue.add('token-trade', event);
       }
     } catch (err: any) {
-      logger.error('[INGESTION] Failed to enqueue TRADE event:', err.message);
+      logger.error('[INGESTION] Failed to enqueue smart wallet TRADE event:', err.message);
       MetricsCollector.incrementError('INGESTION_QUEUE');
     }
   });
 
-  client.on('MIGRATION', async (event) => {
+  pumpPortalClient.on('MIGRATION', async (event) => {
     try {
-      logger.info(`[INGESTION] Token migrated to Raydium: ${event.mint} -> Pool: ${event.pool}`);
+      logger.info(`[INGESTION] [PumpPortal] Token migrated to Raydium: ${event.mint} -> Pool: ${event.pool}`);
       await tokenTradesQueue.add('migration', event);
     } catch (err: any) {
       logger.error('[INGESTION] Failed to enqueue MIGRATION event:', err.message);
@@ -113,12 +134,29 @@ async function startIngestion() {
     }
   });
 
-  // Connect to PumpPortal WebSocket stream
-  client.connect();
+  // Register PumpDev Client Event Handlers
+  pumpDevClient.on('NEW_TOKEN', handleNewTokenCandidate);
+
+  pumpDevClient.on('MIGRATION', async (event) => {
+    try {
+      logger.info(`[INGESTION] [PumpDev] Token migrated to Raydium: ${event.mint} -> Pool: ${event.pool}`);
+      await tokenTradesQueue.add('migration', event);
+    } catch (err: any) {
+      logger.error('[INGESTION] Failed to enqueue MIGRATION event:', err.message);
+      MetricsCollector.incrementError('INGESTION_QUEUE');
+    }
+  });
+
+  // Connect WebSocket streams
+  logger.info('[INGESTION] Connecting to PumpPortal stream...');
+  pumpPortalClient.connect();
+
+  logger.info('[INGESTION] Connecting to PumpDev stream...');
+  pumpDevClient.connect();
 
   // Subscribe client to all tracked wallets
   trackedWallets.forEach(wallet => {
-    client.subscribeAccount(wallet);
+    pumpPortalClient.subscribeAccount(wallet);
   });
 
   // Handle graceful shutdown
@@ -132,10 +170,15 @@ async function startIngestion() {
         logger.error('[INGESTION] Error closing Redis command subscriber:', err.message);
       }
     }
-    MetricsCollector.stopReporting();
-    client.disconnect();
     
-    // Close DB connection if needed
+    // Stop metrics reporting and cancel polling scheduler timeouts
+    MetricsCollector.stopReporting();
+    PollingScheduler.cancelAll();
+    
+    // Disconnect clients
+    pumpPortalClient.disconnect();
+    pumpDevClient.disconnect();
+    
     process.exit(0);
   };
 

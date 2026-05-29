@@ -1,6 +1,7 @@
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { MetricsCollector } from '../shared/metrics';
+import { HealthMonitor } from '../shared/HealthMonitor';
 
 export class HeliusProvider {
   /**
@@ -12,6 +13,7 @@ export class HeliusProvider {
       return null;
     }
 
+    const start = Date.now();
     try {
       const response = await fetch(config.heliusRpcUrl, {
         method: 'POST',
@@ -33,10 +35,51 @@ export class HeliusProvider {
         throw new Error(`DAS error! code: ${json.error.code}, message: ${json.error.message}`);
       }
 
+      HealthMonitor.recordResult('helius', true, Date.now() - start);
       return json.result;
     } catch (error: any) {
       logger.error(`[HELIUS_PROVIDER] Failed to fetch token metadata for ${mint}:`, error.message);
       MetricsCollector.incrementError('HELIUS_PROVIDER');
+      HealthMonitor.recordResult('helius', false);
+      return null;
+    }
+  }
+
+  /**
+   * Fetches token account info using standard getAccountInfo on Helius RPC.
+   */
+  public static async getTokenAccountInfo(mint: string): Promise<any> {
+    if (!config.heliusRpcUrl) {
+      return null;
+    }
+    const start = Date.now();
+    try {
+      const response = await fetch(config.heliusRpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'get-account-info',
+          method: 'getAccountInfo',
+          params: [mint, { encoding: 'jsonParsed' }]
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const json = await response.json() as any;
+      if (json.error) {
+        throw new Error(`Helius RPC error: ${json.error.message}`);
+      }
+
+      HealthMonitor.recordResult('helius', true, Date.now() - start);
+      return json.result?.value;
+    } catch (error: any) {
+      logger.error(`[HELIUS_PROVIDER] Failed to fetch token account info for ${mint}:`, error.message);
+      MetricsCollector.incrementError('HELIUS_PROVIDER');
+      HealthMonitor.recordResult('helius', false);
       return null;
     }
   }
@@ -94,6 +137,7 @@ export class HeliusProvider {
       return [];
     }
 
+    const start = Date.now();
     try {
       const url = `https://api.helius.xyz/v0/addresses/${address}/transactions?api-key=${apiKey}&limit=${limit}`;
       const response = await fetch(url);
@@ -101,10 +145,13 @@ export class HeliusProvider {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
 
-      return await response.json() as any[];
+      const data = await response.json() as any[];
+      HealthMonitor.recordResult('helius', true, Date.now() - start);
+      return data;
     } catch (error: any) {
       logger.error(`[HELIUS_PROVIDER] Failed to fetch parsed transactions for ${address}:`, error.message);
       MetricsCollector.incrementError('HELIUS_PROVIDER');
+      HealthMonitor.recordResult('helius', false);
       return [];
     }
   }

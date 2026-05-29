@@ -9,6 +9,6 @@ const schema = new mongoose.Schema({
   // Rolling window: array of Unix timestamps (ms) of 429 errors
   errors429Timestamps: { type: [Number], default: [] },
   updatedAt: { type: Date, default: Date.now },
-});
+}, { strict: false });
 
 export default mongoose.model('SystemHealth', schema);

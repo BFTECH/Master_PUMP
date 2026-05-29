@@ -1,0 +1,279 @@
+import { HeliusProvider } from '../../providers/HeliusProvider';
+import { AlchemyProvider } from '../../providers/AlchemyProvider';
+import { ProviderManager } from '../../providers/ProviderManager';
+import { RpcProvider } from '../../providers/RpcProvider';
+import { logger } from '../../shared/logger';
+import { CacheManager } from '../../shared/cache';
+import Trade from '../../models/Trade';
+import Token from '../../models/Token';
+
+export class TradeReconstructionEngine {
+  /**
+   * Reconstructs trades for a given token mint using rotated RPC providers,
+   * updates token metrics, and caches the result.
+   */
+  public static async reconstructTrades(mint: string, limit = 50): Promise<any[]> {
+    // 1. Check Cache
+    const cached = CacheManager.tradeReconstructionCache.get(mint);
+    if (cached) {
+      logger.debug(`[TRADE_RECON_ENGINE] Returning cached trades for token: ${mint}`);
+      return cached;
+    }
+
+    logger.info(`[TRADE_RECON_ENGINE] Reconstructing trades for token: ${mint}`);
+
+    try {
+      // 2. Fetch transactions via rotation
+      const rawTxs = await ProviderManager.executeWithRotation(async (provider) => {
+        if (provider === 'helius') {
+          return await HeliusProvider.getParsedTransactions(mint, limit);
+        } else {
+          return await AlchemyProvider.getParsedTransactions(mint, limit);
+        }
+      });
+
+      if (!rawTxs || rawTxs.length === 0) {
+        logger.warn(`[TRADE_RECON_ENGINE] No transactions fetched for token: ${mint}`);
+        return [];
+      }
+
+      const reconstructedTrades: any[] = [];
+      const signaturesToFetch: string[] = [];
+
+      // 3. Parse transactions
+      for (const tx of rawTxs) {
+        if (tx.source === 'ALCHEMY' || (!tx.tokenTransfers && tx.signature)) {
+          // It's a raw signature/basic transfer from Alchemy or generic JSON-RPC, need full parse
+          signaturesToFetch.push(tx.signature);
+        } else {
+          // Enhanced Helius transaction format
+          const trade = this.parseHeliusEnhancedTransaction(tx, mint);
+          if (trade) reconstructedTrades.push(trade);
+        }
+      }
+
+      // 4. Batch-fetch full parsed transactions from standard RPC connection if needed
+      if (signaturesToFetch.length > 0) {
+        try {
+          const fetchedTxs = await RpcProvider.execute(async (conn) => {
+            // Get parsed transactions in chunks of 50 (Solana RPC limit)
+            const results: any[] = [];
+            const chunkSize = 50;
+            for (let i = 0; i < signaturesToFetch.length; i += chunkSize) {
+              const chunk = signaturesToFetch.slice(i, i + chunkSize);
+              const txs = await conn.getParsedTransactions(chunk, {
+                maxSupportedTransactionVersion: 0
+              });
+              results.push(...txs);
+            }
+            return results;
+          }, 'normal');
+
+          for (const tx of fetchedTxs) {
+            const trade = this.parseSolanaTransaction(tx, mint);
+            if (trade) reconstructedTrades.push(trade);
+          }
+        } catch (rpcErr: any) {
+          logger.error(`[TRADE_RECON_ENGINE] Failed to fetch raw transactions for reconstruction:`, rpcErr.message);
+        }
+      }
+
+      if (reconstructedTrades.length === 0) {
+        logger.debug(`[TRADE_RECON_ENGINE] No valid trades reconstructed for token: ${mint}`);
+        return [];
+      }
+
+      // Sort trades chronological ascending (oldest first)
+      reconstructedTrades.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+
+      // 5. Bulk Upsert Trades to MongoDB
+      const bulkOps = reconstructedTrades.map((trade) => ({
+        updateOne: {
+          filter: { txSignature: trade.txSignature },
+          update: { $set: trade },
+          upsert: true
+        }
+      }));
+      await Trade.bulkWrite(bulkOps, { ordered: false });
+
+      // 6. Update Token Metrics
+      await this.updateTokenMetrics(mint, reconstructedTrades);
+
+      // 7. Cache results (60 seconds)
+      CacheManager.tradeReconstructionCache.set(mint, reconstructedTrades);
+
+      logger.info(`[TRADE_RECON_ENGINE] Successfully reconstructed ${reconstructedTrades.length} trades for token: ${mint}`);
+      return reconstructedTrades;
+    } catch (error: any) {
+      logger.error(`[TRADE_RECON_ENGINE] Error reconstructing trades for ${mint}:`, error.message);
+      return [];
+    }
+  }
+
+  /**
+   * Helper to parse a standard Solana RPC parsed transaction.
+   */
+  private static parseSolanaTransaction(tx: any, mintAddress: string): any | null {
+    if (!tx || !tx.meta || tx.meta.err) return null;
+
+    const signature = tx.transaction.signatures[0];
+    const timestamp = tx.blockTime ? new Date(tx.blockTime * 1000) : new Date();
+    
+    const accountKeys = tx.transaction.message.accountKeys.map((a: any) => 
+      typeof a === 'string' ? a : a.pubkey.toBase58()
+    );
+    const feePayer = accountKeys[0];
+
+    const preTokenBalances = tx.meta.preTokenBalances || [];
+    const postTokenBalances = tx.meta.postTokenBalances || [];
+
+    // Find fee payer's token balance change
+    const preBal = preTokenBalances.find((b: any) => b.mint === mintAddress && accountKeys[b.accountIndex] === feePayer);
+    const postBal = postTokenBalances.find((b: any) => b.mint === mintAddress && accountKeys[b.accountIndex] === feePayer);
+
+    const preAmount = preBal ? Number(preBal.uiTokenAmount.uiAmount || 0) : 0;
+    const postAmount = postBal ? Number(postBal.uiTokenAmount.uiAmount || 0) : 0;
+
+    const tokenChange = postAmount - preAmount;
+    if (Math.abs(tokenChange) < 0.001) return null; // No token change for fee payer
+
+    const side = tokenChange > 0 ? 'buy' : 'sell';
+    const amountToken = Math.abs(tokenChange);
+
+    // Find fee payer's SOL change
+    const preSol = tx.meta.preBalances[0] || 0;
+    const postSol = tx.meta.postBalances[0] || 0;
+    const fee = tx.meta.fee || 0;
+    
+    const solChange = (preSol - postSol - (side === 'buy' ? fee : 0)) / 1e9;
+    const amountSol = Math.max(0.0001, Math.abs(solChange));
+
+    return {
+      wallet: feePayer,
+      mint: mintAddress,
+      side,
+      amountSol,
+      amountToken,
+      timestamp,
+      source: 'pumpdev',
+      txSignature: signature
+    };
+  }
+
+  /**
+   * Helper to parse a Helius enhanced transaction.
+   */
+  private static parseHeliusEnhancedTransaction(tx: any, mintAddress: string): any | null {
+    if (!tx || tx.description?.includes('failed') || tx.err) return null;
+
+    const signature = tx.signature;
+    const timestamp = tx.timestamp ? new Date(tx.timestamp * 1000) : new Date();
+    const feePayer = tx.feePayer;
+
+    const tokenTransfers = tx.tokenTransfers || [];
+    const mintTransfers = tokenTransfers.filter((t: any) => t.mint === mintAddress || t.tokenMint === mintAddress);
+
+    if (mintTransfers.length === 0) return null;
+
+    const firstTransfer = mintTransfers[0];
+    const amountToken = firstTransfer.tokenAmount || firstTransfer.amount || 0;
+    if (amountToken === 0) return null;
+
+    const isBuy = firstTransfer.toUserAccount === feePayer;
+    const side = isBuy ? 'buy' : 'sell';
+
+    const nativeTransfers = tx.nativeTransfers || [];
+    const relevantSolTransfers = nativeTransfers.filter((n: any) => 
+      n.toUserAccount === feePayer || n.fromUserAccount === feePayer
+    );
+    
+    let amountSol = 0.01;
+    if (relevantSolTransfers.length > 0) {
+      const maxSolTransfer = Math.max(...relevantSolTransfers.map((n: any) => n.amount || 0));
+      amountSol = maxSolTransfer / 1e9;
+    }
+
+    return {
+      wallet: feePayer,
+      mint: mintAddress,
+      side,
+      amountSol,
+      amountToken,
+      timestamp,
+      source: 'pumpportal',
+      txSignature: signature
+    };
+  }
+
+  /**
+   * Calculates new metrics and updates the Token document in MongoDB.
+   */
+  private static async updateTokenMetrics(mint: string, trades: any[]) {
+    const token = await Token.findOne({ mint });
+    if (!token) return;
+
+    const now = new Date();
+    const oneMinAgo = new Date(now.getTime() - 60000);
+    const twoMinAgo = new Date(now.getTime() - 120000);
+
+    const buys = trades.filter((t) => t.side === 'buy');
+    const sells = trades.filter((t) => t.side === 'sell');
+
+    const buyCount = buys.length;
+    const sellCount = sells.length;
+    const volume = trades.reduce((sum, t) => sum + t.amountSol, 0);
+
+    // Calculate Buy Velocity (buys in last 60s)
+    const recentBuys = buys.filter((t) => t.timestamp >= oneMinAgo).length;
+    const buyVelocity = recentBuys;
+
+    // Calculate Momentum (acceleration: buys in [0, 60s] minus buys in [60s, 120s])
+    const buys1 = recentBuys;
+    const buys2 = buys.filter((t) => t.timestamp >= twoMinAgo && t.timestamp < oneMinAgo).length;
+    const momentum = buys1 - buys2;
+
+    // Calculate unique holders from trades
+    const uniqueHolders = new Set(trades.map((t) => t.wallet)).size;
+
+    // Estimate price and market cap (using the latest trade)
+    let marketcap = token.marketcap || 0;
+    if (trades.length > 0) {
+      const latest = trades[trades.length - 1];
+      const priceInSol = latest.amountSol / latest.amountToken;
+      const marketCapSol = priceInSol * 1_000_000_000;
+      marketcap = Math.round(marketCapSol * 150); // Convert to USD assuming $150 per SOL
+    }
+
+    // Estimate liquidity
+    const netSol = buys.reduce((sum, t) => sum + t.amountSol, 0) - sells.reduce((sum, t) => sum + t.amountSol, 0);
+    const curveSol = 30 + Math.max(0, netSol);
+    const liquidity = Math.round(curveSol * 2 * 150); // SOL reserves * 2 * SOL price
+
+    // Save metrics snapshot (cap array size to 50)
+    const metricSnapshot = {
+      timestamp: now,
+      marketcap,
+      liquidity,
+      holders: uniqueHolders,
+      buyCount,
+      sellCount,
+      volume
+    };
+
+    token.marketcap = marketcap;
+    token.liquidity = liquidity;
+    token.holders = uniqueHolders;
+    token.buyVelocity = buyVelocity;
+    token.momentum = momentum;
+    token.lastUpdatedAt = now;
+
+    // Keep only last 50 snapshots
+    if (!token.metrics) token.metrics = [];
+    token.metrics.push(metricSnapshot);
+    if (token.metrics.length > 50) {
+      token.metrics.shift();
+    }
+
+    await token.save();
+  }
+}
