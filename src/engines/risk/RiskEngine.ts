@@ -1,5 +1,6 @@
 import Token from '../../models/Token';
 import { logger } from '../../shared/logger';
+import { MetricsCollector } from '../../shared/metrics';
 import { RugDetectors } from './RugDetectors';
 import { RiskAnalysisResult } from './types';
 import { alphaScoringQueue } from '../../queue/queues';
@@ -11,10 +12,27 @@ export class RiskEngine {
    */
   public async analyzeToken(mint: string): Promise<RiskAnalysisResult | null> {
     try {
-      const token = await Token.findOne({ mint });
+      let token = await Token.findOne({ mint });
       if (!token) {
-        logger.warn(`[RISK_ENGINE] Token not found for risk analysis: ${mint}`);
-        return null;
+        // Defensive upsert: token should exist (HybridRequestManager saves it first),
+        // but race conditions or legacy events can cause it to be missing here.
+        logger.warn(`[RISK_ENGINE] Token not found for ${mint}. Creating placeholder for analysis.`);
+        token = await Token.create({
+          mint,
+          name: `Token-${mint.slice(0, 6)}`,
+          symbol: '???',
+          creator: 'unknown',
+          source: 'pumpportal',
+          status: 'new',
+          alphaScore: 0,
+          riskScore: 0,
+          buyVelocity: 0,
+          momentum: 0,
+          marketcap: 0,
+          liquidity: 0,
+          holders: 0,
+          metrics: [],
+        });
       }
 
       // Reconstruct trades to ensure fresh data in MongoDB for detectors
@@ -69,7 +87,10 @@ export class RiskEngine {
       }
       
       await token.save();
-
+      
+      // Call metrics collector to mark this token as analyzed
+      await MetricsCollector.incrementTokensAnalyzed();
+      
       logger.info(`[RISK_ENGINE] Token ${token.symbol} (${mint}) analyzed. Rug Probability: ${rugProbability}%`);
 
       // Enqueue to Alpha scoring

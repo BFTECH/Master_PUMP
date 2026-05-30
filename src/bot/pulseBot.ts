@@ -1,4 +1,5 @@
 import { Telegraf, Markup, Context } from 'telegraf';
+import { exec } from 'child_process';
 import { connectDB } from '../utils/db';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
@@ -207,11 +208,38 @@ bot.action('watchlist:add_prompt', async (ctx) => {
   await ctx.answerCbQuery();
 });
 
-// Callback route: System Health status page
-bot.action('menu:system', async (ctx) => {
-  const snapshot = await MetricsCollector.getSnapshot();
+// ─── PM2 PROCESS CONTROL HELPERS ─────────────────────────────────────────────
 
-  // Lazy-load queues to avoid crashing bot on startup if Redis is not ready
+/** Run a shell command and return stdout+stderr as a promise */
+function pm2Exec(cmd: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    exec(cmd, { timeout: 15000 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(stderr || err.message));
+      else resolve(stdout + stderr);
+    });
+  });
+}
+
+/** Checks if the pulse-ingestion or pulse-workers processes are currently running */
+async function getProcessesRunning(): Promise<boolean> {
+  try {
+    const out = await pm2Exec('pm2 jlist');
+    const list: any[] = JSON.parse(out);
+    const targets = list.filter(p =>
+      ['pulse-ingestion', 'pulse-workers'].includes(p.name)
+    );
+    // Consider running if at least one target process is online
+    return targets.some(p => p.pm2_env?.status === 'online');
+  } catch {
+    return false;
+  }
+}
+
+/** Build the Sistema panel text + keyboard */
+async function buildSistemaPanel() {
+  const snapshot = await MetricsCollector.getSnapshot();
+  const isRunning = await getProcessesRunning();
+
   let queueStats = 'N/A (Redis no disponible)';
   try {
     const {
@@ -231,36 +259,95 @@ bot.action('menu:system', async (ctx) => {
       alertsQueue.getWaitingCount()
     ]);
     queueStats =
-      `- pulse-new-tokens: ${counts[0]} jobs\n` +
-      `- pulse-token-trades: ${counts[1]} jobs\n` +
-      `- pulse-account-trades: ${counts[2]} jobs\n` +
-      `- pulse-risk-analysis: ${counts[3]} jobs\n` +
-      `- pulse-alpha-scoring: ${counts[4]} jobs\n` +
-      `- pulse-alerts: ${counts[5]} jobs`;
-  } catch (e) {
-    // Redis might not be available — non-fatal for the bot
+      `• pulse-new-tokens: ${counts[0]} jobs\n` +
+      `• pulse-token-trades: ${counts[1]} jobs\n` +
+      `• pulse-account-trades: ${counts[2]} jobs\n` +
+      `• pulse-risk-analysis: ${counts[3]} jobs\n` +
+      `• pulse-alpha-scoring: ${counts[4]} jobs\n` +
+      `• pulse-alerts: ${counts[5]} jobs`;
+  } catch { /* Redis not available — non-fatal */ }
+
+  const processStatus = isRunning
+    ? '🟢 <b>Ingestion + Workers: ACTIVOS</b>'
+    : '🔴 <b>Ingestion + Workers: PAUSADOS</b> (ahorrando AWS free tier)';
+
+  const healthText = [
+    '🩺 <b>ESTADO DEL SISTEMA PULSE AI</b>',
+    '',
+    '<b>⚙️ Procesos:</b>',
+    processStatus,
+    '',
+    '<b>📊 Métricas:</b>',
+    `• Tokens analizados: ${snapshot.tokensAnalyzed}`,
+    `• Tokens descartados: ${snapshot.tokensDiscarded}`,
+    `• Latencia promedio: ${snapshot.avgPipelineLatencyMs.toFixed(1)}ms`,
+    `• Errores: ${JSON.stringify(snapshot.errorsByModule)}`,
+    '',
+    '<b>📬 Backlog de Colas (BullMQ):</b>',
+    queueStats,
+  ].join('\n');
+
+  const toggleButton = isRunning
+    ? Markup.button.callback('⏸️ Pausar Ingestion+Workers', 'sistema:pause')
+    : Markup.button.callback('▶️ Activar Ingestion+Workers', 'sistema:resume');
+
+  const keyboard = Markup.inlineKeyboard([
+    [toggleButton],
+    [Markup.button.callback('🔄 Actualizar', 'menu:system')],
+    [Markup.button.callback('🏠 Menú Principal', 'menu:main')],
+  ]);
+
+  return { healthText, keyboard };
+}
+
+// Callback route: System Health status page
+bot.action('menu:system', async (ctx) => {
+  try {
+    const { healthText, keyboard } = await buildSistemaPanel();
+    await ctx.editMessageText(healthText.trim(), {
+      parse_mode: 'HTML',
+      reply_markup: keyboard.reply_markup
+    });
+  } catch (err: any) {
+    logger.error('[PULSE_BOT] Error rendering Sistema panel:', err.message);
+    await ctx.answerCbQuery('Error al cargar el panel.', { show_alert: true });
   }
-
-  const healthText = `
-🩺 <b>ESTADO DEL SISTEMA PULSE AI</b>
-
-<b>Métricas del Servidor:</b>
-- Tokens analizados: ${snapshot.tokensAnalyzed}
-- Tokens descartados: ${snapshot.tokensDiscarded}
-- Latencia promedio: ${snapshot.avgPipelineLatencyMs.toFixed(1)}ms
-- Errores registrados: ${JSON.stringify(snapshot.errorsByModule)}
-
-<b>Backlog de Colas (BullMQ):</b>
-${queueStats}
-
-<i>Pulse AI Terminal operando con normalidad.</i>
-  `;
-
-  await ctx.editMessageText(healthText.trim(), {
-    parse_mode: 'HTML',
-    reply_markup: Markup.inlineKeyboard([[Markup.button.callback('🏠 Menú Principal', 'menu:main')]]).reply_markup
-  });
 });
+
+// Callback route: Pause ingestion + workers
+bot.action('sistema:pause', async (ctx) => {
+  await ctx.answerCbQuery('⏸️ Pausando procesos...');
+  try {
+    await pm2Exec('pm2 stop pulse-ingestion pulse-workers');
+    logger.info('[PULSE_BOT] [ADMIN] pulse-ingestion and pulse-workers STOPPED by admin.');
+    const { healthText, keyboard } = await buildSistemaPanel();
+    await ctx.editMessageText(healthText.trim(), {
+      parse_mode: 'HTML',
+      reply_markup: keyboard.reply_markup
+    });
+  } catch (err: any) {
+    logger.error('[PULSE_BOT] Failed to stop PM2 processes:', err.message);
+    await ctx.reply(`❌ Error al pausar: <code>${err.message}</code>`, { parse_mode: 'HTML' });
+  }
+});
+
+// Callback route: Resume ingestion + workers
+bot.action('sistema:resume', async (ctx) => {
+  await ctx.answerCbQuery('▶️ Activando procesos...');
+  try {
+    await pm2Exec('pm2 start pulse-ingestion pulse-workers');
+    logger.info('[PULSE_BOT] [ADMIN] pulse-ingestion and pulse-workers STARTED by admin.');
+    const { healthText, keyboard } = await buildSistemaPanel();
+    await ctx.editMessageText(healthText.trim(), {
+      parse_mode: 'HTML',
+      reply_markup: keyboard.reply_markup
+    });
+  } catch (err: any) {
+    logger.error('[PULSE_BOT] Failed to start PM2 processes:', err.message);
+    await ctx.reply(`❌ Error al activar: <code>${err.message}</code>`, { parse_mode: 'HTML' });
+  }
+});
+
 
 // Text listener for adding to watchlist
 bot.on('text', async (ctx) => {

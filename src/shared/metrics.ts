@@ -10,12 +10,23 @@ export class MetricsCollector {
     this.eventsProcessed++;
   }
 
-  public static incrementTokensAnalyzed() {
-    QueueManager.getRedisConnection().incr('pulse:metrics:tokens_analyzed').catch(e => logger.error('[METRICS] Redis error:', e.message));
+  public static async incrementTokensAnalyzed() {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      await redis.incr('pulse:metrics:tokens_analyzed');
+    } catch (e: any) {
+      logger.error('[METRICS] Redis error in incrementTokensAnalyzed:', e.message);
+    }
   }
 
-  public static incrementTokensDiscarded() {
-    QueueManager.getRedisConnection().incr('pulse:metrics:tokens_discarded').catch(e => logger.error('[METRICS] Redis error:', e.message));
+
+  public static async incrementTokensDiscarded() {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      await redis.incr('pulse:metrics:tokens_discarded');
+    } catch (e: any) {
+      logger.error('[METRICS] Redis error in incrementTokensDiscarded:', e.message);
+    }
   }
 
   public static recordLatency(ms: number) {

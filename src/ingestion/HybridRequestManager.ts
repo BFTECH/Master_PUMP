@@ -4,13 +4,10 @@ import { CacheManager } from '../shared/cache';
 import { 
   TOKEN_ANALYSIS_COOLDOWN_MS, 
   MAX_CONCURRENT_HEAVY_ANALYSIS,
-  CANDIDATE_MIN_BUY_COUNT,
-  CANDIDATE_MIN_HOLDERS,
-  CANDIDATE_MIN_MARKETCAP
 } from '../shared/config';
 import { QueueManager } from '../queue/QueueManager';
-import { TradeReconstructionEngine } from '../engines/tradeReconstruction/TradeReconstructionEngine';
 import { RiskEngine } from '../engines/risk/RiskEngine';
+import Token from '../models/Token';
 
 class Semaphore {
   private active = 0;
@@ -45,14 +42,24 @@ class HybridRequestManagerService {
 
   /**
    * Processes a newly detected token candidate.
-   * Runs candidate filtering, deduplication, locks, cooldowns, and schedules heavy analysis.
+   *
+   * New strategy (fixes empty listings):
+   * 1. In-memory + Redis deduplication — skip tokens already queued.
+   * 2. IMMEDIATELY upsert the token to MongoDB with the WebSocket event data
+   *    so the bot menus always have tokens to display — no waiting for analysis.
+   * 3. Asynchronously run the heavy analysis pipeline (RiskEngine + AlphaScoring)
+   *    to enrich the token record over time.
+   *
+   * The old pre-filter (trade-reconstruction before saving) was the root cause of
+   * empty listings: brand-new tokens have 0 indexed transactions and were silently
+   * discarded before ever reaching the database.
    */
   public async handleCandidate(event: { mint: string; name?: string; symbol?: string; creator?: string; source: 'pumpportal' | 'pumpdev' }) {
     const mint = event.mint;
 
-    // 1. In-process deduplication check
+    // 1. In-process deduplication (fast path)
     if (CacheManager.tokenCandidateCache.has(mint)) {
-      logger.debug(`[HYBRID_REQ_MANAGER] Candidate ${mint} already seen recently in memory. Skipping.`);
+      logger.debug(`[HYBRID_REQ_MANAGER] Candidate ${mint} already seen in memory. Skipping.`);
       return;
     }
     CacheManager.tokenCandidateCache.set(mint, true);
@@ -60,7 +67,7 @@ class HybridRequestManagerService {
     // 2. Redis-backed authoritative deduplication
     try {
       const redisKey = `pulse:seen:${mint}`;
-      const isNew = await this.redisConnection.set(redisKey, '1', 'EX', 300, 'NX'); // 5 minutes TTL
+      const isNew = await this.redisConnection.set(redisKey, '1', 'EX', 300, 'NX'); // 5-min TTL
       if (!isNew) {
         logger.debug(`[HYBRID_REQ_MANAGER] Candidate ${mint} already seen in Redis. Skipping.`);
         return;
@@ -69,52 +76,48 @@ class HybridRequestManagerService {
       logger.warn(`[HYBRID_REQ_MANAGER] Redis seen-check error: ${err.message}. Proceeding anyway.`);
     }
 
-    logger.info(`[HYBRID_REQ_MANAGER] New candidate token detected: ${event.symbol || 'UNKNOWN'} (${mint})`);
+    logger.info(`[HYBRID_REQ_MANAGER] New candidate detected: ${event.symbol || 'UNKNOWN'} (${mint})`);
 
-    // 3. Quick trade reconstruction for Candidate Filtering
-    let trades: any[] = [];
+    // 3. IMMEDIATELY upsert token to MongoDB with WebSocket data.
+    //    $setOnInsert ensures we never overwrite analysis data on subsequent events
+    //    for the same token (e.g. duplicate WS messages from both providers).
     try {
-      // Do a lightweight trade reconstruction (last 15 txs) to evaluate candidate eligibility
-      trades = await TradeReconstructionEngine.reconstructTrades(mint, 15);
+      await Token.findOneAndUpdate(
+        { mint },
+        {
+          $setOnInsert: {
+            mint,
+            name: event.name || `Token-${mint.slice(0, 6)}`,
+            symbol: event.symbol || '???',
+            creator: event.creator || 'unknown',
+            source: event.source,
+            status: 'new',
+            alphaScore: 0,
+            riskScore: 0,
+            buyVelocity: 0,
+            momentum: 0,
+            marketcap: 0,
+            liquidity: 0,
+            holders: 0,
+            metrics: [],
+            firstSeenAt: new Date(),
+            lastUpdatedAt: new Date(),
+          }
+        },
+        { upsert: true, new: false }
+      );
+      MetricsCollector.incrementTokensAnalyzed();
+      logger.info(`[HYBRID_REQ_MANAGER] Token ${event.symbol || mint} persisted to DB immediately.`);
     } catch (err: any) {
-      logger.error(`[HYBRID_REQ_MANAGER] Pre-reconstruction failed for ${mint}:`, err.message);
+      logger.error(`[HYBRID_REQ_MANAGER] Failed to upsert token ${mint}:`, err.message);
+      // Continue — heavy analysis may still enrich the record
     }
 
-    const buysCount = trades.filter(t => t.side === 'buy').length;
-    const uniqueHolders = new Set(trades.map(t => t.wallet)).size;
-
-    // Estimate marketcap
-    let estimatedMc = 0;
-    if (trades.length > 0) {
-      const latest = trades[trades.length - 1];
-      const priceInSol = latest.amountSol / latest.amountToken;
-      estimatedMc = Math.round(priceInSol * 1_000_000_000 * 150);
-    }
-
-    // Apply CandidateFilter thresholds
-    if (buysCount < CANDIDATE_MIN_BUY_COUNT) {
-      logger.info(`[HYBRID_REQ_MANAGER] Candidate ${mint} discarded. Buys: ${buysCount} < Min: ${CANDIDATE_MIN_BUY_COUNT}`);
-      MetricsCollector.incrementError('DISCARDED_FILTER_BUYS');
-      return;
-    }
-
-    if (uniqueHolders < CANDIDATE_MIN_HOLDERS) {
-      logger.info(`[HYBRID_REQ_MANAGER] Candidate ${mint} discarded. Holders: ${uniqueHolders} < Min: ${CANDIDATE_MIN_HOLDERS}`);
-      MetricsCollector.incrementError('DISCARDED_FILTER_HOLDERS');
-      return;
-    }
-
-    if (estimatedMc < CANDIDATE_MIN_MARKETCAP) {
-      logger.info(`[HYBRID_REQ_MANAGER] Candidate ${mint} discarded. MC: $${estimatedMc} < Min: $${CANDIDATE_MIN_MARKETCAP}`);
-      MetricsCollector.incrementError('DISCARDED_FILTER_MC');
-      return;
-    }
-
-    // 4. Token Lock (Avoid concurrent analysis for the same token)
+    // 4. Token Lock (prevent concurrent analysis for the same token)
     let lockPromise = this.tokenLocks.get(mint);
     if (lockPromise) {
-      logger.debug(`[HYBRID_REQ_MANAGER] Analysis already running for ${mint}. Waiting for it...`);
-      return lockPromise;
+      logger.debug(`[HYBRID_REQ_MANAGER] Analysis already running for ${mint}.`);
+      return;
     }
 
     lockPromise = (async () => {
@@ -126,14 +129,16 @@ class HybridRequestManagerService {
     })();
 
     this.tokenLocks.set(mint, lockPromise);
-    await lockPromise;
+    // Fire-and-forget: don't await so the ingestion loop isn't blocked
+    lockPromise.catch(err => logger.error(`[HYBRID_REQ_MANAGER] Analysis error for ${mint}:`, err.message));
   }
 
   /**
-   * Executes the analysis workflow with cooldown checks, scheduler jitter, and concurrency limits.
+   * Executes the heavy analysis workflow with cooldown checks, jitter, and concurrency limits.
+   * Runs AFTER the token is already saved to MongoDB.
    */
   private async executeAnalysisWorkflow(mint: string) {
-    // 1. Check Cooldowns (Avoid re-analyzing same token within 60s)
+    // 1. Check Cooldowns (avoid re-analyzing the same token within TOKEN_ANALYSIS_COOLDOWN_MS)
     if (CacheManager.analysisLockCache.has(mint)) {
       logger.debug(`[HYBRID_REQ_MANAGER] Cooldown active for ${mint} (memory). Skipping analysis.`);
       return;
@@ -146,8 +151,7 @@ class HybridRequestManagerService {
         logger.debug(`[HYBRID_REQ_MANAGER] Cooldown active for ${mint} (Redis). Skipping analysis.`);
         return;
       }
-      
-      // Set cooldown lock early to prevent other instances from picking it up
+      // Set cooldown early to prevent duplicate analysis across instances
       await this.redisConnection.set(cooldownKey, '1', 'PX', TOKEN_ANALYSIS_COOLDOWN_MS);
     } catch (err: any) {
       logger.warn(`[HYBRID_REQ_MANAGER] Redis cooldown-check error: ${err.message}`);
@@ -155,26 +159,24 @@ class HybridRequestManagerService {
 
     CacheManager.analysisLockCache.set(mint, true);
 
-    // 2. Request Scheduler (Jitter delay of ±5 seconds to prevent rate-limit bursts)
+    // 2. Jitter delay (±5s) to spread RPC load and avoid rate-limit bursts
     const jitterDelay = Math.random() * 5000;
-    logger.debug(`[HYBRID_REQ_MANAGER] Scheduling analysis for ${mint} with jitter delay of ${(jitterDelay / 1000).toFixed(2)}s`);
+    logger.debug(`[HYBRID_REQ_MANAGER] Analysis for ${mint} delayed ${(jitterDelay / 1000).toFixed(2)}s (jitter)`);
     await new Promise((resolve) => setTimeout(resolve, jitterDelay));
 
-    // 3. Acquire Concurrency Semaphore
-    logger.debug(`[HYBRID_REQ_MANAGER] Acquiring concurrency slot for ${mint}...`);
+    // 3. Acquire global concurrency semaphore
     await this.semaphore.acquire();
-    logger.debug(`[HYBRID_REQ_MANAGER] Concurrency slot acquired for ${mint}. Running analysis.`);
+    logger.debug(`[HYBRID_REQ_MANAGER] Semaphore acquired for ${mint}. Running RiskEngine.`);
 
     try {
-      // 4. Run Risk and Alpha Scoring Engine (runs Trade Reconstruction internally)
+      // 4. RiskEngine internally runs TradeReconstructionEngine and enqueues AlphaScoring
       const riskEngine = new RiskEngine();
       await riskEngine.analyzeToken(mint);
     } catch (err: any) {
-      logger.error(`[HYBRID_REQ_MANAGER] Failed heavy analysis for ${mint}:`, err.message);
+      logger.error(`[HYBRID_REQ_MANAGER] Heavy analysis failed for ${mint}:`, err.message);
     } finally {
-      // 5. Release Concurrency Semaphore
       this.semaphore.release();
-      logger.debug(`[HYBRID_REQ_MANAGER] Concurrency slot released for ${mint}.`);
+      logger.debug(`[HYBRID_REQ_MANAGER] Semaphore released for ${mint}.`);
     }
   }
 }
