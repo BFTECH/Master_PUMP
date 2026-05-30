@@ -1,5 +1,5 @@
 import { Worker } from 'bullmq';
-import { Telegram } from 'telegraf';
+import { Telegram, Markup } from 'telegraf';
 import { QueueManager } from '../QueueManager';
 import { QUEUE_NAMES } from '../queues';
 import Alert from '../../models/Alert';
@@ -59,9 +59,14 @@ export const alertWorker = new Worker(
 
       if (telegramClient) {
         logger.info(`[alertWorker] Sending Telegram alert for ${alert.tokenMint} to channel ${channelId}`);
+        const keyboard = Markup.inlineKeyboard([
+          [Markup.button.url('💊 Comprar en Pump.fun', `https://pump.fun/${alert.tokenMint}`)]
+        ]);
+
         const tgMsg = await telegramClient.sendMessage(channelId, formattedMessage, {
           parse_mode: 'HTML',
-          link_preview_options: { is_disabled: true }
+          link_preview_options: { is_disabled: true },
+          reply_markup: keyboard.reply_markup
         });
 
         // Update alert document
