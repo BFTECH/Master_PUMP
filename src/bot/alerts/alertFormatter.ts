@@ -74,7 +74,7 @@ export class AlertFormatter {
 ${header}
 
 <b>Token:</b> $${token.symbol.toUpperCase()} (${token.name})
-<code>${token.mint}</code>
+<a href="https://pump.fun/${token.mint}"><code>${token.mint}</code></a>
 
 <b>Age:</b> ${ageStr}
 <b>MCAP:</b> ${mcapStr}
