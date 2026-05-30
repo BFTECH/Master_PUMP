@@ -1,10 +1,7 @@
-import mongoose from 'mongoose';
 import cron from 'node-cron';
 import Alert from '../models/Alert';
 import Token from '../models/Token';
-import { TradeReconstructionEngine } from '../engines/tradeReconstruction/TradeReconstructionEngine';
 import { logger } from '../shared/logger';
-import { config } from '../shared/config';
 
 export class RoiTrackerCron {
   private isRunning = false;
@@ -59,14 +56,23 @@ export class RoiTrackerCron {
       ...alerts24h.map(a => ({ alert: a, type: '24h' }))
     ];
 
+    if (allToUpdate.length === 0) {
+      logger.debug('[ROI_TRACKER] No alerts pending ROI update.');
+      return;
+    }
+
+    logger.info(`[ROI_TRACKER] Updating ROI for ${allToUpdate.length} alerts...`);
+
     for (const item of allToUpdate) {
       const { alert, type } = item;
       try {
-        // Reconstruct trades to get the freshest marketcap
-        await TradeReconstructionEngine.reconstructTrades(alert.tokenMint);
-        const token = await Token.findOne({ mint: alert.tokenMint });
-        
-        if (!token || !token.marketcap) continue;
+        // Read current marketcap directly from MongoDB — NO RPC calls needed
+        const token = await Token.findOne({ mint: alert.tokenMint }, { marketcap: 1 }).lean();
+
+        if (!token || !token.marketcap) {
+          logger.debug(`[ROI_TRACKER] Token ${alert.tokenMint} has no marketcap, skipping ${type} ROI.`);
+          continue;
+        }
 
         const currentMc = token.marketcap;
         const initialMc = alert.marketcapAtAlert;
@@ -86,9 +92,7 @@ export class RoiTrackerCron {
 
         await alert.save();
         logger.debug(`[ROI_TRACKER] Updated ${type} ROI for ${alert.tokenMint}: ${roi.toFixed(2)}%`);
-        
-        // Sleep to avoid rate limiting RPC
-        await new Promise(res => setTimeout(res, 2000));
+
       } catch (err: any) {
         logger.warn(`[ROI_TRACKER] Failed to update ROI for ${alert.tokenMint}: ${err.message}`);
       }
