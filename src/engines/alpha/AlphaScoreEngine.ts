@@ -131,16 +131,13 @@ export class AlphaScoreEngine {
       PollingScheduler.reschedule(mint, finalScore);
 
       // 5. Alert Triggering & Cooldown Evaluation
-      // Standard: alphaScore >= minAlphaScoreForAlert AND rugScore <= maxRugProbForAlert
-      // Emergency: alphaScore >= emergencyAlphaThreshold
-      const minAlertScore = sysConfig.minAlphaScoreForAlert || 71;
+      // We now trigger alerts starting from 40 to build an ROI tracking sample
+      const minAlertScore = sysConfig.minAlphaScoreForAlert || 40;
       const maxAlertRug = sysConfig.maxRugProbForAlert || 35;
-      const emergencyThreshold = sysConfig.emergencyAlphaThreshold || 86;
-
+      
       const meetsStandard = finalScore >= minAlertScore && rugScore <= maxAlertRug;
-      const meetsEmergency = finalScore >= emergencyThreshold;
 
-      if (meetsStandard || meetsEmergency) {
+      if (meetsStandard) {
         // Evaluate cooldown: max 1 alert per token every 5 minutes
         const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
         const recentAlert = await Alert.findOne({
@@ -149,9 +146,11 @@ export class AlphaScoreEngine {
         });
 
         if (!recentAlert) {
-          logger.info(`[ALPHA_SCORE_ENGINE] Alert threshold met for ${token.symbol} (${mint}). Queueing Telegram alert.`);
+          logger.info(`[ALPHA_SCORE_ENGINE] Alert threshold met for ${token.symbol} (${mint}). Queueing alert (Score: ${finalScore}).`);
           
-          const alertType = meetsEmergency ? 'early_alpha' : 'momentum_surge';
+          let alertType = 'radar';
+          if (finalScore >= 55) alertType = 'high_conviction';
+          else if (finalScore >= 48) alertType = 'early_alpha';
           
           const alertDoc = new Alert({
             tokenMint: mint,
@@ -162,6 +161,7 @@ export class AlphaScoreEngine {
               buyVelocity: token.buyVelocity || 0,
               smartMoneyCount: uniqueBuyers.length,
             },
+            marketcapAtAlert: token.marketcap || 0,
             telegramSent: false,
             createdAt: new Date(),
           });

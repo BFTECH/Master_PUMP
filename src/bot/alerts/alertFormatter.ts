@@ -57,16 +57,21 @@ export class AlertFormatter {
       const holderStatus = token.holders > 25 ? 'Healthy / Distributed' : 'Concentrated / Early';
 
       // Status label based on Alpha Score
-      let statusLabel = 'MONITOR CLOSELY';
-      if (alert.scoreSnapshot.alphaScore >= 86) {
-        statusLabel = '🚀 ALPHA EXPLODING';
-      } else if (alert.scoreSnapshot.alphaScore >= 71) {
-        statusLabel = '💪 STRONG MOMENTUM';
+      let statusLabel = '👁️ RADAR (MONITOR CLOSELY)';
+      if (alert.scoreSnapshot.alphaScore >= 55) {
+        statusLabel = '🚀 HIGH CONVICTION';
+      } else if (alert.scoreSnapshot.alphaScore >= 48) {
+        statusLabel = '🟢 EARLY SIGNAL';
       }
+
+      let header = '🚨 <b>PULSE ALPHA SIGNAL DETECTED</b>';
+      if (alert.alertType === 'high_conviction') header = '🚀 <b>HIGH CONVICTION ALPHA DETECTED</b>';
+      else if (alert.alertType === 'early_alpha') header = '🟢 <b>EARLY SIGNAL DETECTED</b>';
+      else if (alert.alertType === 'radar') header = '👁️ <b>RADAR TOKEN DETECTED</b>';
 
       // Generate HTML Message
       const message = `
-🚨 <b>PULSE ALPHA SIGNAL DETECTED</b>
+${header}
 
 <b>Token:</b> $${token.symbol.toUpperCase()} (${token.name})
 <code>${token.mint}</code>

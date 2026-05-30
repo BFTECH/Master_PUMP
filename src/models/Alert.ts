@@ -2,12 +2,19 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IAlert extends Document {
   tokenMint: string;
-  alertType: 'early_alpha' | 'momentum_surge' | 'smart_money_entry' | 'migration' | 'risk_warning';
+  alertType: 'radar' | 'early_alpha' | 'momentum_surge' | 'smart_money_entry' | 'migration' | 'risk_warning' | 'high_conviction';
   scoreSnapshot: {
     alphaScore: number;
     riskScore: number;
     buyVelocity: number;
     smartMoneyCount: number;
+  };
+  priceAtAlert?: number;
+  marketcapAtAlert?: number;
+  roiSnapshots?: {
+    roi1h?: number;
+    roi6h?: number;
+    roi24h?: number;
   };
   telegramSent: boolean;
   telegramMessageId?: number;
@@ -18,7 +25,7 @@ const AlertSchema = new Schema<IAlert>({
   tokenMint: { type: String, required: true, index: true },
   alertType: {
     type: String,
-    enum: ['early_alpha', 'momentum_surge', 'smart_money_entry', 'migration', 'risk_warning'],
+    enum: ['radar', 'early_alpha', 'momentum_surge', 'smart_money_entry', 'migration', 'risk_warning', 'high_conviction'],
     required: true
   },
   scoreSnapshot: {
@@ -27,9 +34,16 @@ const AlertSchema = new Schema<IAlert>({
     buyVelocity: { type: Number, required: true },
     smartMoneyCount: { type: Number, default: 0 }
   },
+  priceAtAlert: { type: Number },
+  marketcapAtAlert: { type: Number },
+  roiSnapshots: {
+    roi1h: { type: Number },
+    roi6h: { type: Number },
+    roi24h: { type: Number }
+  },
   telegramSent: { type: Boolean, default: false },
   telegramMessageId: { type: Number },
-  createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 7 } // 7 days TTL
+  createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 } // Keep for 30 days to allow long-term tracking
 });
 
 export default mongoose.model<IAlert>('Alert', AlertSchema);

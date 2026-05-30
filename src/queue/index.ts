@@ -8,6 +8,7 @@ import { closeSmartMoneyWorker } from './workers/smartMoneyWorker';
 import { closeRiskAnalysisWorker } from './workers/riskAnalysisWorker';
 import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
 import { closeAlertWorker } from './workers/alertWorker';
+import { roiTrackerCron } from '../workers/RoiTrackerCron';
 
 async function startWorkers() {
   logger.info('Starting SolSwap Pulse AI Workers process...');
@@ -17,6 +18,9 @@ async function startWorkers() {
 
   // Start metrics reporting
   MetricsCollector.startReporting(60000);
+
+  // Start ROI tracking cron
+  roiTrackerCron.start();
 
   logger.info('Pulse Workers initialized. Ready to process queues.');
 

@@ -32,6 +32,12 @@ export const alertWorker = new Worker(
         return;
       }
 
+      // Radar alerts are stored for ROI tracking but not broadcasted to Telegram
+      if (alert.alertType === 'radar') {
+        logger.debug(`[alertWorker] Alert ${alertId} is 'radar'. Kept silently in DB.`);
+        return;
+      }
+
       // Format Bloomberg style HTML message
       const formattedMessage = await AlertFormatter.format(alert);
       if (!formattedMessage) {
