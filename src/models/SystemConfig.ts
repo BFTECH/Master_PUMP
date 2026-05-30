@@ -20,6 +20,7 @@ export interface ISystemConfig extends Document {
   emergencyAlphaThreshold: number;
   trackedWallets: string[];
   watchlistTokens: string[];
+  radarChannelId?: string;
 }
 
 const SystemConfigSchema = new Schema<ISystemConfig>({
@@ -41,6 +42,7 @@ const SystemConfigSchema = new Schema<ISystemConfig>({
   emergencyAlphaThreshold: { type: Number, default: config.defaultAlertSettings.emergencyAlphaThreshold },
   trackedWallets: { type: [String], default: [] },
   watchlistTokens: { type: [String], default: [] },
+  radarChannelId: { type: String, default: '' },
 });
 
 const SystemConfigModel = mongoose.model<ISystemConfig>('SystemConfig', SystemConfigSchema);

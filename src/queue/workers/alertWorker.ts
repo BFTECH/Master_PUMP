@@ -32,10 +32,17 @@ export const alertWorker = new Worker(
         return;
       }
 
-      // Radar alerts are stored for ROI tracking but not broadcasted to Telegram
+      const sysConfig = await getSystemConfig();
+      let channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
+
+      // Route Radar alerts to a secondary channel, or keep silently in DB if not configured
       if (alert.alertType === 'radar') {
-        logger.debug(`[alertWorker] Alert ${alertId} is 'radar'. Kept silently in DB.`);
-        return;
+        if (sysConfig.radarChannelId) {
+          channelId = sysConfig.radarChannelId;
+        } else {
+          logger.debug(`[alertWorker] Alert ${alertId} is 'radar' but no radarChannelId configured. Kept silently in DB.`);
+          return;
+        }
       }
 
       // Format Bloomberg style HTML message
@@ -44,10 +51,6 @@ export const alertWorker = new Worker(
         logger.warn(`[alertWorker] Failed to format message for alert: ${alertId}`);
         return;
       }
-
-      // Load channel configuration
-      const sysConfig = await getSystemConfig();
-      const channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
 
       if (!channelId) {
         logger.warn(`[alertWorker] No Telegram channel ID configured for alerts. Skipping send.`);
