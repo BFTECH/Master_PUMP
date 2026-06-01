@@ -152,7 +152,7 @@ export class HeliusProvider {
       logger.error(`[HELIUS_PROVIDER] Failed to fetch parsed transactions for ${address}:`, error.message);
       MetricsCollector.incrementError('HELIUS_PROVIDER');
       HealthMonitor.recordResult('helius', false);
-      return [];
+      throw error;
     }
   }
 }

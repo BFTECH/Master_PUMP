@@ -1,3 +1,5 @@
+import { PublicKey } from '@solana/web3.js';
+import { RpcProvider } from './RpcProvider';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { MetricsCollector } from '../shared/metrics';
@@ -60,9 +62,6 @@ export class AlchemyProvider {
     return 1000;
   }
 
-  /**
-   * Fetches parsed transactions (Asset Transfers in Alchemy)
-   */
   public static async getParsedTransactions(address: string, limit = 20): Promise<any[]> {
     if (!config.alchemyRpcUrl) {
       return [];
@@ -70,40 +69,23 @@ export class AlchemyProvider {
 
     const start = Date.now();
     try {
-      // Assuming Alchemy Solana enhanced API (not all EVM methods apply directly, 
-      // but if we are using an equivalent, it goes here.
-      // We use getSignaturesForAddress as a basic fallback if getAssetTransfers isn't available for Sol
-      const response = await fetch(config.alchemyRpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 'alchemy-txs',
-          method: 'getSignaturesForAddress',
-          params: [address, { limit }]
-        })
+      const sigs = await RpcProvider.execute(async (conn) => {
+        return await conn.getSignaturesForAddress(new PublicKey(address), { limit });
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const json = await response.json() as any;
       HealthMonitor.recordResult('alchemy', true, Date.now() - start);
       
-      // Map it to vaguely resemble Helius parsed format for the reconstructor
-      const sigs = json.result || [];
       return sigs.map((s: any) => ({
         signature: s.signature,
-        type: 'UNKNOWN', // Will need tx fetch to know type
-        timestamp: s.blockTime,
+        type: 'UNKNOWN',
+        timestamp: s.blockTime ? new Date(s.blockTime * 1000) : new Date(),
         source: 'ALCHEMY'
       }));
     } catch (error: any) {
       logger.error(`[ALCHEMY_PROVIDER] Failed to fetch parsed transactions for ${address}:`, error.message);
       MetricsCollector.incrementError('ALCHEMY_PROVIDER');
       HealthMonitor.recordResult('alchemy', false);
-      return [];
+      throw error;
     }
   }
 }
