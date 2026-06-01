@@ -9,6 +9,8 @@ import { closeRiskAnalysisWorker } from './workers/riskAnalysisWorker';
 import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
 import { closeAlertWorker } from './workers/alertWorker';
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
+import Token from '../models/Token';
+import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 
 async function startWorkers() {
   logger.info('Starting SolSwap Pulse AI Workers process...');
@@ -21,6 +23,23 @@ async function startWorkers() {
 
   // Start ROI tracking cron
   roiTrackerCron.start();
+
+  // Load recent active tokens and reschedule their reanalysis timers to survive process restarts
+  try {
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const activeTokens = await Token.find({
+      status: 'new',
+      createdAt: { $gte: twoHoursAgo }
+    });
+    if (activeTokens.length > 0) {
+      logger.info(`[WORKERS_STARTUP] Rescheduling reanalysis for ${activeTokens.length} active tokens found in DB.`);
+      for (const t of activeTokens) {
+        PollingScheduler.scheduleReanalysis(t.mint, t.alphaScore);
+      }
+    }
+  } catch (err: any) {
+    logger.error('[WORKERS_STARTUP] Error rescheduling active tokens on startup:', err.message);
+  }
 
   logger.info('Pulse Workers initialized. Ready to process queues.');
 

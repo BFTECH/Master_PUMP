@@ -46,6 +46,15 @@ class PollingSchedulerService {
           return;
         }
 
+        // Auto-kill polling for tokens older than 2 hours to prevent memory leaks and RPC credit waste
+        const twoHoursMs = 2 * 60 * 60 * 1000;
+        if (token.firstSeenAt && (Date.now() - new Date(token.firstSeenAt).getTime() > twoHoursMs)) {
+          logger.info(`[POLLING_SCHEDULER] Token ${mint} reached max polling age (2 hours). Marking as dead and cancelling polling.`);
+          await Token.updateOne({ mint }, { status: 'dead' });
+          this.cancelReanalysis(mint);
+          return;
+        }
+
         logger.debug(`[POLLING_SCHEDULER] Triggering scheduled reanalysis for token: ${mint}`);
         await riskAnalysisQueue.add('risk-analysis', { mint });
       } catch (err: any) {

@@ -66,15 +66,36 @@ export class RoiTrackerCron {
     for (const item of allToUpdate) {
       const { alert, type } = item;
       try {
-        // Read current marketcap directly from MongoDB — NO RPC calls needed
-        const token = await Token.findOne({ mint: alert.tokenMint }, { marketcap: 1 }).lean();
+        let currentMc = 0;
+        try {
+          // Fetch real-time marketcap directly from pump.fun frontend API to avoid stale DB records
+          const apiRes = await fetch(`https://frontend-api-v3.pump.fun/coins/${alert.tokenMint}`);
+          if (apiRes.ok) {
+            const data: any = await apiRes.json();
+            if (data && typeof data.usd_market_cap === 'number') {
+              currentMc = data.usd_market_cap;
+              logger.debug(`[ROI_TRACKER] Fetched real-time MC for ${alert.tokenMint} from pump.fun: $${currentMc}`);
+            }
+          } else {
+            logger.warn(`[ROI_TRACKER] Pump.fun API returned status ${apiRes.status} for ${alert.tokenMint}`);
+          }
+        } catch (apiErr: any) {
+          logger.warn(`[ROI_TRACKER] Failed to fetch real-time marketcap from pump.fun for ${alert.tokenMint}: ${apiErr.message}`);
+        }
 
-        if (!token || !token.marketcap) {
+        // Fallback to MongoDB if API failed
+        if (!currentMc) {
+          const token = await Token.findOne({ mint: alert.tokenMint }, { marketcap: 1 }).lean();
+          if (token && token.marketcap) {
+            currentMc = token.marketcap;
+          }
+        }
+
+        if (!currentMc) {
           logger.debug(`[ROI_TRACKER] Token ${alert.tokenMint} has no marketcap, skipping ${type} ROI.`);
           continue;
         }
 
-        const currentMc = token.marketcap;
         const initialMc = alert.marketcapAtAlert;
 
         let roi = 0;
