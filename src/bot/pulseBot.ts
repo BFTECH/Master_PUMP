@@ -244,7 +244,7 @@ bot.action('menu:help', async (ctx) => {
 Aquí tienes una explicación detallada de cada sección del bot:
 
 🚀 <b>New Alpha:</b>
-Detección en tiempo real de tokens con alta puntuación. Filtra tokens con Alpha Score >= 70 y ordena por orden de llegada. Su motor evalúa 7 factores ponderados (calidad de carteras, velocidad, liquidez, etc.).
+Detección en tiempo real de tokens con alta puntuación. Filtra tokens con Alpha Score &gt;= 70 y ordena por orden de llegada. Su motor evalúa 7 factores ponderados (calidad de carteras, velocidad, liquidez, etc.).
 
 🔥 <b>Top Movers:</b>
 Unifica las antiguas secciones de Momentum y Trending. Te permite ordenar los tokens más activos por:
@@ -255,7 +255,7 @@ Unifica las antiguas secciones de Momentum y Trending. Te permite ordenar los to
 Monitorea compras realizadas por wallets inteligentes (Winrate real alto, rentabilidad alta e historial limpio sin rug pulls). Detecta compras coordinadas on-chain en tiempo real.
 
 🛡️ <b>Safe Early:</b>
-Lista tokens extremadamente nuevos (menores a 30 minutos de edad) que tienen un nivel de riesgo muy bajo (Risk Score < 30%) y buen calentamiento de score (Alpha Score > 50).
+Lista tokens extremadamente nuevos (menores a 30 minutos de edad) que tienen un nivel de riesgo muy bajo (Risk Score &lt; 30%) y buen calentamiento de score (Alpha Score &gt; 50).
 
 👀 <b>Watchlist:</b>
 Tu panel de seguimiento personalizado. Muestra los tokens que agregas manualmente, enseñando su variación de precio/Market Cap y edad actual.
