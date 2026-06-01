@@ -5,7 +5,7 @@ export async function renderSafeEarlyMenu(page: number) {
   const pageSize = 5;
   const skip = page * pageSize;
   
-  const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+  const fifteenMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
   const query = {
     firstSeenAt: { $gte: fifteenMinutesAgo },
     riskScore: { $lt: 30 },
@@ -44,7 +44,7 @@ export async function renderSafeEarlyMenu(page: number) {
   buttons.push([Markup.button.callback('🏠 Menú Principal', 'menu:main')]);
 
   return {
-    text: `🛡️ <b>SAFE EARLY TOKENS</b>\n\nTokens recién creados (&lt; 15 min de edad) con bajo nivel de riesgo (Risk Score &lt; 30) y señales positivas (Alpha Score &gt; 50).\n\nTotal detectados: ${total}`,
+    text: `🛡️ <b>SAFE EARLY TOKENS</b>\n\nTokens recién creados (&lt; 30 min de edad) con bajo nivel de riesgo (Risk Score &lt; 30) y señales positivas (Alpha Score &gt; 50).\n\nTotal detectados: ${total}`,
     keyboard: Markup.inlineKeyboard(buttons)
   };
 }

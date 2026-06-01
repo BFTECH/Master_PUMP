@@ -6,15 +6,19 @@ import { logger } from '../shared/logger';
 import { authMiddleware, clearAuthCache } from './middleware/auth';
 import { getMainMenuKeyboard } from './menus/mainMenu';
 import { renderAlphaMenu } from './menus/alphaMenu';
-import { renderMomentumMenu } from './menus/momentumMenu';
+import { renderTopMoversMenu } from './menus/topMoversMenu';
 import { renderSmartMoneyMenu } from './menus/smartMoneyMenu';
 import { renderSafeEarlyMenu } from './menus/safeEarlyMenu';
 import { renderHighRiskMenu } from './menus/highRiskMenu';
-import { renderTrendingMenu } from './menus/trendingMenu';
 import { renderWatchlistMenu } from './menus/watchlistMenu';
+import { renderRendimientoMenu } from './menus/rendimientoMenu';
 import Token from '../models/Token';
+import Alert from '../models/Alert';
+import SmartWallet from '../models/SmartWallet';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import { MetricsCollector } from '../shared/metrics';
+import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s } from '../utils/rpcHealth';
+import { HealthMonitor } from '../shared/HealthMonitor';
 
 if (!config.telegramToken) {
   logger.error('TELEGRAM_TOKEN is missing from environment. Bot cannot start.');
@@ -167,9 +171,17 @@ bot.action(/^menu:alpha:(\d+)$/, async (ctx) => {
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
-bot.action(/^menu:momentum:(\d+)$/, async (ctx) => {
+bot.action(/^menu:top_movers:(\d+):(velocity|growth)$/, async (ctx) => {
   const page = parseInt(ctx.match[1], 10);
-  const { text, keyboard } = await renderMomentumMenu(page);
+  const mode = ctx.match[2] as 'velocity' | 'growth';
+  const { text, keyboard } = await renderTopMoversMenu(page, mode);
+  await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+});
+
+// Fallback: top_movers without mode defaults to velocity
+bot.action(/^menu:top_movers:(\d+)$/, async (ctx) => {
+  const page = parseInt(ctx.match[1], 10);
+  const { text, keyboard } = await renderTopMoversMenu(page, 'velocity');
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
@@ -191,20 +203,28 @@ bot.action(/^menu:high_risk:(\d+)$/, async (ctx) => {
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
-bot.action(/^menu:trending:(\d+)$/, async (ctx) => {
-  const page = parseInt(ctx.match[1], 10);
-  const { text, keyboard } = await renderTrendingMenu(page);
-  await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
-});
-
 bot.action(/^menu:watchlist:(\d+)$/, async (ctx) => {
   const page = parseInt(ctx.match[1], 10);
   const { text, keyboard } = await renderWatchlistMenu(page);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
+bot.action('menu:rendimiento', async (ctx) => {
+  try {
+    const { text, keyboard } = await renderRendimientoMenu();
+    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+  } catch (err: any) {
+    logger.error('[PULSE_BOT] Error rendering Rendimiento panel:', err.message);
+    await ctx.answerCbQuery('Error al cargar el dashboard.', { show_alert: true });
+  }
+});
+
 bot.action('watchlist:add_prompt', async (ctx) => {
   await ctx.reply('Envía el Mint/Contrato del token que deseas añadir a la Watchlist:');
+  await ctx.answerCbQuery();
+});
+
+bot.action('noop', async (ctx) => {
   await ctx.answerCbQuery();
 });
 
@@ -240,6 +260,25 @@ async function buildSistemaPanel() {
   const snapshot = await MetricsCollector.getSnapshot();
   const isRunning = await getProcessesRunning();
 
+  // ── RPC Health ──────────────────────────────────────────────────────────
+  const pubRpc = getPublicRpcStatus();
+  const helRpc = getHeliusRpcStatus();
+  const errors429 = await getErrors429Last60s();
+
+  function rpcLine(rpc: ReturnType<typeof getPublicRpcStatus>): string {
+    const icon = rpc.status === 'ok' ? '🟢' : rpc.status === 'slow' ? '🟡' : '🔴';
+    const lat = rpc.latencyMs !== null ? `${rpc.latencyMs}ms` : 'N/A';
+    return `${icon} ${rpc.name}: ${lat}`;
+  }
+
+  // ── Alert stats (today) ─────────────────────────────────────────────────
+  const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [alertsHoy, smartWalletsCount] = await Promise.all([
+    Alert.countDocuments({ telegramSent: true, createdAt: { $gte: oneDayAgo } }),
+    SmartWallet.countDocuments(),
+  ]);
+
+  // ── Queue stats ─────────────────────────────────────────────────────────
   let queueStats = 'N/A (Redis no disponible)';
   try {
     const {
@@ -271,16 +310,37 @@ async function buildSistemaPanel() {
     ? '🟢 <b>Ingestion + Workers: ACTIVOS</b>'
     : '🔴 <b>Ingestion + Workers: PAUSADOS</b> (ahorrando AWS free tier)';
 
+  // ── Helius / Alchemy provider health ────────────────────────────────────
+  const heliusHealth = HealthMonitor.getHealth('helius');
+  const alchemyHealth = HealthMonitor.getHealth('alchemy');
+  function providerLine(name: string, h: ReturnType<typeof HealthMonitor.getHealth>): string {
+    const icon = h.isUp ? '🟢' : '🔴';
+    const lat = h.latencyMs > 0 ? `${Math.round(h.latencyMs)}ms` : 'N/A';
+    const fr = `${(h.failureRate * 100).toFixed(0)}% fail`;
+    return `${icon} ${name}: ${lat} | ${fr}`;
+  }
+
   const healthText = [
     '🩺 <b>ESTADO DEL SISTEMA PULSE AI</b>',
     '',
     '<b>⚙️ Procesos:</b>',
     processStatus,
     '',
+    '<b>📡 RPC Health:</b>',
+    rpcLine(pubRpc),
+    rpcLine(helRpc),
+    `🔥 Errores 429 (último min): ${errors429}`,
+    '',
+    '<b>🔌 Providers (Ingestion):</b>',
+    providerLine('Helius', heliusHealth),
+    providerLine('Alchemy', alchemyHealth),
+    '',
     '<b>📊 Métricas:</b>',
     `• Tokens analizados: ${snapshot.tokensAnalyzed}`,
     `• Tokens descartados: ${snapshot.tokensDiscarded}`,
     `• Latencia promedio: ${snapshot.avgPipelineLatencyMs.toFixed(1)}ms`,
+    `• Alertas enviadas hoy: ${alertsHoy}`,
+    `• Smart Wallets perfiladas: ${smartWalletsCount}`,
     `• Errores: ${JSON.stringify(snapshot.errorsByModule)}`,
     '',
     '<b>📬 Backlog de Colas (BullMQ):</b>',
