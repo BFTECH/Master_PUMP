@@ -25,9 +25,9 @@ export class AlphaScoreEngine {
       const rugScore = token.riskScore || 0;
 
       // 1. Enforce Kill Switch
-      const killThreshold = sysConfig.rugScoreKillThreshold || 70;
-      if (rugScore > killThreshold) {
-        logger.info(`[ALPHA_SCORE_ENGINE] Rug probability (${rugScore}%) exceeds kill threshold (${killThreshold}%). Score set to 0.`);
+      const hardKillThreshold = sysConfig.rugScoreHardKill ?? 90;
+      if (rugScore > hardKillThreshold) {
+        logger.info(`[ALPHA_SCORE_ENGINE] Rug probability (${rugScore}%) exceeds hard kill threshold (${hardKillThreshold}%). Score set to 0.`);
         token.alphaScore = 0;
         await token.save();
         PollingScheduler.cancelReanalysis(mint);
@@ -108,24 +108,17 @@ export class AlphaScoreEngine {
         (narrative * weights.narrative) +
         (marketConditions * weights.marketConditions);
 
-      const baseScore = positiveScore * 100;
-
-      // 4. Compute Penalties
-      const washScoreRatio = await RugDetectors.washTrading(mint);
-      const creatorConcentrationRatio = await RugDetectors.creatorConcentration(mint, token.creator);
-
-      const penaltyRug = (rugScore / 100) * 40;
-      const penaltyWash = washScoreRatio * 25;
-      const penaltyCreator = creatorConcentrationRatio * 20;
-      const totalPenalty = penaltyRug + penaltyWash + penaltyCreator;
-
-      const finalScore = Math.round(Math.max(0, baseScore - totalPenalty));
+      // V2: Multiplicative risk-adjusted scoring
+      // R is already in [0, 100] from RiskEngine, normalize to [0, 1]
+      const R = rugScore / 100;
+      const gamma = sysConfig.riskGamma ?? 2.0;
+      const finalScore = Math.round(100 * positiveScore * Math.pow(1 - R, gamma));
 
       // Save final score to MongoDB
       token.alphaScore = finalScore;
       await token.save();
 
-      logger.info(`[ALPHA_SCORE_ENGINE] Token ${token.symbol} Alpha Score: ${finalScore} (Base: ${baseScore.toFixed(1)}, Penalty: ${totalPenalty.toFixed(1)})`);
+      logger.info(`[ALPHA_SCORE_ENGINE] Token ${token.symbol} Alpha: ${finalScore} (M=${positiveScore.toFixed(3)}, R=${R.toFixed(3)}, γ=${gamma})`);
 
       // Update reanalysis interval based on new score
       PollingScheduler.reschedule(mint, finalScore);
@@ -158,6 +151,7 @@ export class AlphaScoreEngine {
             scoreSnapshot: {
               alphaScore: finalScore,
               riskScore: rugScore,
+              momentumScore: Math.round(positiveScore * 100),
               buyVelocity: token.buyVelocity || 0,
               smartMoneyCount: uniqueBuyers.length,
             },

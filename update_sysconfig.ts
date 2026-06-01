@@ -8,6 +8,8 @@ async function run() {
   const sysConfig = await getSystemConfig();
   
   sysConfig.minAlphaScoreForAlert = 40;
+  sysConfig.riskGamma = 2.0;
+  sysConfig.rugScoreHardKill = 90;
   // If we need a secondary channel, we can set it up here or just use the DB
   await sysConfig.save();
   console.log('Updated SystemConfig:', sysConfig);

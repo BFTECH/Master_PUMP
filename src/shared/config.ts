@@ -72,5 +72,7 @@ export const config = {
     maxRugProbForAlert: 35,
     rugScoreKillThreshold: 70,
     emergencyAlphaThreshold: 86,
+    riskGamma: 2.0,
+    rugScoreHardKill: 90,
   }
 };

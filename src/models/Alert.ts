@@ -6,6 +6,7 @@ export interface IAlert extends Document {
   scoreSnapshot: {
     alphaScore: number;
     riskScore: number;
+    momentumScore?: number;
     buyVelocity: number;
     smartMoneyCount: number;
   };
@@ -31,6 +32,7 @@ const AlertSchema = new Schema<IAlert>({
   scoreSnapshot: {
     alphaScore: { type: Number, required: true },
     riskScore: { type: Number, required: true },
+    momentumScore: { type: Number, default: 0 },
     buyVelocity: { type: Number, required: true },
     smartMoneyCount: { type: Number, default: 0 }
   },

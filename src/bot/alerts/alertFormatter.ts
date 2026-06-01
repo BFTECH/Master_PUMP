@@ -95,6 +95,7 @@ ${header}
 <b>Liquidez:</b> ${liqStr}
 
 <b>Puntuación Alpha:</b> <b>${alert.scoreSnapshot.alphaScore}/100</b>
+<b>Momentum:</b> ${alert.scoreSnapshot.momentumScore !== undefined ? alert.scoreSnapshot.momentumScore : 'N/D'}/100
 <b>Perfil de Riesgo:</b> <b>${riskLabel}</b> (Prob. de Rug: ${alert.scoreSnapshot.riskScore}%)
 
 <b>Actividad de Smart Money:</b>
