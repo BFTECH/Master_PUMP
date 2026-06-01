@@ -15,7 +15,8 @@ export const getMainMenuKeyboard = () => {
       Markup.button.callback('📊 Rendimiento', 'menu:rendimiento')
     ],
     [
-      Markup.button.callback('🩺 Sistema', 'menu:system')
+      Markup.button.callback('🩺 Sistema', 'menu:system'),
+      Markup.button.callback('❓ Ayuda', 'menu:help')
     ]
   ]);
 };

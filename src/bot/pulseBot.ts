@@ -17,7 +17,7 @@ import Alert from '../models/Alert';
 import SmartWallet from '../models/SmartWallet';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import { MetricsCollector } from '../shared/metrics';
-import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { HealthMonitor } from '../shared/HealthMonitor';
 
 if (!config.telegramToken) {
@@ -217,9 +217,14 @@ bot.action('menu:rendimiento', async (ctx) => {
   try {
     const { text, keyboard } = await renderRendimientoMenu();
     await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+    await ctx.answerCbQuery('Actualizado').catch(() => {});
   } catch (err: any) {
-    logger.error('[PULSE_BOT] Error rendering Rendimiento panel:', err.message);
-    await ctx.answerCbQuery('Error al cargar el dashboard.', { show_alert: true });
+    if (err.message && err.message.includes('message is not modified')) {
+      await ctx.answerCbQuery('Actualizado (sin cambios)').catch(() => {});
+    } else {
+      logger.error('[PULSE_BOT] Error rendering Rendimiento panel:', err.message);
+      await ctx.answerCbQuery('Error al cargar el dashboard.', { show_alert: true });
+    }
   }
 });
 
@@ -230,6 +235,55 @@ bot.action('watchlist:add_prompt', async (ctx) => {
 
 bot.action('noop', async (ctx) => {
   await ctx.answerCbQuery();
+});
+
+bot.action('menu:help', async (ctx) => {
+  const helpText = `
+❓ <b>CENTRO DE AYUDA — TERMINAL PULSE AI</b>
+
+Aquí tienes una explicación detallada de cada sección del bot:
+
+🚀 <b>New Alpha:</b>
+Detección en tiempo real de tokens con alta puntuación. Filtra tokens con Alpha Score >= 70 y ordena por orden de llegada. Su motor evalúa 7 factores ponderados (calidad de carteras, velocidad, liquidez, etc.).
+
+🔥 <b>Top Movers:</b>
+Unifica las antiguas secciones de Momentum y Trending. Te permite ordenar los tokens más activos por:
+  • <b>Velocidad de Compra</b> (transacciones en los últimos 60 segundos).
+  • <b>Crecimiento de Market Cap</b> (% de crecimiento desde su primer registro).
+
+🧠 <b>Smart Money:</b>
+Monitorea compras realizadas por wallets inteligentes (Winrate real alto, rentabilidad alta e historial limpio sin rug pulls). Detecta compras coordinadas on-chain en tiempo real.
+
+🛡️ <b>Safe Early:</b>
+Lista tokens extremadamente nuevos (menores a 30 minutos de edad) que tienen un nivel de riesgo muy bajo (Risk Score < 30%) y buen calentamiento de score (Alpha Score > 50).
+
+👀 <b>Watchlist:</b>
+Tu panel de seguimiento personalizado. Muestra los tokens que agregas manualmente, enseñando su variación de precio/Market Cap y edad actual.
+
+📊 <b>Rendimiento:</b>
+Un dashboard ROI de alertas en tiempo real. Muestra las estadísticas de las alertas del día y el rendimiento promedio obtenido a +1h, +6h y +24h en los últimos 7 días.
+
+🩺 <b>Sistema:</b>
+Muestra la salud operativa del bot: PM2 ingestion, latencias de RPCs (Alchemy y Helius), errores de límite (429) y métricas generales del flujo de datos.
+  `;
+
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('🏠 Menú Principal', 'menu:main')]
+  ]);
+
+  try {
+    await ctx.editMessageText(helpText.trim(), {
+      parse_mode: 'HTML',
+      reply_markup: keyboard.reply_markup
+    });
+    await ctx.answerCbQuery().catch(() => {});
+  } catch (err: any) {
+    if (err.message && err.message.includes('message is not modified')) {
+      await ctx.answerCbQuery('Actualizado').catch(() => {});
+    } else {
+      await ctx.reply(helpText.trim(), { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+    }
+  }
 });
 
 // ─── PM2 PROCESS CONTROL HELPERS ─────────────────────────────────────────────
@@ -372,9 +426,14 @@ bot.action('menu:system', async (ctx) => {
       parse_mode: 'HTML',
       reply_markup: keyboard.reply_markup
     });
+    await ctx.answerCbQuery('Actualizado').catch(() => {});
   } catch (err: any) {
-    logger.error('[PULSE_BOT] Error rendering Sistema panel:', err.message);
-    await ctx.answerCbQuery('Error al cargar el panel.', { show_alert: true });
+    if (err.message && err.message.includes('message is not modified')) {
+      await ctx.answerCbQuery('Actualizado (sin cambios)').catch(() => {});
+    } else {
+      logger.error('[PULSE_BOT] Error rendering Sistema panel:', err.message);
+      await ctx.answerCbQuery('Error al cargar el panel.', { show_alert: true });
+    }
   }
 });
 
@@ -438,6 +497,26 @@ async function startBot() {
   logger.info('Connecting to Database for Pulse Bot...');
   await connectDB();
   
+  // Start background RPC health checking (60s loop)
+  logger.info('Starting background RPC health polling...');
+  startRpcHealthPolling(undefined, 60000);
+  
+  // Set Spanish Translated Descriptions dynamically
+  const botDescription = `🚀 SOLSWAP PULSE AI — INTEL TERMINAL v1.0
+
+Panel inteligente de detección de alpha para Solana microcaps.
+
+🚀 New Alpha: Detección de tokens con puntuación alta (Alpha Score >= 70).
+🔥 Top Movers: Monitoreo en vivo de velocidad de compra y crecimiento de Market Cap.
+🧠 Smart Money: Análisis de wallets inteligentes, winrate y clusters de compra.
+🛡️ Safe Early: Identificación de tokens con bajo riesgo y edad < 30 min.
+👀 Watchlist: Panel de seguimiento personalizado con deltas en tiempo real.
+📊 Rendimiento: Dashboard ROI de alertas (+1h, +6h, +24h).
+🩺 Sistema: Diagnóstico en tiempo real de latencias, errores 429 y colas.`;
+
+  await bot.telegram.setMyDescription(botDescription).catch(err => logger.error('Error setMyDescription:', err));
+  await bot.telegram.setMyShortDescription('Terminal inteligente de detección de alpha en Solana.').catch(err => logger.error('Error setMyShortDescription:', err));
+
   logger.info('Launching SolSwap Pulse AI Telegram Bot...');
   bot.launch();
   
