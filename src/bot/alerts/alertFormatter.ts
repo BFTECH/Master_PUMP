@@ -69,18 +69,30 @@ export class AlertFormatter {
         : 0;
       const holderStatus = token.holders > 25 ? 'Saludable / Distribuido' : 'Concentrado / Temprano';
 
-      // Status label based on Alpha Score
+      // Status label based on Alpha Score or Alert Type
       let statusLabel = '👁️ RADAR (MONITOREAR DE CERCA)';
-      if (alert.scoreSnapshot.alphaScore >= 55) {
+      if (alert.alertType === 'high_conviction' || alert.scoreSnapshot.alphaScore >= 55) {
         statusLabel = '🚀 ALTA CONVICCIÓN';
-      } else if (alert.scoreSnapshot.alphaScore >= 48) {
+      } else if (alert.alertType === 'early_alpha' || alert.scoreSnapshot.alphaScore >= 48) {
         statusLabel = '🟢 SEÑAL TEMPRANA';
+      } else if (alert.alertType === 'momentum_surge') {
+        statusLabel = '🔥 MOMENTUM SURGE (ACELERACIÓN DE VOLUMEN)';
+      } else if (alert.alertType === 'smart_money_entry') {
+        statusLabel = '🧠 SMART MONEY (COMPRAS COORDINADAS)';
+      } else if (alert.alertType === 'migration') {
+        statusLabel = '📈 MIGRACIÓN A RAYDIUM (BONDING CURVE 100%)';
+      } else if (alert.alertType === 'risk_warning') {
+        statusLabel = '⚠️ RIESGO DETECTADO (COMPORTAMIENTO ANÓMALO)';
       }
 
       let header = '🚨 <b>SEÑAL DE ALPHA DETECTADA</b>';
       if (alert.alertType === 'high_conviction') header = '🚀 <b>ALPHA DE ALTA CONVICCIÓN DETECTADO</b>';
       else if (alert.alertType === 'early_alpha') header = '🟢 <b>SEÑAL TEMPRANA DETECTADA</b>';
       else if (alert.alertType === 'radar') header = '👁️ <b>TOKEN RADAR DETECTADO</b>';
+      else if (alert.alertType === 'momentum_surge') header = '🔥 <b>PUMP DE MOMENTUM DETECTADO</b>';
+      else if (alert.alertType === 'smart_money_entry') header = '🧠 <b>COMPRA COORDINADA DE SMART MONEY</b>';
+      else if (alert.alertType === 'migration') header = '📈 <b>MIGRACIÓN COMPLETADA A RAYDIUM</b>';
+      else if (alert.alertType === 'risk_warning') header = '⚠️ <b>ADVERTENCIA DE RIESGO DE RUG / DUMP</b>';
 
       // Generate HTML Message
       const message = `

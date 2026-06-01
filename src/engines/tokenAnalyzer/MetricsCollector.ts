@@ -108,9 +108,18 @@ export class MetricsCollector {
       const marketcapSol = priceSol * 1000000000;
       const marketcapUsd = marketcapSol * solPriceUsd;
 
-      // Unique Holders Count (distinct wallets from trades)
-      const holderWallets = await Trade.distinct('wallet', { mint });
-      const holdersCount = holderWallets.length;
+      // Actual Holders Count — reconstruct balances from trades to count only wallets with positive balance
+      const allTrades = await Trade.find({ mint }).sort({ timestamp: 1 });
+      const balances: Record<string, number> = {};
+      for (const t of allTrades) {
+        if (!balances[t.wallet]) balances[t.wallet] = 0;
+        if (t.side === 'buy') {
+          balances[t.wallet] += t.amountToken;
+        } else {
+          balances[t.wallet] -= t.amountToken;
+        }
+      }
+      const holdersCount = Object.values(balances).filter(b => b > 0.01).length;
 
       // 7. Update Token document in DB
       token.marketcap = marketcapUsd;
@@ -124,10 +133,8 @@ export class MetricsCollector {
       if (token.status === 'new' && (buyCount60s + sellCount60s) > 2) {
         token.status = 'watching';
       }
-      
-      await token.save();
 
-      // 8. Save snapshot in metrics[] if 60s lock is available
+      // 8. Save snapshot in metrics[] if 60s lock is available (consolidated into single save to avoid race condition)
       const snapshotLockKey = `pulse:token:${mint}:snapshot_lock`;
       const locked = await redis.set(snapshotLockKey, '1', 'PX', 59000, 'NX');
       if (locked === 'OK') {
@@ -146,8 +153,10 @@ export class MetricsCollector {
         if (token.metrics.length > 60) {
           token.metrics.shift();
         }
-        await token.save();
       }
+
+      // Single atomic save — eliminates race condition from previous double save()
+      await token.save();
 
       // 9. Enqueue to Risk analysis
       await riskAnalysisQueue.add('risk-analysis', { mint });

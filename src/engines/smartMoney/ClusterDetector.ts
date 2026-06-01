@@ -1,6 +1,7 @@
 import Trade from '../../models/Trade';
 import SmartWallet from '../../models/SmartWallet';
 import Token from '../../models/Token';
+import Alert from '../../models/Alert';
 import { logger } from '../../shared/logger';
 import { alertsQueue } from '../../queue/queues';
 import { RpcProvider } from '../../providers/RpcProvider';
@@ -38,8 +39,8 @@ export class ClusterDetector {
         
         const token = await Token.findOne({ mint });
         if (token) {
-          // Trigger immediate smart money entry alert
-          await alertsQueue.add('smart-money-entry', {
+          // Create a proper Alert document so alertWorker can find it by ID
+          const alertDoc = new Alert({
             tokenMint: mint,
             alertType: 'smart_money_entry',
             scoreSnapshot: {
@@ -48,8 +49,15 @@ export class ClusterDetector {
               buyVelocity: token.buyVelocity || 0,
               smartMoneyCount: smartWallets.length,
             },
+            marketcapAtAlert: token.marketcap || 0,
             telegramSent: false,
             createdAt: new Date(),
+          });
+          await alertDoc.save();
+
+          // Enqueue with alertId — alertWorker expects { alertId }
+          await alertsQueue.add('send-telegram-alert', {
+            alertId: alertDoc._id.toString(),
           });
         }
         return true;

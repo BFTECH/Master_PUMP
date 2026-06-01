@@ -82,8 +82,10 @@ export class AlphaScoreEngine {
       // Factor A: Wallet Quality
       const uniqueBuyers = await Trade.distinct('wallet', { mint, side: 'buy' });
       let walletQuality = 0.3; // Default/baseline
+      let smartMoneyCount = 0;
       if (uniqueBuyers.length > 0) {
         const smartWallets = await SmartWallet.find({ wallet: { $in: uniqueBuyers } });
+        smartMoneyCount = smartWallets.length;
         if (smartWallets.length > 0) {
           const sumScores = smartWallets.reduce((sum, w) => sum + (w.entryScore || 50), 0);
           walletQuality = (sumScores / smartWallets.length) / 100;
@@ -285,7 +287,7 @@ export class AlphaScoreEngine {
               riskScore: rugScore,
               momentumScore: Math.round(positiveScore * 100),
               buyVelocity: token.buyVelocity || 0,
-              smartMoneyCount: uniqueBuyers.length,
+              smartMoneyCount: smartMoneyCount,
             },
             marketcapAtAlert: token.marketcap || 0,
             telegramSent: false,

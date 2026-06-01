@@ -165,10 +165,16 @@ export class RugDetectors {
       const trades = await Trade.find({ mint, side: 'buy' });
       if (trades.length === 0) return 0;
 
+      // Batch query instead of N+1 individual queries
+      const uniqueWallets = [...new Set(trades.map(t => t.wallet))];
+      const smartWallets = await SmartWallet.find({ wallet: { $in: uniqueWallets } });
+      const sniperWallets = new Set(
+        smartWallets.filter(sw => sw.tags.includes('sniper')).map(sw => sw.wallet)
+      );
+
       let sniperBuys = 0;
       for (const trade of trades) {
-        const sw = await SmartWallet.findOne({ wallet: trade.wallet });
-        if (sw && sw.tags.includes('sniper')) {
+        if (sniperWallets.has(trade.wallet)) {
           sniperBuys++;
         }
       }
@@ -256,10 +262,13 @@ export class RugDetectors {
       const trades = await Trade.find({ mint, side: 'buy' }).limit(20);
       if (trades.length === 0) return 0;
 
+      // Batch query instead of N+1 individual queries
+      const uniqueWallets = [...new Set(trades.map(t => t.wallet))];
+      const smartWallets = await SmartWallet.find({ wallet: { $in: uniqueWallets } });
+
       const fundingSources = new Map<string, number>();
-      for (const trade of trades) {
-        const sw = await SmartWallet.findOne({ wallet: trade.wallet });
-        if (sw && sw.fundingWallet) {
+      for (const sw of smartWallets) {
+        if (sw.fundingWallet) {
           const source = sw.fundingWallet;
           fundingSources.set(source, (fundingSources.get(source) || 0) + 1);
         }

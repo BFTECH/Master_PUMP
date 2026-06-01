@@ -1,6 +1,8 @@
 import cron from 'node-cron';
 import Alert from '../models/Alert';
 import Token from '../models/Token';
+import Trade from '../models/Trade';
+import { DefiLlamaStub } from '../providers/DefiLlamaStub';
 import { logger } from '../shared/logger';
 
 export class RoiTrackerCron {
@@ -32,88 +34,154 @@ export class RoiTrackerCron {
     const sixHoursMs = 6 * oneHourMs;
     const twentyFourHoursMs = 24 * oneHourMs;
 
-    // Find alerts that need 1h update
-    const alerts1h = await Alert.find({
-      'roiSnapshots.roi1h': { $exists: false },
-      createdAt: { $lte: new Date(now - oneHourMs) }
-    }).limit(20);
+    // Find up to 50 alerts that are pending at least one ROI snapshot
+    const alerts = await Alert.find({
+      $or: [
+        { 'roiSnapshots.roi1h': { $exists: false }, createdAt: { $lte: new Date(now - oneHourMs) } },
+        { 'roiSnapshots.roi6h': { $exists: false }, createdAt: { $lte: new Date(now - sixHoursMs) } },
+        { 'roiSnapshots.roi24h': { $exists: false }, createdAt: { $lte: new Date(now - twentyFourHoursMs) } }
+      ]
+    }).limit(50);
 
-    // Find alerts that need 6h update
-    const alerts6h = await Alert.find({
-      'roiSnapshots.roi6h': { $exists: false },
-      createdAt: { $lte: new Date(now - sixHoursMs) }
-    }).limit(20);
-
-    // Find alerts that need 24h update
-    const alerts24h = await Alert.find({
-      'roiSnapshots.roi24h': { $exists: false },
-      createdAt: { $lte: new Date(now - twentyFourHoursMs) }
-    }).limit(20);
-
-    const allToUpdate = [
-      ...alerts1h.map(a => ({ alert: a, type: '1h' })),
-      ...alerts6h.map(a => ({ alert: a, type: '6h' })),
-      ...alerts24h.map(a => ({ alert: a, type: '24h' }))
-    ];
-
-    if (allToUpdate.length === 0) {
+    if (alerts.length === 0) {
       logger.debug('[ROI_TRACKER] No alerts pending ROI update.');
       return;
     }
 
-    logger.info(`[ROI_TRACKER] Updating ROI for ${allToUpdate.length} alerts...`);
+    logger.info(`[ROI_TRACKER] Updating ROI for ${alerts.length} alerts...`);
 
-    for (const item of allToUpdate) {
-      const { alert, type } = item;
+    // Fetch SOL Price from stub to calculate historical marketcaps
+    let solPriceUsd = 150;
+    try {
+      const conditions = await DefiLlamaStub.getMarketConditions();
+      if (conditions && conditions.solPriceUsd) {
+        solPriceUsd = conditions.solPriceUsd;
+      }
+    } catch (e: any) {
+      logger.warn(`[ROI_TRACKER] Failed to get SOL price from DefiLlamaStub, using fallback $150: ${e.message}`);
+    }
+
+    for (const alert of alerts) {
       try {
-        let currentMc = 0;
-        try {
-          // Fetch real-time marketcap directly from pump.fun frontend API to avoid stale DB records
-          const apiRes = await fetch(`https://frontend-api-v3.pump.fun/coins/${alert.tokenMint}`);
-          if (apiRes.ok) {
-            const data: any = await apiRes.json();
-            if (data && typeof data.usd_market_cap === 'number') {
-              currentMc = data.usd_market_cap;
-              logger.debug(`[ROI_TRACKER] Fetched real-time MC for ${alert.tokenMint} from pump.fun: $${currentMc}`);
-            }
-          } else {
-            logger.warn(`[ROI_TRACKER] Pump.fun API returned status ${apiRes.status} for ${alert.tokenMint}`);
-          }
-        } catch (apiErr: any) {
-          logger.warn(`[ROI_TRACKER] Failed to fetch real-time marketcap from pump.fun for ${alert.tokenMint}: ${apiErr.message}`);
-        }
-
-        // Fallback to MongoDB if API failed
-        if (!currentMc) {
-          const token = await Token.findOne({ mint: alert.tokenMint }, { marketcap: 1 }).lean();
-          if (token && token.marketcap) {
-            currentMc = token.marketcap;
-          }
-        }
-
-        if (!currentMc) {
-          logger.debug(`[ROI_TRACKER] Token ${alert.tokenMint} has no marketcap, skipping ${type} ROI.`);
-          continue;
-        }
-
-        const initialMc = alert.marketcapAtAlert;
-
-        let roi = 0;
-        if (initialMc && initialMc > 0) {
-          roi = ((currentMc - initialMc) / initialMc) * 100;
-        }
+        const ageMs = now - alert.createdAt.getTime();
+        let changed = false;
 
         if (!alert.roiSnapshots) {
           alert.roiSnapshots = {};
         }
 
-        if (type === '1h') alert.roiSnapshots.roi1h = roi;
-        if (type === '6h') alert.roiSnapshots.roi6h = roi;
-        if (type === '24h') alert.roiSnapshots.roi24h = roi;
+        const initialMc = alert.marketcapAtAlert;
+        if (!initialMc || initialMc <= 0) {
+          logger.debug(`[ROI_TRACKER] Alert ${alert._id} for token ${alert.tokenMint} has invalid initial marketcap (${initialMc}), skipping.`);
+          continue;
+        }
 
-        await alert.save();
-        logger.debug(`[ROI_TRACKER] Updated ${type} ROI for ${alert.tokenMint}: ${roi.toFixed(2)}%`);
+        // Cache real-time MC per alert during this loop iteration to minimize API calls
+        let currentMcRealTime = 0;
+        const fetchRealTimeMc = async () => {
+          if (currentMcRealTime > 0) return currentMcRealTime;
+          try {
+            const apiRes = await fetch(`https://frontend-api-v3.pump.fun/coins/${alert.tokenMint}`);
+            if (apiRes.ok) {
+              const data: any = await apiRes.json();
+              if (data && typeof data.usd_market_cap === 'number') {
+                currentMcRealTime = data.usd_market_cap;
+                logger.debug(`[ROI_TRACKER] Fetched real-time MC for ${alert.tokenMint} from pump.fun: $${currentMcRealTime}`);
+              }
+            } else {
+              logger.warn(`[ROI_TRACKER] Pump.fun API returned status ${apiRes.status} for ${alert.tokenMint}`);
+            }
+          } catch (apiErr: any) {
+            logger.warn(`[ROI_TRACKER] Failed to fetch real-time marketcap from pump.fun for ${alert.tokenMint}: ${apiErr.message}`);
+          }
+          // Fallback to MongoDB token document
+          if (!currentMcRealTime) {
+            const token = await Token.findOne({ mint: alert.tokenMint }, { marketcap: 1 }).lean();
+            if (token && token.marketcap) {
+              currentMcRealTime = token.marketcap;
+            }
+          }
+          return currentMcRealTime;
+        };
 
+        const calculateHistoricalMc = async (targetTime: Date) => {
+          // Find the trade closest to the target time (the state of the pool at that time)
+          const trade = await Trade.findOne({
+            mint: alert.tokenMint,
+            timestamp: { $lte: targetTime }
+          }).sort({ timestamp: -1 });
+
+          if (trade && trade.amountToken > 0) {
+            const priceSol = trade.amountSol / trade.amountToken;
+            const marketcapSol = priceSol * 1000000000;
+            return marketcapSol * solPriceUsd;
+          }
+          return 0;
+        };
+
+        // 1h ROI Update
+        if (alert.roiSnapshots.roi1h === undefined && ageMs >= oneHourMs) {
+          // If we are within 30 minutes of the 1h mark, we use the real-time price. Otherwise, use historical.
+          if (ageMs - oneHourMs < 30 * 60 * 1000) {
+            const currentMc = await fetchRealTimeMc();
+            if (currentMc > 0) {
+              alert.roiSnapshots.roi1h = ((currentMc - initialMc) / initialMc) * 100;
+              changed = true;
+              logger.info(`[ROI_TRACKER] Updated 1h ROI for ${alert.tokenMint} using real-time MC: ${alert.roiSnapshots.roi1h.toFixed(2)}%`);
+            }
+          } else {
+            const histMc = await calculateHistoricalMc(new Date(alert.createdAt.getTime() + oneHourMs));
+            if (histMc > 0) {
+              alert.roiSnapshots.roi1h = ((histMc - initialMc) / initialMc) * 100;
+              changed = true;
+              logger.info(`[ROI_TRACKER] Recovered 1h ROI for ${alert.tokenMint} using historical trade: ${alert.roiSnapshots.roi1h.toFixed(2)}%`);
+            }
+          }
+        }
+
+        // 6h ROI Update
+        if (alert.roiSnapshots.roi6h === undefined && ageMs >= sixHoursMs) {
+          // If we are within 30 minutes of the 6h mark, we use the real-time price. Otherwise, use historical.
+          if (ageMs - sixHoursMs < 30 * 60 * 1000) {
+            const currentMc = await fetchRealTimeMc();
+            if (currentMc > 0) {
+              alert.roiSnapshots.roi6h = ((currentMc - initialMc) / initialMc) * 100;
+              changed = true;
+              logger.info(`[ROI_TRACKER] Updated 6h ROI for ${alert.tokenMint} using real-time MC: ${alert.roiSnapshots.roi6h.toFixed(2)}%`);
+            }
+          } else {
+            const histMc = await calculateHistoricalMc(new Date(alert.createdAt.getTime() + sixHoursMs));
+            if (histMc > 0) {
+              alert.roiSnapshots.roi6h = ((histMc - initialMc) / initialMc) * 100;
+              changed = true;
+              logger.info(`[ROI_TRACKER] Recovered 6h ROI for ${alert.tokenMint} using historical trade: ${alert.roiSnapshots.roi6h.toFixed(2)}%`);
+            }
+          }
+        }
+
+        // 24h ROI Update
+        if (alert.roiSnapshots.roi24h === undefined && ageMs >= twentyFourHoursMs) {
+          // If we are within 30 minutes of the 24h mark, we use the real-time price. Otherwise, use historical.
+          if (ageMs - twentyFourHoursMs < 30 * 60 * 1000) {
+            const currentMc = await fetchRealTimeMc();
+            if (currentMc > 0) {
+              alert.roiSnapshots.roi24h = ((currentMc - initialMc) / initialMc) * 100;
+              changed = true;
+              logger.info(`[ROI_TRACKER] Updated 24h ROI for ${alert.tokenMint} using real-time MC: ${alert.roiSnapshots.roi24h.toFixed(2)}%`);
+            }
+          } else {
+            const histMc = await calculateHistoricalMc(new Date(alert.createdAt.getTime() + twentyFourHoursMs));
+            if (histMc > 0) {
+              alert.roiSnapshots.roi24h = ((histMc - initialMc) / initialMc) * 100;
+              changed = true;
+              logger.info(`[ROI_TRACKER] Recovered 24h ROI for ${alert.tokenMint} using historical trade: ${alert.roiSnapshots.roi24h.toFixed(2)}%`);
+            }
+          }
+        }
+
+        if (changed) {
+          await alert.save();
+        }
       } catch (err: any) {
         logger.warn(`[ROI_TRACKER] Failed to update ROI for ${alert.tokenMint}: ${err.message}`);
       }

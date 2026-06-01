@@ -6,6 +6,7 @@ import { logger } from '../../shared/logger';
 import { CacheManager } from '../../shared/cache';
 import Trade from '../../models/Trade';
 import Token from '../../models/Token';
+import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
 
 export class TradeReconstructionEngine {
   /**
@@ -223,16 +224,36 @@ export class TradeReconstructionEngine {
     const token = await Token.findOne({ mint });
     if (!token) return;
 
+    // Skip if MetricsCollector recently updated this token to prevent overwriting high-fidelity real-time metrics
+    if (token.lastUpdatedAt && Date.now() - token.lastUpdatedAt.getTime() < 30000) {
+      logger.debug(`[TRADE_RECON_ENGINE] Skipping metrics update for ${mint} as it was recently updated by MetricsCollector.`);
+      return;
+    }
+
+    const allTrades = await Trade.find({ mint }).sort({ timestamp: 1 });
+    if (allTrades.length === 0) return;
+
+    // Fetch dynamic SOL price instead of hardcoding
+    let solPriceUsd = 150; // fallback
+    try {
+      const conditions = await DefiLlamaStub.getMarketConditions();
+      if (conditions && conditions.solPriceUsd) {
+        solPriceUsd = conditions.solPriceUsd;
+      }
+    } catch {
+      // Use fallback if API fails
+    }
+
     const now = new Date();
     const oneMinAgo = new Date(now.getTime() - 60000);
     const twoMinAgo = new Date(now.getTime() - 120000);
 
-    const buys = trades.filter((t) => t.side === 'buy');
-    const sells = trades.filter((t) => t.side === 'sell');
+    const buys = allTrades.filter((t) => t.side === 'buy');
+    const sells = allTrades.filter((t) => t.side === 'sell');
 
     const buyCount = buys.length;
     const sellCount = sells.length;
-    const volume = trades.reduce((sum, t) => sum + t.amountSol, 0);
+    const volume = allTrades.reduce((sum, t) => sum + t.amountSol, 0);
 
     // Calculate Buy Velocity (buys in last 60s)
     const recentBuys = buys.filter((t) => t.timestamp >= oneMinAgo).length;
@@ -243,45 +264,50 @@ export class TradeReconstructionEngine {
     const buys2 = buys.filter((t) => t.timestamp >= twoMinAgo && t.timestamp < oneMinAgo).length;
     const momentum = buys1 - buys2;
 
-    // Calculate unique holders from trades
-    const uniqueHolders = new Set(trades.map((t) => t.wallet)).size;
+    // Calculate actual holders (wallets with positive balance)
+    const balances: Record<string, number> = {};
+    for (const t of allTrades) {
+      if (!balances[t.wallet]) balances[t.wallet] = 0;
+      if (t.side === 'buy') {
+        balances[t.wallet] += t.amountToken;
+      } else {
+        balances[t.wallet] -= t.amountToken;
+      }
+    }
+    const holdersCount = Object.values(balances).filter(b => b > 0.01).length;
 
     // Estimate price and market cap (using the latest trade)
-    let marketcap = token.marketcap || 0;
-    if (trades.length > 0) {
-      const latest = trades[trades.length - 1];
-      const priceInSol = latest.amountSol / latest.amountToken;
-      const marketCapSol = priceInSol * 1_000_000_000;
-      marketcap = Math.round(marketCapSol * 150); // Convert to USD assuming $150 per SOL
-    }
+    const latest = allTrades[allTrades.length - 1];
+    const priceInSol = latest.amountToken > 0 ? latest.amountSol / latest.amountToken : 0;
+    const marketCapSol = priceInSol * 1_000_000_000;
+    const marketcap = Math.round(marketCapSol * solPriceUsd);
 
     // Estimate liquidity
     const netSol = buys.reduce((sum, t) => sum + t.amountSol, 0) - sells.reduce((sum, t) => sum + t.amountSol, 0);
     const curveSol = 30 + Math.max(0, netSol);
-    const liquidity = Math.round(curveSol * 2 * 150); // SOL reserves * 2 * SOL price
+    const liquidity = Math.round(curveSol * 2 * solPriceUsd);
 
-    // Save metrics snapshot (cap array size to 50)
+    // Save metrics snapshot (cap array size to 60, consistent with MetricsCollector)
     const metricSnapshot = {
       timestamp: now,
       marketcap,
       liquidity,
-      holders: uniqueHolders,
-      buyCount,
-      sellCount,
-      volume
+      holders: holdersCount,
+      buyCount: buys.filter(t => t.timestamp >= oneMinAgo).length,
+      sellCount: sells.filter(t => t.timestamp >= oneMinAgo).length,
+      volume: allTrades.filter(t => t.timestamp >= oneMinAgo).reduce((sum, t) => sum + t.amountSol, 0)
     };
 
     token.marketcap = marketcap;
     token.liquidity = liquidity;
-    token.holders = uniqueHolders;
+    token.holders = holdersCount;
     token.buyVelocity = buyVelocity;
     token.momentum = momentum;
     token.lastUpdatedAt = now;
 
-    // Keep only last 50 snapshots
     if (!token.metrics) token.metrics = [];
     token.metrics.push(metricSnapshot);
-    if (token.metrics.length > 50) {
+    if (token.metrics.length > 60) {
       token.metrics.shift();
     }
 

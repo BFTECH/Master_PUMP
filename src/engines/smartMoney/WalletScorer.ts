@@ -97,12 +97,20 @@ export class WalletScorer {
       // Rug association score: percentage of traded tokens that ended up rugged
       const rugAssociationScore = totalTokens > 0 ? (tokensRugged / totalTokens) * 100 : 0;
 
-      // Assign tags based on performance
-      const tags: string[] = [];
-      if (entryScore > 75) tags.push('early_buyer');
-      if (winrate > 60 && profitability > 100) tags.push('smart_money');
-      if (rugAssociationScore > 60) tags.push('suspicious');
-      if (avgHoldTime < 60) tags.push('sniper');
+      // Assign tags based on performance, preserving other tags not managed by WalletScorer
+      const existingWallet = await SmartWallet.findOne({ wallet }).lean();
+      const existingTags = existingWallet?.tags || [];
+      
+      const managedTags = new Set(['early_buyer', 'smart_money', 'suspicious', 'sniper']);
+      const preservedTags = existingTags.filter(t => !managedTags.has(t));
+
+      const newManagedTags: string[] = [];
+      if (entryScore > 75) newManagedTags.push('early_buyer');
+      if (winrate > 60 && profitability > 100) newManagedTags.push('smart_money');
+      if (rugAssociationScore > 60) newManagedTags.push('suspicious');
+      if (avgHoldTime < 60) newManagedTags.push('sniper');
+
+      const tags = [...new Set([...preservedTags, ...newManagedTags])];
 
       // Update the SmartWallet record
       await SmartWallet.findOneAndUpdate(
