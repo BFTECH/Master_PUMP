@@ -56,10 +56,19 @@ export class TradeReconstructionEngine {
       if (signaturesToFetch.length > 0) {
         try {
           const fetchedTxs = await RpcProvider.execute(async (conn) => {
-            // Get parsed transactions in chunks of 50 (Solana RPC limit)
+            const endpoint = conn.rpcEndpoint || (conn as any)._rpcEndpoint || '';
+            const isAlchemy = endpoint.includes('alchemy.com');
+
+            // If Alchemy, use chunk size of 1 and delay 800ms between calls to stay under 330 CU/s limit.
+            // If Helius (or other), use chunk size of 20 to balance credit efficiency.
+            const chunkSize = isAlchemy ? 1 : 20;
             const results: any[] = [];
-            const chunkSize = 50;
+
             for (let i = 0; i < signaturesToFetch.length; i += chunkSize) {
+              if (i > 0 && isAlchemy) {
+                // Sleep for 800ms to allow Alchemy's rate limit bucket to refill
+                await new Promise(r => setTimeout(r, 800));
+              }
               const chunk = signaturesToFetch.slice(i, i + chunkSize);
               const txs = await conn.getParsedTransactions(chunk, {
                 maxSupportedTransactionVersion: 0

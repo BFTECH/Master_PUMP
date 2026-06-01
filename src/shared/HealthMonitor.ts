@@ -1,5 +1,6 @@
 import { logger } from './logger';
 import SystemHealth from '../models/SystemHealth';
+import { getPublicRpcStatus } from '../utils/rpcHealth';
 
 export interface ProviderHealth {
   latencyMs: number;
@@ -63,6 +64,16 @@ class HealthMonitorService {
   }
 
   public getBestRpcProvider(): 'helius' | 'alchemy' {
+    // If the background health check confirms the public RPC (Alchemy) is online/ok,
+    // proactively clear recent failures to prevent sticky/permanent Helius lockouts.
+    const pubStatus = getPublicRpcStatus();
+    if (pubStatus && pubStatus.status === 'ok') {
+      this.healthData.alchemy.failureRate = 0;
+      this.healthData.alchemy.isUp = true;
+      this.recentResults.alchemy = [];
+      return 'alchemy';
+    }
+
     const helius = this.healthData.helius;
     const alchemy = this.healthData.alchemy;
 
