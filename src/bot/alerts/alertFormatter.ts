@@ -44,6 +44,19 @@ export class AlertFormatter {
       const seconds = Math.floor((ageMs % 60000) / 1000);
       const ageStr = minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
 
+      // Format Price
+      let priceStr = 'Desconocido';
+      if (token.marketcap !== undefined) {
+        const price = token.marketcap / 1000000000;
+        if (price === 0) {
+          priceStr = '$0.00';
+        } else if (price < 0.00001) {
+          priceStr = `$${price.toFixed(8)}`;
+        } else {
+          priceStr = `$${price.toFixed(6)}`;
+        }
+      }
+
       // Determine Risk level label
       let riskLabel = 'BAJO';
       if (alert.scoreSnapshot.riskScore > 70) riskLabel = 'CRÍTICO';
@@ -77,6 +90,7 @@ ${header}
 🔴 <b>Contrato:</b> <a href="https://pump.fun/${token.mint}"><code>${token.mint}</code></a>
 
 <b>Edad:</b> ${ageStr}
+<b>Precio:</b> <code>${priceStr}</code>
 <b>MCAP:</b> ${mcapStr}
 <b>Liquidez:</b> ${liqStr}
 
