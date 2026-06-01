@@ -352,21 +352,22 @@ connectDB();
 // El bot sólo necesita los datos de latencia y créditos para el panel visual.
 startRpcHealthPolling(undefined, 60000);
 
-const botDescription = `🚀 Master Pump Bot v4.0 (Autonomous Agent Edition)
+const botDescription = `🚀 Master Pump Bot v4.0
 
-Motor de pumpeo para Solana.
+Bot privado para gestión de carteras y operaciones en Solana.
 
-🤖 Agent Scheduler: Ejecución paralela asíncrona.
-🎭 Persona Drift: Comportamiento mutante anti-heurísticas.
-💰 Cost Tracking: Estimación en tiempo real.
-🌳 Árbol Fondeo: Oculta trazabilidad estructural.
-🛡️ Criptografía: Cifrado AES-256-GCM.
-🚨 Panic Sell: Salida de emergencia prioritaria.
+📂 Gestión de Wallets: Creación masiva de carteras secundarias cifradas.
+💰 Fondeo Stealth: Distribución de SOL con nodos intermedios (anti-Bubblemaps).
+📥 Compra Distribuida: Motor de entrada escalonada con perfiles configurables.
+📊 Balance Consolidado: Consulta on-chain de saldos SOL + Token en todas las wallets.
+📈 Auto-Monitoreo: Reportes periódicos de precio, Market Cap y holders.
+🚨 Venta de Emergencia: Liquidación paralela con backpressure adaptativo.
+🔄 Refund en Cascada: Recuperación de SOL (Subs → Nodos → Master).
+🩺 Panel de Salud: Estado de RPCs, latencias y solvency buffer.
 👤 Propietario: @okmaya_888`;
 
 bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
-bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
-bot.telegram.setMyShortDescription('Bot avanzado para gestión de volumen y carteras en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
+bot.telegram.setMyShortDescription('Bot privado para gestión de carteras y operaciones en Solana.').catch(err => console.error('Error setMyShortDescription:', err));
 
 // ─── UTILIDAD DE LOGS ────────────────────────────────────────────────────────
 const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
@@ -2322,7 +2323,7 @@ const monitoringTimerHandle = setInterval(async () => {
     if (now - lastRun >= project.monitoringInterval) {
       // Es hora de monitorear
       const address = project.tokenAddress;
-      let tokenInfoText = `<b>MONITOREO</b>\n🎯 Token: <code>${address}</code>\n\n`;
+      let tokenInfoText = `<b>📈 REPORTE DE MONITOREO</b>\n🎯 Token: 🔴 <code>${address}</code>\n\n`;
 
       let name = 'N/A';
       let symbol = 'N/A';
@@ -2430,19 +2431,28 @@ const monitoringTimerHandle = setInterval(async () => {
       }
 
       // Build text representation
-      tokenInfoText += `🪙 <b>Token:</b> ${name} (${symbol})\n`;
+      const dexUrl = `https://dexscreener.com/solana/${address}`;
+      tokenInfoText += `🪙 <b>Token:</b> <a href="${dexUrl}">${name} ($${symbol})</a>\n`;
       tokenInfoText += `<pre>\n`;
       tokenInfoText += `Precio:             ${precio}\n`;
       tokenInfoText += `Market Cap:         ${mc}\n`;
       tokenInfoText += `Volumen 24h:        ${vol}\n`;
       tokenInfoText += `Liquidez:           ${liquidez}\n`;
-      tokenInfoText += `Numero de Holders:  ${holders}\n`;
+      tokenInfoText += `Número de Holders:  ${holders}\n`;
       tokenInfoText += `</pre>\n`;
 
       // Update last run immediately to avoid race conditions
       await Project.updateOne({ _id: project._id }, { lastMonitorRun: new Date() });
 
-      await bot.telegram.sendMessage(LOG_GROUP_ID, tokenInfoText, { parse_mode: 'HTML' }).catch(console.error);
+      const chartUrl = `https://dexscreener.com/solana/${address}`;
+      await bot.telegram.sendMessage(LOG_GROUP_ID, tokenInfoText, {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '📈 Ver Gráfica', url: chartUrl }]
+          ]
+        }
+      }).catch(console.error);
     }
   } catch (err) {
     console.error('Error en el loop de monitoreo:', err);
