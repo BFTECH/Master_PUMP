@@ -74,5 +74,12 @@ export const config = {
     emergencyAlphaThreshold: 86,
     riskGamma: 2.0,
     rugScoreHardKill: 90,
+    // ── V3: Differentiated structural decay half-lives ──────────────────────
+    walletQualityHalfLifeMs: 3_600_000,  // 60 minutes
+    liquidityHalfLifeMs:      900_000,   // 15 minutes
+    holderDistHalfLifeMs: 14_400_000,    // 240 minutes
+    // ── V3: Sigmoid risk calibration ────────────────────────────────────────
+    riskSigmoidSensitivity: 8,    // steepness k
+    riskSigmoidCenter: 0.45,      // inflection point x0
   }
 };

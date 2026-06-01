@@ -80,12 +80,26 @@ export class RiskEngine {
 
       // Save to MongoDB
       token.riskScore = rugProbability;
-      
+
+      // V3: Persist full detector breakdown for Alpha Engine (Gating Capa 0 + hard blocks)
+      token.riskBreakdown = {
+        bundledSupply,
+        fakeLiquidity,
+        creatorConcentration,
+        recycledDeployer,
+        washTrading,
+        sniperOnlyActivity,
+        fakeMomentum,
+        instantDumps,
+        suspiciousHolderDist,
+        sameFundingWallets,
+      };
+
       // If rug probability is extremely high, mark token status accordingly
       if (rugProbability > 85) {
         token.status = 'rugged';
       }
-      
+
       await token.save();
       
       // Call metrics collector to mark this token as analyzed

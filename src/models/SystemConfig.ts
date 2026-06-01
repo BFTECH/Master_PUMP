@@ -23,6 +23,18 @@ export interface ISystemConfig extends Document {
   trackedWallets: string[];
   watchlistTokens: string[];
   radarChannelId?: string;
+  // ── V3: Differentiated structural decay half-lives ─────────────────────────
+  /** Wallet quality signal half-life in ms (default: 60 min) */
+  walletQualityHalfLifeMs: number;
+  /** Liquidity growth signal half-life in ms (default: 15 min) */
+  liquidityHalfLifeMs: number;
+  /** Holder distribution signal half-life in ms (default: 240 min) */
+  holderDistHalfLifeMs: number;
+  // ── V3: Sigmoid risk calibration parameters ────────────────────────────────
+  /** Sigmoid steepness — higher = sharper transition around x0 (default: 8) */
+  riskSigmoidSensitivity: number;
+  /** Sigmoid inflection point in [0,1] risk space (default: 0.45) */
+  riskSigmoidCenter: number;
 }
 
 const SystemConfigSchema = new Schema<ISystemConfig>({
@@ -47,6 +59,13 @@ const SystemConfigSchema = new Schema<ISystemConfig>({
   trackedWallets: { type: [String], default: [] },
   watchlistTokens: { type: [String], default: [] },
   radarChannelId: { type: String, default: '' },
+  // V3: Differentiated decay half-lives
+  walletQualityHalfLifeMs: { type: Number, default: config.defaultAlertSettings.walletQualityHalfLifeMs ?? 3600000 },
+  liquidityHalfLifeMs: { type: Number, default: config.defaultAlertSettings.liquidityHalfLifeMs ?? 900000 },
+  holderDistHalfLifeMs: { type: Number, default: config.defaultAlertSettings.holderDistHalfLifeMs ?? 14400000 },
+  // V3: Sigmoid risk calibration
+  riskSigmoidSensitivity: { type: Number, default: config.defaultAlertSettings.riskSigmoidSensitivity ?? 8 },
+  riskSigmoidCenter: { type: Number, default: config.defaultAlertSettings.riskSigmoidCenter ?? 0.45 },
 });
 
 const SystemConfigModel = mongoose.model<ISystemConfig>('SystemConfig', SystemConfigSchema);

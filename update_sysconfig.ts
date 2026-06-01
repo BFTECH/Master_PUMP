@@ -10,10 +10,18 @@ async function run() {
   sysConfig.minAlphaScoreForAlert = 40;
   sysConfig.riskGamma = 2.0;
   sysConfig.rugScoreHardKill = 90;
-  // If we need a secondary channel, we can set it up here or just use the DB
+
+  // V3 parameters
+  sysConfig.walletQualityHalfLifeMs = 3600000;
+  sysConfig.liquidityHalfLifeMs = 900000;
+  sysConfig.holderDistHalfLifeMs = 14400000;
+  sysConfig.riskSigmoidSensitivity = 8;
+  sysConfig.riskSigmoidCenter = 0.45;
+
   await sysConfig.save();
-  console.log('Updated SystemConfig:', sysConfig);
+  console.log('Updated SystemConfig with V3 params:', sysConfig);
   process.exit(0);
 }
 
 run().catch(console.error);
+

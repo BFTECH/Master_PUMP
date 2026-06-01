@@ -48,4 +48,7 @@ const AlertSchema = new Schema<IAlert>({
   createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 } // Keep for 30 days to allow long-term tracking
 });
 
+// V3: Compound index for efficient regime-market queries (p_hat calculation)
+AlertSchema.index({ createdAt: -1, 'roiSnapshots.roi1h': 1 });
+
 export default mongoose.model<IAlert>('Alert', AlertSchema);

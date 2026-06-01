@@ -8,6 +8,21 @@ export interface ITokenMetric {
   buyCount: number;
   sellCount: number;
   volume: number;
+  alphaScore?: number; // State memory for dAlpha/dt computation
+  riskScore?: number;  // State memory for dR/dt computation
+}
+
+export interface IRiskBreakdown {
+  bundledSupply?: number;
+  fakeLiquidity?: number;
+  creatorConcentration?: number;
+  recycledDeployer?: number;
+  washTrading?: number;
+  sniperOnlyActivity?: number;
+  fakeMomentum?: number;
+  instantDumps?: number;
+  suspiciousHolderDist?: number;
+  sameFundingWallets?: number;
 }
 
 export interface IToken extends Document {
@@ -28,6 +43,32 @@ export interface IToken extends Document {
   firstSeenAt: Date;
   lastUpdatedAt: Date;
   graduatedAt?: Date;
+
+  // ── V3: Risk breakdown for explainability and hard gating ──────────────────
+  riskBreakdown?: {
+    bundledSupply?: number;
+    fakeLiquidity?: number;
+    creatorConcentration?: number;
+    recycledDeployer?: number;
+    washTrading?: number;
+    sniperOnlyActivity?: number;
+    fakeMomentum?: number;
+    instantDumps?: number;
+    suspiciousHolderDist?: number;
+    sameFundingWallets?: number;
+  };
+  /** Reason a token was hard-blocked at Capa 0 gating */
+  blockReason?: 'RECYCLED_DEPLOYER' | 'FAKE_LIQUIDITY' | 'BUNDLED_SUPPLY';
+  /** Severity scalar (0–1) of the block — always 1.0 for hard blocks */
+  blockSeverity?: number;
+  /** Full market state snapshot at time of block for forensic analysis / ML */
+  blockSnapshot?: Record<string, unknown>;
+
+  // ── V3: First-order temporal memory — enables slow-rug / acceleration detection
+  /** dR/dt: relative risk velocity ((ΔR / (R_prev + 1)) / Δt_sec) */
+  riskVelocity?: number;
+  /** dAlpha/dt: relative alpha velocity ((ΔAlpha / (Alpha_prev + 1)) / Δt_sec) */
+  alphaVelocity?: number;
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -38,6 +79,8 @@ const TokenMetricSchema = new Schema<ITokenMetric>({
   buyCount: { type: Number, default: 0 },
   sellCount: { type: Number, default: 0 },
   volume: { type: Number, default: 0 },
+  alphaScore: { type: Number },
+  riskScore: { type: Number },
 }, { _id: false });
 
 const TokenSchema = new Schema<IToken>({
@@ -58,6 +101,26 @@ const TokenSchema = new Schema<IToken>({
   firstSeenAt: { type: Date, default: Date.now, index: true },
   lastUpdatedAt: { type: Date, default: Date.now },
   graduatedAt: { type: Date },
+
+  // V3 fields
+  riskBreakdown: {
+    bundledSupply: { type: Number },
+    fakeLiquidity: { type: Number },
+    creatorConcentration: { type: Number },
+    recycledDeployer: { type: Number },
+    washTrading: { type: Number },
+    sniperOnlyActivity: { type: Number },
+    fakeMomentum: { type: Number },
+    instantDumps: { type: Number },
+    suspiciousHolderDist: { type: Number },
+    sameFundingWallets: { type: Number },
+  },
+  blockReason: { type: String, enum: ['RECYCLED_DEPLOYER', 'FAKE_LIQUIDITY', 'BUNDLED_SUPPLY'] },
+  blockSeverity: { type: Number },
+  blockSnapshot: { type: Schema.Types.Mixed },
+  // V3: First-order state memory
+  riskVelocity: { type: Number, default: 0 },
+  alphaVelocity: { type: Number, default: 0 },
 });
 
 // TTL index to automatically purge dead or rugged tokens after 7 days
