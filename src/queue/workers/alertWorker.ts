@@ -61,7 +61,7 @@ export const alertWorker = new Worker(
         logger.info(`[alertWorker] Sending Telegram alert for ${alert.tokenMint} to channel ${channelId}`);
         const keyboard = Markup.inlineKeyboard([
           [
-            Markup.button.url('💊 Comprar en Pump.fun', `https://pump.fun/${alert.tokenMint}`),
+            Markup.button.url('💊 Comprar', `https://pump.fun/${alert.tokenMint}`),
             Markup.button.url('📈 Ver Gráfica', `https://dexscreener.com/solana/${alert.tokenMint}`)
           ]
         ]);
