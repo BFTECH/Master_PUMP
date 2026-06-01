@@ -1,6 +1,98 @@
 import Alert from '../../models/Alert';
 import { Markup } from 'telegraf';
 
+interface ROIStats {
+  count: number;
+  avg: number | null;
+  median: number | null;
+  p90: number | null;
+  p95: number | null;
+  max: number | null;
+  survivalRate: number | null;
+}
+
+/**
+ * Calculates detailed statistics for a set of alert ROIs.
+ */
+function calculateStats(
+  alerts: any[],
+  roiKey: 'roi1h' | 'roi6h' | 'roi24h',
+  typeFilter?: string
+): ROIStats {
+  const filtered = typeFilter
+    ? alerts.filter(a => a.alertType === typeFilter)
+    : alerts;
+
+  const values = filtered
+    .map(a => a.roiSnapshots?.[roiKey])
+    .filter((v): v is number => v !== undefined && v !== null);
+
+  if (values.length === 0) {
+    return {
+      count: 0,
+      avg: null,
+      median: null,
+      p90: null,
+      p95: null,
+      max: null,
+      survivalRate: null,
+    };
+  }
+
+  const sorted = [...values].sort((a, b) => a - b);
+  const len = sorted.length;
+
+  const sum = sorted.reduce((acc, v) => acc + v, 0);
+  const avg = sum / len;
+
+  // Median
+  let median: number;
+  const mid = Math.floor(len / 2);
+  if (len % 2 === 0) {
+    median = (sorted[mid - 1] + sorted[mid]) / 2;
+  } else {
+    median = sorted[mid];
+  }
+
+  // P90, P95, Max
+  const p90 = sorted[Math.min(len - 1, Math.max(0, Math.ceil(0.90 * len) - 1))];
+  const p95 = sorted[Math.min(len - 1, Math.max(0, Math.ceil(0.95 * len) - 1))];
+  const max = sorted[len - 1];
+
+  // Survival Rate: ROI > -90% (token did not lose more than 90% of value)
+  const survivors = sorted.filter(v => v > -90).length;
+  const survivalRate = (survivors / len) * 100;
+
+  return {
+    count: len,
+    avg,
+    median,
+    p90,
+    p95,
+    max,
+    survivalRate,
+  };
+}
+
+function fmtRoi(val: number | null): string {
+  if (val === null) return 'N/D';
+  const sign = val >= 0 ? '+' : '';
+  return `${sign}${val.toFixed(1)}%`;
+}
+
+function fmtPercent(val: number | null): string {
+  if (val === null) return 'N/D';
+  return `${val.toFixed(1)}%`;
+}
+
+function roiEmoji(val: number | null): string {
+  if (val === null) return '⏳';
+  if (val >= 50) return '🚀';
+  if (val >= 20) return '📈';
+  if (val >= 0) return '🟢';
+  return '🔴';
+}
+
 /**
  * Builds the Performance Dashboard by aggregating Alert documents from MongoDB.
  * All ROI data is already populated by RoiTrackerCron (every 15 min).
@@ -17,7 +109,7 @@ export async function renderRendimientoMenu() {
     Alert.countDocuments({ telegramSent: true, createdAt: { $gte: oneDayAgo } }),
   ]);
 
-  // ── 2. ROI stats for last 7 days (alerts with snapshots populated) ────────
+  // ── 2. Load alerts from last 7 days ──────────────────────────────────────
   const alertsWith1h = await Alert.find({
     createdAt: { $gte: sevenDaysAgo },
     'roiSnapshots.roi1h': { $exists: true },
@@ -33,45 +125,27 @@ export async function renderRendimientoMenu() {
     'roiSnapshots.roi24h': { $exists: true },
   }).select('alertType roiSnapshots scoreSnapshot').lean();
 
-  // ── 3. Helper: average ROI by alert type ─────────────────────────────────
-  function avgRoi(
-    alerts: typeof alertsWith1h,
-    roiKey: 'roi1h' | 'roi6h' | 'roi24h',
-    typeFilter?: string
-  ): number | null {
-    const filtered = typeFilter
-      ? alerts.filter(a => a.alertType === typeFilter)
-      : alerts;
-    if (filtered.length === 0) return null;
-    const sum = filtered.reduce((acc, a) => acc + (a.roiSnapshots?.[roiKey] ?? 0), 0);
-    return sum / filtered.length;
-  }
+  // ── 3. Calculate Global Statistics ───────────────────────────────────────
+  const stats1h = calculateStats(alertsWith1h, 'roi1h');
+  const stats6h = calculateStats(alertsWith6h, 'roi6h');
+  const stats24h = calculateStats(alertsWith24h, 'roi24h');
 
-  function fmtRoi(val: number | null): string {
-    if (val === null) return 'N/D';
-    const sign = val >= 0 ? '+' : '';
-    return `${sign}${val.toFixed(1)}%`;
-  }
+  // ── 4. Calculate Segmented Statistics (Radar) ──────────────────────────
+  const rad1h = calculateStats(alertsWith1h, 'roi1h', 'radar');
+  const rad6h = calculateStats(alertsWith6h, 'roi6h', 'radar');
+  const rad24h = calculateStats(alertsWith24h, 'roi24h', 'radar');
 
-  function roiEmoji(val: number | null): string {
-    if (val === null) return '⏳';
-    if (val >= 50) return '🚀';
-    if (val >= 20) return '📈';
-    if (val >= 0) return '🟢';
-    return '🔴';
-  }
+  // ── 5. Calculate Segmented Statistics (Early Signal / early_alpha) ──────
+  const ear1h = calculateStats(alertsWith1h, 'roi1h', 'early_alpha');
+  const ear6h = calculateStats(alertsWith6h, 'roi6h', 'early_alpha');
+  const ear24h = calculateStats(alertsWith24h, 'roi24h', 'early_alpha');
 
-  // Global averages
-  const avg1h  = avgRoi(alertsWith1h,  'roi1h');
-  const avg6h  = avgRoi(alertsWith6h,  'roi6h');
-  const avg24h = avgRoi(alertsWith24h, 'roi24h');
+  // ── 6. Calculate Segmented Statistics (High Conviction) ─────────────────
+  const hc1h = calculateStats(alertsWith1h, 'roi1h', 'high_conviction');
+  const hc6h = calculateStats(alertsWith6h, 'roi6h', 'high_conviction');
+  const hc24h = calculateStats(alertsWith24h, 'roi24h', 'high_conviction');
 
-  // Per-level averages (1h)
-  const r1h   = avgRoi(alertsWith1h, 'roi1h', 'radar');
-  const ea1h  = avgRoi(alertsWith1h, 'roi1h', 'early_alpha');
-  const hc1h  = avgRoi(alertsWith1h, 'roi1h', 'high_conviction');
-
-  // ── 4. Best signal in last 7 days (by 24h ROI) ───────────────────────────
+  // ── 7. Best signal in last 7 days (by 24h ROI) ───────────────────────────
   let bestSignalLine = '  Aún sin datos suficientes (< 24h)';
   if (alertsWith24h.length > 0) {
     const sorted = [...alertsWith24h].sort(
@@ -80,38 +154,60 @@ export async function renderRendimientoMenu() {
     const best = sorted[0];
     const bestRoi = best.roiSnapshots?.roi24h;
     if (bestRoi !== undefined) {
-      const sign = bestRoi >= 0 ? '+' : '';
-      bestSignalLine = `  Score ${best.scoreSnapshot.alphaScore} → ${sign}${bestRoi.toFixed(1)}% en 24h`;
+      bestSignalLine = `  Score ${best.scoreSnapshot.alphaScore} → ${fmtRoi(bestRoi)} en 24h`;
     }
   }
 
-  // ── 5. Pending ROI snapshots (data debt) ─────────────────────────────────
+  // ── 8. Pending ROI snapshots (data debt) ─────────────────────────────────
   const pendingHoy = await Alert.countDocuments({
     telegramSent: true,
     createdAt: { $lte: new Date(Date.now() - 60 * 60 * 1000) }, // older than 1h
     'roiSnapshots.roi1h': { $exists: false },
   });
 
-  // ── 6. Build message ──────────────────────────────────────────────────────
+  // ── 9. Build telegram message ─────────────────────────────────────────────
   const lines = [
-    '📊 <b>DASHBOARD DE RENDIMIENTO</b>',
+    '📊 <b>DASHBOARD DE RENDIMIENTO (7D)</b>',
     '',
     '<b>📅 Alertas enviadas hoy:</b>',
-    `  👁️ Radar:          ${radarHoy}`,
-    `  🟢 Early Signal:   ${earlyHoy}`,
-    `  🚀 High Conviction: ${convictionHoy}`,
+    `  👁️ Radar:          <b>${radarHoy}</b>`,
+    `  🟢 Early Signal:   <b>${earlyHoy}</b>`,
+    `  🚀 High Conviction: <b>${convictionHoy}</b>`,
     `  ━━━━━━━━━━━━━━━━━━━`,
-    `  Total:            ${totalHoy}`,
+    `  Total:            <b>${totalHoy}</b>`,
     '',
-    '<b>📈 ROI Promedio — últimos 7 días:</b>',
-    `  ${roiEmoji(avg1h)}  +1h:   <b>${fmtRoi(avg1h)}</b>   (${alertsWith1h.length} muestras)`,
-    `  ${roiEmoji(avg6h)}  +6h:   <b>${fmtRoi(avg6h)}</b>   (${alertsWith6h.length} muestras)`,
-    `  ${roiEmoji(avg24h)}  +24h:  <b>${fmtRoi(avg24h)}</b>   (${alertsWith24h.length} muestras)`,
+    '<b>📈 Estadísticas Globales de ROI:</b>',
+    `  ${roiEmoji(stats1h.avg)} <b>+1h</b> (${stats1h.count} muestras):`,
+    `    Avg: <code>${fmtRoi(stats1h.avg)}</code> | Mediana: <code>${fmtRoi(stats1h.median)}</code>`,
+    `    P90: <code>${fmtRoi(stats1h.p90)}</code> | Max: <code>${fmtRoi(stats1h.max)}</code>`,
+    `    Superv: <b>${fmtPercent(stats1h.survivalRate)}</b> (ROI > -90%)`,
     '',
-    '<b>🔬 ROI +1h por nivel de señal:</b>',
-    `  👁️ Radar:           ${fmtRoi(r1h)}`,
-    `  🟢 Early Signal:    ${fmtRoi(ea1h)}`,
-    `  🚀 High Conviction: ${fmtRoi(hc1h)}`,
+    `  ${roiEmoji(stats6h.avg)} <b>+6h</b> (${stats6h.count} muestras):`,
+    `    Avg: <code>${fmtRoi(stats6h.avg)}</code> | Mediana: <code>${fmtRoi(stats6h.median)}</code>`,
+    `    P90: <code>${fmtRoi(stats6h.p90)}</code> | Max: <code>${fmtRoi(stats6h.max)}</code>`,
+    `    Superv: <b>${fmtPercent(stats6h.survivalRate)}</b>`,
+    '',
+    `  ${roiEmoji(stats24h.avg)} <b>+24h</b> (${stats24h.count} muestras):`,
+    `    Avg: <code>${fmtRoi(stats24h.avg)}</code> | Mediana: <code>${fmtRoi(stats24h.median)}</code>`,
+    `    P90: <code>${fmtRoi(stats24h.p90)}</code> | Max: <code>${fmtRoi(stats24h.max)}</code>`,
+    `    Superv: <b>${fmtPercent(stats24h.survivalRate)}</b>`,
+    '',
+    '<b>🔬 Rendimiento por Nivel de Señal:</b>',
+    '',
+    '  👁️ <b>RADAR:</b>',
+    `    • +1h: Avg <code>${fmtRoi(rad1h.avg)}</code> | Mediana <code>${fmtRoi(rad1h.median)}</code> | Superv: <b>${fmtPercent(rad1h.survivalRate)}</b>`,
+    `    • +6h: Avg <code>${fmtRoi(rad6h.avg)}</code> | Mediana <code>${fmtRoi(rad6h.median)}</code> | Superv: <b>${fmtPercent(rad6h.survivalRate)}</b>`,
+    `    • +24h: Avg <code>${fmtRoi(rad24h.avg)}</code> | Mediana <code>${fmtRoi(rad24h.median)}</code> | Superv: <b>${fmtPercent(rad24h.survivalRate)}</b>`,
+    '',
+    '  🟢 <b>EARLY SIGNAL:</b>',
+    `    • +1h: Avg <code>${fmtRoi(ear1h.avg)}</code> | Mediana <code>${fmtRoi(ear1h.median)}</code> | Superv: <b>${fmtPercent(ear1h.survivalRate)}</b>`,
+    `    • +6h: Avg <code>${fmtRoi(ear6h.avg)}</code> | Mediana <code>${fmtRoi(ear6h.median)}</code> | Superv: <b>${fmtPercent(ear6h.survivalRate)}</b>`,
+    `    • +24h: Avg <code>${fmtRoi(ear24h.avg)}</code> | Mediana <code>${fmtRoi(ear24h.median)}</code> | Superv: <b>${fmtPercent(ear24h.survivalRate)}</b>`,
+    '',
+    '  🚀 <b>HIGH CONVICTION:</b>',
+    `    • +1h: Avg <code>${fmtRoi(hc1h.avg)}</code> | Mediana <code>${fmtRoi(hc1h.median)}</code> | Superv: <b>${fmtPercent(hc1h.survivalRate)}</b>`,
+    `    • +6h: Avg <code>${fmtRoi(hc6h.avg)}</code> | Mediana <code>${fmtRoi(hc6h.median)}</code> | Superv: <b>${fmtPercent(hc6h.survivalRate)}</b>`,
+    `    • +24h: Avg <code>${fmtRoi(hc24h.avg)}</code> | Mediana <code>${fmtRoi(hc24h.median)}</code> | Superv: <b>${fmtPercent(hc24h.survivalRate)}</b>`,
     '',
     '<b>🏆 Mejor señal (24h):</b>',
     bestSignalLine,
