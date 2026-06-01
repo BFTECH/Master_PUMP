@@ -108,6 +108,10 @@ async function renderTokenDetails(mint: string) {
   const seconds = Math.floor((ageMs % 60000) / 1000);
   const ageStr = minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
 
+  const riskWarning = token.riskScore > 70
+    ? ' ☠️ <b>[CRÍTICO — EVITAR]</b>'
+    : '';
+
   const detailsText = `
 💎 <b>TOKEN SPEC SHEET</b>
 
@@ -121,7 +125,7 @@ async function renderTokenDetails(mint: string) {
 <b>Holders:</b> ${token.holders}
 
 <b>Alpha Score:</b> <b>${token.alphaScore}/100</b>
-<b>Risk Score:</b> <b>${token.riskScore}%</b>
+<b>Risk Score:</b> <b>${token.riskScore}%</b>${riskWarning}
 
 <b>Métricas de Velocidad:</b>
 - Compras (60s): +${token.buyVelocity}

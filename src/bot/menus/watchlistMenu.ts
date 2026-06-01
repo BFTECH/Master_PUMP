@@ -23,12 +23,19 @@ export async function renderWatchlistMenu(page: number) {
 
   const total = watchlist.length;
 
-  const buttons = tokens.map(t => [
-    Markup.button.callback(
-      `$${t.symbol.toUpperCase()} | Score: ${t.alphaScore} | Risk: ${t.riskScore}%`,
-      `token:${t.mint}`
-    )
-  ]);
+  const buttons = tokens.map(t => {
+    const baseMcap = t.metrics && t.metrics.length > 0 ? t.metrics[0].marketcap : t.marketcap;
+    const growth = baseMcap > 0 ? ((t.marketcap - baseMcap) / baseMcap) * 100 : 0;
+    const sign = growth >= 0 ? '+' : '';
+    const growthStr = `${sign}${growth.toFixed(0)}% MCAP`;
+
+    const ageMs = Date.now() - t.firstSeenAt.getTime();
+    const ageMin = Math.floor(ageMs / 60000);
+    const ageStr = ageMin > 0 ? `${ageMin}m` : 'new';
+
+    const label = `$${t.symbol.toUpperCase()} | Score: ${t.alphaScore} | ${growthStr} | ${ageStr}`;
+    return [Markup.button.callback(label, `token:${t.mint}`)];
+  });
 
   const navRow = [];
   if (page > 0) {
