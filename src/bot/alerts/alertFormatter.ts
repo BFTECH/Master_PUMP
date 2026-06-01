@@ -15,7 +15,7 @@ export class AlertFormatter {
       }
 
       // Format Market Cap
-      let mcapStr = 'Unknown';
+      let mcapStr = 'Desconocido';
       if (token.marketcap !== undefined) {
         if (token.marketcap >= 1000000) {
           mcapStr = `$${(token.marketcap / 1000000).toFixed(2)}M`;
@@ -27,7 +27,7 @@ export class AlertFormatter {
       }
 
       // Format Liquidity
-      let liqStr = 'Unknown';
+      let liqStr = 'Desconocido';
       if (token.liquidity !== undefined) {
         if (token.liquidity >= 1000000) {
           liqStr = `$${(token.liquidity / 1000000).toFixed(2)}M`;
@@ -45,54 +45,54 @@ export class AlertFormatter {
       const ageStr = minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
 
       // Determine Risk level label
-      let riskLabel = 'LOW';
-      if (alert.scoreSnapshot.riskScore > 70) riskLabel = 'CRITICAL';
-      else if (alert.scoreSnapshot.riskScore > 50) riskLabel = 'HIGH';
-      else if (alert.scoreSnapshot.riskScore > 35) riskLabel = 'MEDIUM';
+      let riskLabel = 'BAJO';
+      if (alert.scoreSnapshot.riskScore > 70) riskLabel = 'CRÍTICO';
+      else if (alert.scoreSnapshot.riskScore > 50) riskLabel = 'ALTO';
+      else if (alert.scoreSnapshot.riskScore > 35) riskLabel = 'MEDIO';
 
       // Holder status
       const top3Ratio = token.metrics && token.metrics.length > 0
         ? (token.metrics[token.metrics.length - 1].buyCount / (token.holders || 1))
         : 0;
-      const holderStatus = token.holders > 25 ? 'Healthy / Distributed' : 'Concentrated / Early';
+      const holderStatus = token.holders > 25 ? 'Saludable / Distribuido' : 'Concentrado / Temprano';
 
       // Status label based on Alpha Score
-      let statusLabel = '👁️ RADAR (MONITOR CLOSELY)';
+      let statusLabel = '👁️ RADAR (MONITOREAR DE CERCA)';
       if (alert.scoreSnapshot.alphaScore >= 55) {
-        statusLabel = '🚀 HIGH CONVICTION';
+        statusLabel = '🚀 ALTA CONVICCIÓN';
       } else if (alert.scoreSnapshot.alphaScore >= 48) {
-        statusLabel = '🟢 EARLY SIGNAL';
+        statusLabel = '🟢 SEÑAL TEMPRANA';
       }
 
-      let header = '🚨 <b>PULSE ALPHA SIGNAL DETECTED</b>';
-      if (alert.alertType === 'high_conviction') header = '🚀 <b>HIGH CONVICTION ALPHA DETECTED</b>';
-      else if (alert.alertType === 'early_alpha') header = '🟢 <b>EARLY SIGNAL DETECTED</b>';
-      else if (alert.alertType === 'radar') header = '👁️ <b>RADAR TOKEN DETECTED</b>';
+      let header = '🚨 <b>SEÑAL DE ALPHA DETECTADA</b>';
+      if (alert.alertType === 'high_conviction') header = '🚀 <b>ALPHA DE ALTA CONVICCIÓN DETECTADO</b>';
+      else if (alert.alertType === 'early_alpha') header = '🟢 <b>SEÑAL TEMPRANA DETECTADA</b>';
+      else if (alert.alertType === 'radar') header = '👁️ <b>TOKEN RADAR DETECTADO</b>';
 
       // Generate HTML Message
       const message = `
 ${header}
 
-<b>Token:</b> $${token.symbol.toUpperCase()} (${token.name})
-<a href="https://pump.fun/${token.mint}"><code>${token.mint}</code></a>
+<b>Token:</b> <a href="https://dexscreener.com/solana/${token.mint}">$${token.symbol.toUpperCase()} (${token.name})</a>
+🔴 <b>Contrato:</b> <a href="https://pump.fun/${token.mint}"><code>${token.mint}</code></a>
 
-<b>Age:</b> ${ageStr}
+<b>Edad:</b> ${ageStr}
 <b>MCAP:</b> ${mcapStr}
-<b>Liquidity:</b> ${liqStr}
+<b>Liquidez:</b> ${liqStr}
 
-<b>Alpha Score:</b> <b>${alert.scoreSnapshot.alphaScore}/100</b>
-<b>Risk Profile:</b> <b>${riskLabel}</b> (Rug Prob: ${alert.scoreSnapshot.riskScore}%)
+<b>Puntuación Alpha:</b> <b>${alert.scoreSnapshot.alphaScore}/100</b>
+<b>Perfil de Riesgo:</b> <b>${riskLabel}</b> (Prob. de Rug: ${alert.scoreSnapshot.riskScore}%)
 
-<b>Smart Money Activity:</b>
-🧠 ${alert.scoreSnapshot.smartMoneyCount} profitable wallets entered
+<b>Actividad de Smart Money:</b>
+🧠 ${alert.scoreSnapshot.smartMoneyCount} wallets rentables entraron
 
-<b>Buy Velocity:</b>
-🔥 +${alert.scoreSnapshot.buyVelocity} buys / 60s
+<b>Velocidad de Compra:</b>
+🔥 +${alert.scoreSnapshot.buyVelocity} compras / 60s
 
-<b>Holder Distribution:</b>
-👥 ${token.holders} unique holders (${holderStatus})
+<b>Distribución de Holders:</b>
+👥 ${token.holders} holders únicos (${holderStatus})
 
-<b>Status:</b>
+<b>Estado:</b>
 <u><b>${statusLabel}</b></u>
 `;
 

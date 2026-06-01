@@ -62,22 +62,17 @@ class HealthMonitorService {
     return this.healthData[provider];
   }
 
-  /**
-   * Returns the best available RPC provider based on health metrics.
-   */
   public getBestRpcProvider(): 'helius' | 'alchemy' {
     const helius = this.healthData.helius;
     const alchemy = this.healthData.alchemy;
 
-    if (!helius.isUp && alchemy.isUp) return 'alchemy';
-    if (helius.isUp && !alchemy.isUp) return 'helius';
-    if (!helius.isUp && !alchemy.isUp) return 'helius'; // Both down, fallback to helius
+    // Prioritize Alchemy to save expensive Helius credits if Alchemy is healthy (failure rate <= 10%)
+    if (alchemy.isUp && alchemy.failureRate <= 0.1) {
+      return 'alchemy';
+    }
 
-    // Both are up, pick the one with lowest failure rate, then latency
-    if (helius.failureRate < alchemy.failureRate) return 'helius';
-    if (alchemy.failureRate < helius.failureRate) return 'alchemy';
-
-    return helius.latencyMs <= alchemy.latencyMs ? 'helius' : 'alchemy';
+    if (helius.isUp) return 'helius';
+    return 'alchemy'; // Ultimate fallback
   }
 
   /**
