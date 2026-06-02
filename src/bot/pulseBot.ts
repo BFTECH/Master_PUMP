@@ -369,14 +369,22 @@ async function buildSistemaPanel() {
     : '🔴 <b>Ingestion + Workers: PAUSADOS</b> (ahorrando AWS free tier)';
 
   // ── Helius / Alchemy provider health ────────────────────────────────────
+  await HealthMonitor.loadFromRedis();
+  const reqCounts = await HealthMonitor.loadRequestCounts();
+
   const heliusHealth = HealthMonitor.getHealth('helius');
   const alchemyHealth = HealthMonitor.getHealth('alchemy');
-  function providerLine(name: string, h: ReturnType<typeof HealthMonitor.getHealth>): string {
+  function providerLine(name: string, key: 'helius' | 'alchemy', h: ReturnType<typeof HealthMonitor.getHealth>): string {
     const icon = h.isUp ? '🟢' : '🔴';
     const lat = h.latencyMs > 0 ? `${Math.round(h.latencyMs)}ms` : 'N/A';
     const fr = `${(h.failureRate * 100).toFixed(0)}% fail`;
-    return `${icon} ${name}: ${lat} | ${fr}`;
+    const count = reqCounts[key] ?? 0;
+    return `${icon} ${name}: ${lat} | ${fr} (reqs: ${count})`;
   }
+
+  const errorsList = Object.entries(snapshot.errorsByModule)
+    .map(([mod, errs]) => `    • ${mod}: <b>${errs}</b>`)
+    .join('\n');
 
   const healthText = [
     '🩺 <b>ESTADO DEL SISTEMA PULSE AI</b>',
@@ -390,16 +398,16 @@ async function buildSistemaPanel() {
     `🔥 Errores 429 (último min): ${errors429}`,
     '',
     '<b>🔌 Providers (Ingestion):</b>',
-    providerLine('Helius', heliusHealth),
-    providerLine('Alchemy', alchemyHealth),
+    providerLine('Helius', 'helius', heliusHealth),
+    providerLine('Alchemy', 'alchemy', alchemyHealth),
     '',
     '<b>📊 Métricas:</b>',
-    `• Tokens analizados: ${snapshot.tokensAnalyzed}`,
-    `• Tokens descartados: ${snapshot.tokensDiscarded}`,
-    `• Latencia promedio: ${snapshot.avgPipelineLatencyMs.toFixed(1)}ms`,
-    `• Alertas enviadas hoy: ${alertsHoy}`,
-    `• Smart Wallets perfiladas: ${smartWalletsCount}`,
-    `• Errores: ${JSON.stringify(snapshot.errorsByModule)}`,
+    `• Tokens analizados: <b>${snapshot.tokensAnalyzed}</b>`,
+    `• Tokens descartados: <b>${snapshot.tokensDiscarded}</b>`,
+    `• Latencia promedio: <b>${snapshot.avgPipelineLatencyMs.toFixed(1)}ms</b>`,
+    `• Alertas enviadas hoy: <b>${alertsHoy}</b>`,
+    `• Smart Wallets perfiladas: <b>${smartWalletsCount}</b>`,
+    '• Errores por módulo:\n' + (errorsList || '    <i>Ninguno</i>'),
     '',
     '<b>📬 Backlog de Colas (BullMQ):</b>',
     queueStats,

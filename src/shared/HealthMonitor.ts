@@ -1,6 +1,7 @@
 import { logger } from './logger';
 import SystemHealth from '../models/SystemHealth';
 import { getPublicRpcStatus } from '../utils/rpcHealth';
+import { QueueManager } from '../queue/QueueManager';
 
 export interface ProviderHealth {
   latencyMs: number;
@@ -57,6 +58,11 @@ class HealthMonitorService {
     }
     
     data.lastChecked = new Date();
+
+    // Persist to Redis so other PM2 processes (e.g. Bot) can read this data
+    this.persistToRedis().catch(err =>
+      logger.warn('[HEALTH_MONITOR] Failed to persist to Redis:', err.message)
+    );
   }
 
   public getHealth(provider: ProviderName): ProviderHealth {
@@ -107,6 +113,83 @@ class HealthMonitorService {
       );
     } catch (error: any) {
       logger.warn('[HEALTH_MONITOR] Failed to persist health state:', error.message);
+    }
+  }
+
+  /**
+   * Persist current provider health data to Redis for cross-process sharing.
+   * Called automatically after each recordResult() update.
+   */
+  private async persistToRedis(): Promise<void> {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      const data = {
+        helius: {
+          latencyMs: this.healthData.helius.latencyMs,
+          failureRate: this.healthData.helius.failureRate,
+          isUp: this.healthData.helius.isUp,
+          lastChecked: this.healthData.helius.lastChecked.toISOString(),
+        },
+        alchemy: {
+          latencyMs: this.healthData.alchemy.latencyMs,
+          failureRate: this.healthData.alchemy.failureRate,
+          isUp: this.healthData.alchemy.isUp,
+          lastChecked: this.healthData.alchemy.lastChecked.toISOString(),
+        },
+      };
+      await redis.set('pulse:health:providers', JSON.stringify(data), 'EX', 300);
+    } catch (error: any) {
+      // Non-fatal — Redis might not be available during startup
+    }
+  }
+
+  /**
+   * Load provider health data from Redis (written by Ingestion/Workers processes).
+   * Used by the Bot process to display real cross-process provider stats.
+   */
+  public async loadFromRedis(): Promise<void> {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      const raw = await redis.get('pulse:health:providers');
+      if (!raw) return;
+
+      const data = JSON.parse(raw);
+      for (const provider of ['helius', 'alchemy'] as const) {
+        if (data[provider]) {
+          this.healthData[provider].latencyMs = data[provider].latencyMs ?? 0;
+          this.healthData[provider].failureRate = data[provider].failureRate ?? 0;
+          this.healthData[provider].isUp = data[provider].isUp ?? true;
+          this.healthData[provider].lastChecked = new Date(data[provider].lastChecked || 0);
+        }
+      }
+    } catch (error: any) {
+      logger.warn('[HEALTH_MONITOR] Failed to load provider health from Redis:', error.message);
+    }
+  }
+
+  /**
+   * Persist provider request counts to Redis. Called by ProviderManager.
+   */
+  public async persistRequestCounts(counts: Record<'helius' | 'alchemy', number>): Promise<void> {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      await redis.set('pulse:health:request_counts', JSON.stringify(counts), 'EX', 300);
+    } catch (error: any) {
+      // Non-fatal
+    }
+  }
+
+  /**
+   * Load provider request counts from Redis. Used by the Bot process.
+   */
+  public async loadRequestCounts(): Promise<Record<'helius' | 'alchemy', number>> {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      const raw = await redis.get('pulse:health:request_counts');
+      if (!raw) return { helius: 0, alchemy: 0 };
+      return JSON.parse(raw);
+    } catch {
+      return { helius: 0, alchemy: 0 };
     }
   }
 }

@@ -30,9 +30,12 @@ export class MetricsCollector {
   }
 
   public static recordLatency(ms: number) {
-    this.pipelineLatencies.push(ms);
-    if (this.pipelineLatencies.length > 100) {
-      this.pipelineLatencies.shift();
+    try {
+      const redis = QueueManager.getRedisConnection();
+      redis.lpush('pulse:metrics:latencies', ms.toString()).catch(e => logger.error('[METRICS] Redis error in lpush:', e.message));
+      redis.ltrim('pulse:metrics:latencies', 0, 99).catch(e => logger.error('[METRICS] Redis error in ltrim:', e.message));
+    } catch (e: any) {
+      logger.error('[METRICS] Redis error in recordLatency:', e.message);
     }
   }
 
@@ -56,11 +59,13 @@ export class MetricsCollector {
   }
 
   private static async report() {
-    const avgLatency = this.pipelineLatencies.length > 0
-      ? this.pipelineLatencies.reduce((a, b) => a + b, 0) / this.pipelineLatencies.length
+    const redis = QueueManager.getRedisConnection();
+    const latenciesRaw = await redis.lrange('pulse:metrics:latencies', 0, 99).catch(() => []);
+    const latencies = latenciesRaw.map(v => parseFloat(v)).filter(v => !isNaN(v));
+    const avgLatency = latencies.length > 0
+      ? latencies.reduce((a, b) => a + b, 0) / latencies.length
       : 0;
 
-    const redis = QueueManager.getRedisConnection();
     const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed').catch(() => '0');
     const tokensDiscarded = await redis.get('pulse:metrics:tokens_discarded').catch(() => '0');
     const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));
@@ -77,11 +82,13 @@ export class MetricsCollector {
   }
 
   public static async getSnapshot() {
-    const avgLatency = this.pipelineLatencies.length > 0
-      ? this.pipelineLatencies.reduce((a, b) => a + b, 0) / this.pipelineLatencies.length
+    const redis = QueueManager.getRedisConnection();
+    const latenciesRaw = await redis.lrange('pulse:metrics:latencies', 0, 99).catch(() => []);
+    const latencies = latenciesRaw.map(v => parseFloat(v)).filter(v => !isNaN(v));
+    const avgLatency = latencies.length > 0
+      ? latencies.reduce((a, b) => a + b, 0) / latencies.length
       : 0;
 
-    const redis = QueueManager.getRedisConnection();
     const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed').catch(() => '0');
     const tokensDiscarded = await redis.get('pulse:metrics:tokens_discarded').catch(() => '0');
     const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));

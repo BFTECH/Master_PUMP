@@ -43,6 +43,9 @@ export class ProviderManager {
 
     while (attempt < maxRetries) {
       this.requestCounts[currentProvider]++;
+      HealthMonitor.persistRequestCounts(this.requestCounts).catch(err =>
+        logger.warn('[ProviderManager] Failed to persist request counts to Redis:', err.message)
+      );
       const start = Date.now();
       try {
         const result = await task(currentProvider);

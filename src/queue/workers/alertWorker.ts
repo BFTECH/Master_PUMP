@@ -4,6 +4,7 @@ import { QueueManager } from '../QueueManager';
 import { QUEUE_NAMES } from '../queues';
 import Alert from '../../models/Alert';
 import { AlertFormatter } from '../../bot/alerts/alertFormatter';
+import { MetricsCollector } from '../../shared/metrics';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { getSystemConfig } from '../../models/SystemConfig';
@@ -24,6 +25,7 @@ export const alertWorker = new Worker(
   QUEUE_NAMES.ALERTS,
   async (job) => {
     logger.debug(`[alertWorker] Processing job ${job.id} - alert: ${job.data.alertId}`);
+    const start = Date.now();
     try {
       const alertId = job.data.alertId;
       const alert = await Alert.findById(alertId);
@@ -79,7 +81,9 @@ export const alertWorker = new Worker(
       } else {
         logger.warn(`[alertWorker] Telegram client unavailable. Alert printed to logs: \n${formattedMessage}`);
       }
+      MetricsCollector.recordLatency(Date.now() - start);
     } catch (error: any) {
+      MetricsCollector.recordLatency(Date.now() - start);
       logger.error(`[alertWorker] Error sending alert in job ${job.id}:`, error.message);
       throw error;
     }

@@ -8,12 +8,20 @@ export async function renderSmartMoneyMenu(page: number) {
   const skip = page * pageSize;
   
   // 1. Get smart money wallets with high entry score (> 80)
+  const totalConfigured = await SmartWallet.countDocuments();
   const smartWallets = await SmartWallet.find({ entryScore: { $gt: 80 } });
   const smartAddresses = smartWallets.map(w => w.wallet);
 
+  if (totalConfigured === 0) {
+    return {
+      text: `🧠 <b>SMART MONEY ACTIVITY</b>\n\n⚠️ <b>No hay wallets configuradas en el sistema.</b>\nPor favor, añade direcciones de wallets para comenzar el rastreo de transacciones y perfilamiento.`,
+      keyboard: Markup.inlineKeyboard([[Markup.button.callback('🏠 Menú Principal', 'menu:main')]])
+    };
+  }
+
   if (smartAddresses.length === 0) {
     return {
-      text: `🧠 <b>SMART MONEY ACTIVITY</b>\n\nNo se han detectado compras de Smart Money en las últimas 2 horas.`,
+      text: `🧠 <b>SMART MONEY ACTIVITY</b>\n\nℹ️ Se tienen <b>${totalConfigured}</b> wallets registradas en el sistema, pero <b>ninguna</b> cuenta con perfilamiento de Smart Money calificado (Entry Score > 80) todavía.`,
       keyboard: Markup.inlineKeyboard([[Markup.button.callback('🏠 Menú Principal', 'menu:main')]])
     };
   }
@@ -30,7 +38,7 @@ export async function renderSmartMoneyMenu(page: number) {
 
   if (mints.length === 0) {
     return {
-      text: `🧠 <b>SMART MONEY ACTIVITY</b>\n\nNo se han detectado compras de Smart Money en las últimas 2 horas.`,
+      text: `🧠 <b>SMART MONEY ACTIVITY</b>\n\nℹ️ Se tienen <b>${smartAddresses.length}</b> wallets Smart Money calificadas (Entry Score > 80) activas, pero <b>ninguna</b> ha realizado compras en las últimas 2 horas.`,
       keyboard: Markup.inlineKeyboard([[Markup.button.callback('🏠 Menú Principal', 'menu:main')]])
     };
   }

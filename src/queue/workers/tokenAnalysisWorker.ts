@@ -3,6 +3,7 @@ import { QueueManager } from '../QueueManager';
 import { QUEUE_NAMES } from '../queues';
 import { TokenAnalyzer } from '../../engines/tokenAnalyzer/TokenAnalyzer';
 import { MetricsCollector } from '../../engines/tokenAnalyzer/MetricsCollector';
+import { MetricsCollector as SystemMetrics } from '../../shared/metrics';
 import { logger } from '../../shared/logger';
 
 const tokenAnalyzer = new TokenAnalyzer();
@@ -12,9 +13,12 @@ export const newTokensWorker = new Worker(
   QUEUE_NAMES.NEW_TOKENS,
   async (job) => {
     logger.debug(`[newTokensWorker] Processing job ${job.id} - name: ${job.name}`);
+    const start = Date.now();
     try {
       await tokenAnalyzer.handleNewToken(job.data);
+      SystemMetrics.recordLatency(Date.now() - start);
     } catch (error: any) {
+      SystemMetrics.recordLatency(Date.now() - start);
       logger.error(`[newTokensWorker] Error in job ${job.id}:`, error.message);
       throw error;
     }
@@ -30,6 +34,7 @@ export const tokenTradesWorker = new Worker(
   QUEUE_NAMES.TOKEN_TRADES,
   async (job) => {
     logger.debug(`[tokenTradesWorker] Processing job ${job.id} - name: ${job.name}`);
+    const start = Date.now();
     try {
       if (job.name === 'token-trade') {
         await MetricsCollector.handleTrade(job.data);
@@ -42,7 +47,9 @@ export const tokenTradesWorker = new Worker(
           { status: 'graduated', graduatedAt: new Date() }
         );
       }
+      SystemMetrics.recordLatency(Date.now() - start);
     } catch (error: any) {
+      SystemMetrics.recordLatency(Date.now() - start);
       logger.error(`[tokenTradesWorker] Error in job ${job.id}:`, error.message);
       throw error;
     }
