@@ -386,18 +386,24 @@ async function buildSistemaPanel() {
     .map(([mod, errs]) => `    • ${mod}: <b>${errs}</b>`)
     .join('\n');
 
-  const dist = await MetricsCollector.getAlphaDistributionSnapshot(24);
   const sysConfig = await getSystemConfig();
   const thresholdVal = sysConfig.minAlphaScoreForAlert || 40;
+  const dist = await MetricsCollector.getAlphaDistributionSnapshot(24, thresholdVal);
 
   const distText = dist
     ? [
-        `• Promedio (Alpha > 0): <b>${dist.avg}/100</b>`,
+        `• Evaluados (total): <b>${dist.totalEvaluated}</b>`,
+        `• Significativos (Alpha ≥ 10): <b>${dist.significantCount}</b>`,
+        `• Promedio (Alpha ≥ 10): <b>${dist.avg}/100</b>`,
         `• Mediana: <b>${dist.median}/100</b>`,
         `• P90: <b>${dist.p90}/100</b>`,
         `• P95: <b>${dist.p95}/100</b>`,
         `• Máximo observado: <b>${dist.max}/100</b>`,
-        `• Threshold de alerta: <b>${thresholdVal}/100</b>`,
+        '',
+        `• Alpha ≥ 40: <b>${dist.countGte40}</b>`,
+        `• Alpha ≥ 48: <b>${dist.countGte48}</b>`,
+        `• Alpha ≥ 55: <b>${dist.countGte55}</b>`,
+        `• Alpha ≥ ${thresholdVal} (threshold): <b>${dist.countGteThreshold}</b>`,
       ].join('\n')
     : '    <i>Sin datos</i>';
 

@@ -196,45 +196,73 @@ export class MetricsCollector {
     };
   }
 
-  public static async getAlphaDistributionSnapshot(hours = 24) {
+  public static async getAlphaDistributionSnapshot(hours = 24, threshold = 71) {
     try {
       const Token = require('../models/Token').default;
       const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
       
       const tokens = await Token.find({
-        lastUpdatedAt: { $gte: cutoff },
-        alphaScore: { $gt: 0 }
+        lastUpdatedAt: { $gte: cutoff }
       }, { alphaScore: 1 }).lean();
 
-      if (tokens.length === 0) {
+      const totalEvaluated = tokens.length;
+
+      // Filter significant scores (Alpha >= 10) for mathematical distribution stats
+      const significantScores = tokens
+        .map((t: any) => (t.alphaScore || 0) as number)
+        .filter((score: number) => score >= 10)
+        .sort((a: number, b: number) => a - b);
+
+      let countGte40 = 0;
+      let countGte48 = 0;
+      let countGte55 = 0;
+      let countGteThreshold = 0;
+
+      for (const t of tokens) {
+        const score = t.alphaScore || 0;
+        if (score >= 40) countGte40++;
+        if (score >= 48) countGte48++;
+        if (score >= 55) countGte55++;
+        if (score >= threshold) countGteThreshold++;
+      }
+
+      if (significantScores.length === 0) {
         return {
-          count: 0,
+          totalEvaluated,
+          significantCount: 0,
           avg: 0,
           median: 0,
           p90: 0,
           p95: 0,
-          max: 0
+          max: 0,
+          countGte40,
+          countGte48,
+          countGte55,
+          countGteThreshold
         };
       }
 
-      const scores = tokens.map((t: any) => t.alphaScore as number).sort((a: number, b: number) => a - b);
-      const count = scores.length;
-      
-      const sum = scores.reduce((a: number, b: number) => a + b, 0);
+      const count = significantScores.length;
+      const sum = significantScores.reduce((a: number, b: number) => a + b, 0);
       const avg = Math.round(sum / count);
       
-      const median = scores[Math.floor(count * 0.5)];
-      const p90 = scores[Math.floor(count * 0.9)] ?? scores[count - 1];
-      const p95 = scores[Math.floor(count * 0.95)] ?? scores[count - 1];
-      const max = scores[count - 1];
+      const median = significantScores[Math.floor(count * 0.5)];
+      const p90 = significantScores[Math.floor(count * 0.9)] ?? significantScores[count - 1];
+      const p95 = significantScores[Math.floor(count * 0.95)] ?? significantScores[count - 1];
+      const max = significantScores[count - 1];
 
       return {
-        count,
+        totalEvaluated,
+        significantCount: count,
         avg,
         median,
         p90,
         p95,
-        max
+        max,
+        countGte40,
+        countGte48,
+        countGte55,
+        countGteThreshold
       };
     } catch (e: any) {
       logger.error('[METRICS] Error getting alpha distribution snapshot:', e.message);
