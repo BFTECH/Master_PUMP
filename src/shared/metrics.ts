@@ -29,6 +29,51 @@ export class MetricsCollector {
     }
   }
 
+  private static async incrementKey(key: string) {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      await redis.incr(key);
+    } catch (e: any) {
+      logger.error(`[METRICS] Redis error in incrementKey(${key}):`, e.message);
+    }
+  }
+
+  public static incrementAlphaEvaluated() {
+    return this.incrementKey('pulse:metrics:alpha_evaluated');
+  }
+
+  public static incrementAlphaAboveThreshold() {
+    return this.incrementKey('pulse:metrics:alpha_above_threshold');
+  }
+
+  public static incrementRugBlocked() {
+    return this.incrementKey('pulse:metrics:rug_blocked');
+  }
+
+  public static incrementGatingBlocked() {
+    return this.incrementKey('pulse:metrics:gating_blocked');
+  }
+
+  public static incrementHardKillBlocked() {
+    return this.incrementKey('pulse:metrics:hard_kill_blocked');
+  }
+
+  public static incrementSignalsGenerated() {
+    return this.incrementKey('pulse:metrics:signals_generated');
+  }
+
+  public static incrementSignalsSent() {
+    return this.incrementKey('pulse:metrics:signals_sent');
+  }
+
+  public static incrementSignalsCooldown() {
+    return this.incrementKey('pulse:metrics:signals_cooldown');
+  }
+
+  public static incrementSignalsNoChannel() {
+    return this.incrementKey('pulse:metrics:signals_no_channel');
+  }
+
   public static recordLatency(ms: number) {
     try {
       const redis = QueueManager.getRedisConnection();
@@ -70,12 +115,34 @@ export class MetricsCollector {
     const tokensDiscarded = await redis.get('pulse:metrics:tokens_discarded').catch(() => '0');
     const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));
 
+    // Funnel stats
+    const alphaEvaluated = await redis.get('pulse:metrics:alpha_evaluated').catch(() => '0');
+    const alphaAboveThreshold = await redis.get('pulse:metrics:alpha_above_threshold').catch(() => '0');
+    const rugBlocked = await redis.get('pulse:metrics:rug_blocked').catch(() => '0');
+    const gatingBlocked = await redis.get('pulse:metrics:gating_blocked').catch(() => '0');
+    const hardKillBlocked = await redis.get('pulse:metrics:hard_kill_blocked').catch(() => '0');
+    const signalsGenerated = await redis.get('pulse:metrics:signals_generated').catch(() => '0');
+    const signalsSent = await redis.get('pulse:metrics:signals_sent').catch(() => '0');
+    const signalsCooldown = await redis.get('pulse:metrics:signals_cooldown').catch(() => '0');
+    const signalsNoChannel = await redis.get('pulse:metrics:signals_no_channel').catch(() => '0');
+
     logger.info('--- SYSTEM METRICS DUMP ---', {
       eventsProcessedPerMin: this.eventsProcessed,
       tokensAnalyzed: parseInt(tokensAnalyzed || '0', 10),
       tokensDiscarded: parseInt(tokensDiscarded || '0', 10),
       avgPipelineLatencyMs: avgLatency.toFixed(2),
-      errorsByModule
+      errorsByModule,
+      funnel: {
+        alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
+        alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),
+        rugBlocked: parseInt(rugBlocked || '0', 10),
+        gatingBlocked: parseInt(gatingBlocked || '0', 10),
+        hardKillBlocked: parseInt(hardKillBlocked || '0', 10),
+        signalsGenerated: parseInt(signalsGenerated || '0', 10),
+        signalsSent: parseInt(signalsSent || '0', 10),
+        signalsCooldown: parseInt(signalsCooldown || '0', 10),
+        signalsNoChannel: parseInt(signalsNoChannel || '0', 10),
+      }
     });
 
     this.eventsProcessed = 0;
@@ -93,6 +160,17 @@ export class MetricsCollector {
     const tokensDiscarded = await redis.get('pulse:metrics:tokens_discarded').catch(() => '0');
     const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));
 
+    // Funnel stats
+    const alphaEvaluated = await redis.get('pulse:metrics:alpha_evaluated').catch(() => '0');
+    const alphaAboveThreshold = await redis.get('pulse:metrics:alpha_above_threshold').catch(() => '0');
+    const rugBlocked = await redis.get('pulse:metrics:rug_blocked').catch(() => '0');
+    const gatingBlocked = await redis.get('pulse:metrics:gating_blocked').catch(() => '0');
+    const hardKillBlocked = await redis.get('pulse:metrics:hard_kill_blocked').catch(() => '0');
+    const signalsGenerated = await redis.get('pulse:metrics:signals_generated').catch(() => '0');
+    const signalsSent = await redis.get('pulse:metrics:signals_sent').catch(() => '0');
+    const signalsCooldown = await redis.get('pulse:metrics:signals_cooldown').catch(() => '0');
+    const signalsNoChannel = await redis.get('pulse:metrics:signals_no_channel').catch(() => '0');
+
     // Convert object values to numbers
     const formattedErrors: Record<string, number> = {};
     for (const [key, val] of Object.entries(errorsByModule)) {
@@ -103,7 +181,18 @@ export class MetricsCollector {
       tokensAnalyzed: parseInt(tokensAnalyzed || '0', 10),
       tokensDiscarded: parseInt(tokensDiscarded || '0', 10),
       avgPipelineLatencyMs: avgLatency,
-      errorsByModule: formattedErrors
+      errorsByModule: formattedErrors,
+      funnel: {
+        alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
+        alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),
+        rugBlocked: parseInt(rugBlocked || '0', 10),
+        gatingBlocked: parseInt(gatingBlocked || '0', 10),
+        hardKillBlocked: parseInt(hardKillBlocked || '0', 10),
+        signalsGenerated: parseInt(signalsGenerated || '0', 10),
+        signalsSent: parseInt(signalsSent || '0', 10),
+        signalsCooldown: parseInt(signalsCooldown || '0', 10),
+        signalsNoChannel: parseInt(signalsNoChannel || '0', 10),
+      }
     };
   }
 }

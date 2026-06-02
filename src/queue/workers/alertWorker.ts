@@ -43,6 +43,7 @@ export const alertWorker = new Worker(
           channelId = sysConfig.radarChannelId;
         } else {
           logger.debug(`[alertWorker] Alert ${alertId} is 'radar' but no radarChannelId configured. Kept silently in DB.`);
+          MetricsCollector.incrementSignalsNoChannel();
           return;
         }
       }
@@ -56,6 +57,7 @@ export const alertWorker = new Worker(
 
       if (!channelId) {
         logger.warn(`[alertWorker] No Telegram channel ID configured for alerts. Skipping send.`);
+        MetricsCollector.incrementSignalsNoChannel();
         return;
       }
 
@@ -78,8 +80,11 @@ export const alertWorker = new Worker(
         alert.telegramSent = true;
         alert.telegramMessageId = tgMsg.message_id;
         await alert.save();
+        
+        MetricsCollector.incrementSignalsSent();
       } else {
         logger.warn(`[alertWorker] Telegram client unavailable. Alert printed to logs: \n${formattedMessage}`);
+        MetricsCollector.incrementSignalsNoChannel();
       }
       MetricsCollector.recordLatency(Date.now() - start);
     } catch (error: any) {

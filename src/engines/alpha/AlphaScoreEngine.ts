@@ -8,6 +8,7 @@ import { getSystemConfig } from '../../models/SystemConfig';
 import { alertsQueue } from '../../queue/queues';
 import { RugDetectors } from '../risk/RugDetectors';
 import { PollingScheduler } from '../pollingScheduler/PollingScheduler';
+import { MetricsCollector } from '../../shared/metrics';
 
 export class AlphaScoreEngine {
   /**
@@ -16,6 +17,7 @@ export class AlphaScoreEngine {
    */
   public async calculateScore(mint: string): Promise<number | null> {
     try {
+      MetricsCollector.incrementAlphaEvaluated();
       const token = await Token.findOne({ mint });
       if (!token) {
         logger.warn(`[ALPHA_SCORE_ENGINE] Token not found for scoring: ${mint}`);
@@ -42,6 +44,7 @@ export class AlphaScoreEngine {
 
         if (blockReason) {
           logger.info(`[ALPHA_SCORE_ENGINE] Token ${token.symbol} blocked by Hard Gating Capa 0: ${blockReason}`);
+          MetricsCollector.incrementGatingBlocked();
           token.alphaScore = 0;
           token.blockReason = blockReason;
           token.blockSeverity = 1.0;
@@ -66,6 +69,7 @@ export class AlphaScoreEngine {
       const hardKillThreshold = sysConfig.rugScoreHardKill ?? 90;
       if (rugScore > hardKillThreshold) {
         logger.info(`[ALPHA_SCORE_ENGINE] Rug probability (${rugScore}%) exceeds hard kill threshold (${hardKillThreshold}%). Score set to 0.`);
+        MetricsCollector.incrementHardKillBlocked();
         token.alphaScore = 0;
         token.riskVelocity = 0;
         token.alphaVelocity = 0;
@@ -264,6 +268,14 @@ export class AlphaScoreEngine {
       
       const meetsStandard = finalScore >= minAlertScore && rugScore <= maxAlertRug;
 
+      if (finalScore >= minAlertScore) {
+        MetricsCollector.incrementAlphaAboveThreshold();
+      }
+
+      if (finalScore >= minAlertScore && rugScore > maxAlertRug) {
+        MetricsCollector.incrementRugBlocked();
+      }
+
       if (meetsStandard) {
         // Evaluate cooldown: max 1 alert per token every 5 minutes
         const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
@@ -274,6 +286,7 @@ export class AlphaScoreEngine {
 
         if (!recentAlert) {
           logger.info(`[ALPHA_SCORE_ENGINE] Alert threshold met for ${token.symbol} (${mint}). Queueing alert (Score: ${finalScore}).`);
+          MetricsCollector.incrementSignalsGenerated();
           
           let alertType: 'radar' | 'early_alpha' | 'high_conviction' = 'radar';
           if (finalScore >= 55) alertType = 'high_conviction';
@@ -301,6 +314,7 @@ export class AlphaScoreEngine {
           });
         } else {
           logger.debug(`[ALPHA_SCORE_ENGINE] Alert suppressed due to cooldown for ${token.symbol}`);
+          MetricsCollector.incrementSignalsCooldown();
         }
       }
 
