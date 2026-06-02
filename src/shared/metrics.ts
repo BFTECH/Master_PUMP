@@ -195,4 +195,50 @@ export class MetricsCollector {
       }
     };
   }
+
+  public static async getAlphaDistributionSnapshot(hours = 24) {
+    try {
+      const Token = require('../models/Token').default;
+      const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
+      
+      const tokens = await Token.find({
+        lastUpdatedAt: { $gte: cutoff },
+        alphaScore: { $gt: 0 }
+      }, { alphaScore: 1 }).lean();
+
+      if (tokens.length === 0) {
+        return {
+          count: 0,
+          avg: 0,
+          median: 0,
+          p90: 0,
+          p95: 0,
+          max: 0
+        };
+      }
+
+      const scores = tokens.map((t: any) => t.alphaScore as number).sort((a: number, b: number) => a - b);
+      const count = scores.length;
+      
+      const sum = scores.reduce((a: number, b: number) => a + b, 0);
+      const avg = Math.round(sum / count);
+      
+      const median = scores[Math.floor(count * 0.5)];
+      const p90 = scores[Math.floor(count * 0.9)] ?? scores[count - 1];
+      const p95 = scores[Math.floor(count * 0.95)] ?? scores[count - 1];
+      const max = scores[count - 1];
+
+      return {
+        count,
+        avg,
+        median,
+        p90,
+        p95,
+        max
+      };
+    } catch (e: any) {
+      logger.error('[METRICS] Error getting alpha distribution snapshot:', e.message);
+      return null;
+    }
+  }
 }

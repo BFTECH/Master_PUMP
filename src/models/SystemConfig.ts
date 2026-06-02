@@ -80,7 +80,8 @@ export async function getSystemConfig(): Promise<ISystemConfig> {
   if (!doc) {
     doc = await SystemConfigModel.create({
       key: 'pulse_config',
-      alertChannelId: config.pulseAlertChatId
+      alertChannelId: config.pulseAlertChatId,
+      radarChannelId: config.pulseAlertChatId
     });
   }
   return doc;

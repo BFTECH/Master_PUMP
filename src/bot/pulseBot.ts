@@ -386,6 +386,21 @@ async function buildSistemaPanel() {
     .map(([mod, errs]) => `    • ${mod}: <b>${errs}</b>`)
     .join('\n');
 
+  const dist = await MetricsCollector.getAlphaDistributionSnapshot(24);
+  const sysConfig = await getSystemConfig();
+  const thresholdVal = sysConfig.minAlphaScoreForAlert || 40;
+
+  const distText = dist
+    ? [
+        `• Promedio (Alpha > 0): <b>${dist.avg}/100</b>`,
+        `• Mediana: <b>${dist.median}/100</b>`,
+        `• P90: <b>${dist.p90}/100</b>`,
+        `• P95: <b>${dist.p95}/100</b>`,
+        `• Máximo observado: <b>${dist.max}/100</b>`,
+        `• Threshold de alerta: <b>${thresholdVal}/100</b>`,
+      ].join('\n')
+    : '    <i>Sin datos</i>';
+
   const healthText = [
     '🩺 <b>ESTADO DEL SISTEMA PULSE AI</b>',
     '',
@@ -408,6 +423,9 @@ async function buildSistemaPanel() {
     `• Alertas enviadas hoy: <b>${alertsHoy}</b>`,
     `• Smart Wallets perfiladas: <b>${smartWalletsCount}</b>`,
     '• Errores por módulo:\n' + (errorsList || '    <i>Ninguno</i>'),
+    '',
+    '<b>🔬 Distribución Alpha (Últimas 24h):</b>',
+    distText,
     '',
     '<b>🔬 Embudo de Señales (Funnel):</b>',
     `• Alpha evaluados: <b>${snapshot.funnel?.alphaEvaluated ?? 0}</b>`,
