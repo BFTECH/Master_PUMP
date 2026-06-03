@@ -164,7 +164,7 @@ export async function renderRendimientoMenu() {
   const hc24h = calculateStats(alertsWith24h, 'roi24h', 'high_conviction');
 
   // ── 7. Best signal in last 7 days (by 24h ROI) ───────────────────────────
-  let bestSignalLine = '  Aún sin datos suficientes (< 24h)';
+  let bestSignalLine = '  Aún sin datos suficientes (&lt; 24h)';
   if (alertsWith24h.length > 0) {
     const sorted = [...alertsWith24h].sort(
       (a, b) => (b.roiSnapshots?.roi24h ?? -Infinity) - (a.roiSnapshots?.roi24h ?? -Infinity)

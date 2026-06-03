@@ -50,6 +50,9 @@ export const authMiddleware: MiddlewareFn<Context> = async (ctx, next) => {
       await ctx.answerCbQuery('⏳ Aún no has sido aprobado en el grupo o no te has unido.', { show_alert: true });
       return;
     }
+    if (ctx.callbackQuery) {
+      await ctx.answerCbQuery().catch(() => {});
+    }
 
     let inviteUrl = '';
     if (logGroupId) {

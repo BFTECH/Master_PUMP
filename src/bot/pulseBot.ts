@@ -47,6 +47,7 @@ Selecciona una opción del menú inferior para explorar:
 
 // Callback route: Validate Access (from auth middleware)
 bot.action('validate_access', async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   clearAuthCache(ctx.from!.id);
   await ctx.deleteMessage().catch(() => {});
   const welcome = `
@@ -62,6 +63,7 @@ Tu acceso ha sido verificado correctamente. Selecciona una opción del menú inf
 
 // Callback route: Main Menu
 bot.action('menu:main', async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const welcome = `
 🚀 <b>SOLSWAP PULSE AI — INTEL TERMINAL v1.0</b>
 
@@ -138,6 +140,7 @@ async function renderTokenDetails(mint: string) {
 
 // Callback route: Token details card
 bot.action(/^token:([a-zA-Z0-9]{32,44})$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const mint = ctx.match[1];
   const { text, keyboard } = await renderTokenDetails(mint);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
@@ -145,37 +148,39 @@ bot.action(/^token:([a-zA-Z0-9]{32,44})$/, async (ctx) => {
 
 // Callback route: Add to Watchlist
 bot.action(/^token:watchlist_add:([a-zA-Z0-9]{32,44})$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const mint = ctx.match[1];
   await SystemConfigModel.findOneAndUpdate(
     { key: 'pulse_config' },
     { $addToSet: { watchlistTokens: mint } },
     { upsert: true }
   );
-  await ctx.answerCbQuery('Añadido a watchlist con éxito!');
   const { text, keyboard } = await renderTokenDetails(mint);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 // Callback route: Remove from Watchlist
 bot.action(/^token:watchlist_remove:([a-zA-Z0-9]{32,44})$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const mint = ctx.match[1];
   await SystemConfigModel.findOneAndUpdate(
     { key: 'pulse_config' },
     { $pull: { watchlistTokens: mint } }
   );
-  await ctx.answerCbQuery('Eliminado de watchlist.');
   const { text, keyboard } = await renderTokenDetails(mint);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 // Callback routes for menus with pagination
 bot.action(/^menu:alpha:(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const { text, keyboard } = await renderAlphaMenu(page);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 bot.action(/^menu:top_movers:(\d+):(velocity|growth)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const mode = ctx.match[2] as 'velocity' | 'growth';
   const { text, keyboard } = await renderTopMoversMenu(page, mode);
@@ -184,46 +189,50 @@ bot.action(/^menu:top_movers:(\d+):(velocity|growth)$/, async (ctx) => {
 
 // Fallback: top_movers without mode defaults to velocity
 bot.action(/^menu:top_movers:(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const { text, keyboard } = await renderTopMoversMenu(page, 'velocity');
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 bot.action(/^menu:smart_money:(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const { text, keyboard } = await renderSmartMoneyMenu(page);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 bot.action(/^menu:safe_early:(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const { text, keyboard } = await renderSafeEarlyMenu(page);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 bot.action(/^menu:high_risk:(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const { text, keyboard } = await renderHighRiskMenu(page);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 bot.action(/^menu:watchlist:(\d+)$/, async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const { text, keyboard } = await renderWatchlistMenu(page);
   await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
 });
 
 bot.action('menu:rendimiento', async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   try {
     const { text, keyboard } = await renderRendimientoMenu();
     await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
-    await ctx.answerCbQuery('Actualizado').catch(() => {});
   } catch (err: any) {
     if (err.message && err.message.includes('message is not modified')) {
-      await ctx.answerCbQuery('Actualizado (sin cambios)').catch(() => {});
+      // Ignored
     } else {
       logger.error('[PULSE_BOT] Error rendering Rendimiento panel:', err.message);
-      await ctx.answerCbQuery('Error al cargar el dashboard.', { show_alert: true });
     }
   }
 });
@@ -238,13 +247,14 @@ bot.action('noop', async (ctx) => {
 });
 
 bot.action('menu:help', async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   const helpText = `
 ❓ <b>CENTRO DE AYUDA — TERMINAL PULSE AI</b>
 
 Aquí tienes una explicación detallada de cada sección del bot:
 
 🚀 <b>New Alpha:</b>
-Detección en tiempo real de tokens con alta puntuación. Filtra tokens con Alpha Score >= 70 y ordena por orden de llegada. Su motor evalúa 7 factores ponderados (calidad de carteras, velocidad, liquidez, etc.).
+Detección en tiempo real de tokens con alta puntuación. Filtra tokens con Alpha Score ≥ 70 y ordena por orden de llegada. Su motor evalúa 7 factores ponderados (calidad de carteras, velocidad, liquidez, etc.).
 
 🔥 <b>Top Movers:</b>
 Unifica las antiguas secciones de Momentum y Trending. Te permite ordenar los tokens más activos por:
@@ -255,7 +265,7 @@ Unifica las antiguas secciones de Momentum y Trending. Te permite ordenar los to
 Monitorea compras realizadas por wallets inteligentes (Winrate real alto, rentabilidad alta e historial limpio sin rug pulls). Detecta compras coordinadas on-chain en tiempo real.
 
 🛡️ <b>Safe Early:</b>
-Lista tokens extremadamente nuevos (menores a 30 minutos de edad) que tienen un nivel de riesgo muy bajo (Risk Score < 30%) y buen calentamiento de score (Alpha Score > 50).
+Lista tokens extremadamente nuevos (menores a 30 minutos de edad) que tienen un nivel de riesgo muy bajo (Risk Score &lt; 30%) y buen calentamiento de score (Alpha Score &gt; 50).
 
 👀 <b>Watchlist:</b>
 Tu panel de seguimiento personalizado. Muestra los tokens que agregas manualmente, enseñando su variación de precio/Market Cap y edad actual.
@@ -272,7 +282,7 @@ Muestra la salud operativa del bot: PM2 ingestion, latencias de RPCs (Alchemy y 
 • <b>Momentum (Aceleración):</b> Mide el cambio de velocidad en las compras. Compara las compras del último minuto frente al minuto anterior. Un valor mayor a 0 indica que la presión de compra está acelerando.
 • <b>RADAR (Monitorear de cerca):</b> Alerta inicial emitida para tokens que alcanzan un Alpha Score entre <b>40 y 47</b>, señalando indicios iniciales de interés o anomalías estadísticas (Entropy Boost).
 • <b>SEÑAL TEMPRANA DETECTADA (Early Alpha):</b> Alerta de prioridad media para tokens con Alpha Score entre <b>48 y 54</b>. Indica un crecimiento estable con buena presión de compra.
-• <b>ALTA CONVICCIÓN (High Conviction):</b> Alerta de prioridad máxima para tokens con Alpha Score <b>>= 55</b>. Representa tokens con fuerte presión de compra, excelente distribución de holders, participación de Smart Money y riesgo mínimo.
+• <b>ALTA CONVICCIÓN (High Conviction):</b> Alerta de prioridad máxima para tokens con Alpha Score <b>≥ 55</b>. Representa tokens con fuerte presión de compra, excelente distribución de holders, participación de Smart Money y riesgo mínimo.
   `;
 
   const keyboard = Markup.inlineKeyboard([
@@ -284,12 +294,11 @@ Muestra la salud operativa del bot: PM2 ingestion, latencias de RPCs (Alchemy y 
       parse_mode: 'HTML',
       reply_markup: keyboard.reply_markup
     });
-    await ctx.answerCbQuery().catch(() => {});
   } catch (err: any) {
     if (err.message && err.message.includes('message is not modified')) {
-      await ctx.answerCbQuery('Actualizado').catch(() => {});
+      // Ignored
     } else {
-      await ctx.reply(helpText.trim(), { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+      await ctx.reply(helpText.trim(), { parse_mode: 'HTML', reply_markup: keyboard.reply_markup }).catch(() => {});
     }
   }
 });
@@ -471,19 +480,18 @@ async function buildSistemaPanel() {
 
 // Callback route: System Health status page
 bot.action('menu:system', async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
   try {
     const { healthText, keyboard } = await buildSistemaPanel();
     await ctx.editMessageText(healthText.trim(), {
       parse_mode: 'HTML',
       reply_markup: keyboard.reply_markup
     });
-    await ctx.answerCbQuery('Actualizado').catch(() => {});
   } catch (err: any) {
     if (err.message && err.message.includes('message is not modified')) {
-      await ctx.answerCbQuery('Actualizado (sin cambios)').catch(() => {});
+      // Ignored
     } else {
       logger.error('[PULSE_BOT] Error rendering Sistema panel:', err.message);
-      await ctx.answerCbQuery('Error al cargar el panel.', { show_alert: true });
     }
   }
 });
