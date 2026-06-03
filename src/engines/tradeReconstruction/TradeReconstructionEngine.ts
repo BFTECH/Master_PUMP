@@ -60,8 +60,15 @@ export class TradeReconstructionEngine {
       // 4. Batch-fetch full parsed transactions from standard RPC connection if needed
       if (signaturesToFetch.length > 0) {
         try {
+          let resolvedProviderName = 'unknown';
           const fetchedTxs = await RpcProvider.execute(async (conn) => {
             const endpoint = conn.rpcEndpoint || (conn as any)._rpcEndpoint || '';
+            resolvedProviderName = endpoint.includes('alchemy.com') 
+              ? 'alchemy' 
+              : endpoint.includes('validationcloud.io') 
+                ? 'validationcloud' 
+                : 'other';
+
             const isAlchemy = endpoint.includes('alchemy.com');
 
             // If Alchemy, use chunk size of 1 and delay 800ms between calls to stay under 330 CU/s limit.
@@ -84,7 +91,7 @@ export class TradeReconstructionEngine {
           }, 'normal');
 
           for (const tx of fetchedTxs) {
-            const trade = this.parseSolanaTransaction(tx, mint);
+            const trade = this.parseSolanaTransaction(tx, mint, resolvedProviderName);
             if (trade) reconstructedTrades.push(trade);
           }
         } catch (rpcErr: any) {
@@ -126,8 +133,59 @@ export class TradeReconstructionEngine {
 
   /**
    * Helper to parse a standard Solana RPC parsed transaction.
+   * Runs both original and proposed parsers for comparative logging and validation.
    */
-  private static parseSolanaTransaction(tx: any, mintAddress: string): any | null {
+  private static parseSolanaTransaction(tx: any, mintAddress: string, providerName = 'unknown'): any | null {
+    const signature = tx?.transaction?.signatures?.[0] || 'unknown';
+    
+    // 1. Run Original ATA-based parser
+    const originalResult = this.parseSolanaTransactionOriginal(tx, mintAddress);
+    
+    // 2. Run Proposed owner-based parser
+    const proposedResult = this.parseSolanaTransactionProposed(tx, mintAddress);
+    
+    // 3. Detailed logging & metric evaluation
+    if (originalResult === null && proposedResult !== null) {
+      logger.info(
+        `[PARSER_DIVERGENCE] Divergence detected on signature ${signature} using provider '${providerName}'. ` +
+        `Original: NULL (ATA mismatch), Proposed: VALID (${proposedResult.side} ${proposedResult.amountToken} tokens). ` +
+        `owner-based parser accepted the trade.`
+      );
+    } else if (originalResult !== null && proposedResult === null) {
+      logger.warn(
+        `[PARSER_DIVERGENCE] UNEXPECTED divergence on signature ${signature} using provider '${providerName}'. ` +
+        `Original: VALID, Proposed: NULL. Please inspect immediately.`
+      );
+    }
+    
+    // Log tokenChange = 0 discards for metrics
+    if (proposedResult === null && tx && tx.meta && !tx.meta.err) {
+      const accountKeys = tx.transaction.message.accountKeys.map((a: any) => 
+        typeof a === 'string' ? a : a.pubkey.toBase58()
+      );
+      const feePayer = accountKeys[0];
+      const preTokenBalances = tx.meta.preTokenBalances || [];
+      const postTokenBalances = tx.meta.postTokenBalances || [];
+      const hasTokenBalances = preTokenBalances.some((b: any) => b.mint === mintAddress) || 
+                               postTokenBalances.some((b: any) => b.mint === mintAddress);
+      
+      if (hasTokenBalances) {
+        logger.debug(`[PARSER_LOG] Trade discarded (tokenChange < 0.001) for signature ${signature} on provider '${providerName}'`);
+      }
+    }
+
+    if (proposedResult !== null) {
+      logger.info(`[PARSER_LOG] Trade accepted using owner-based logic. Signature: ${signature} on provider '${providerName}'`);
+    }
+
+    // Always return proposedResult to enable corrected functionality
+    return proposedResult;
+  }
+
+  /**
+   * Original ATA index key-based parser.
+   */
+  private static parseSolanaTransactionOriginal(tx: any, mintAddress: string): any | null {
     if (!tx || !tx.meta || tx.meta.err) return null;
 
     const signature = tx.transaction.signatures[0];
@@ -154,13 +212,57 @@ export class TradeReconstructionEngine {
     const side = tokenChange > 0 ? 'buy' : 'sell';
     const amountToken = Math.abs(tokenChange);
     
-    // Find fee payer's SOL change (balance before - balance after)
     const preSol = tx.meta.preBalances[0] || 0;
     const postSol = tx.meta.postBalances[0] || 0;
     const fee = tx.meta.fee || 0;
+    const solChange = (preSol - postSol) / 1e9;
+    const amountSol = Math.abs(solChange);
     
-    // SOL change = pre - post - fee (for buy) OR pre - post + fee (for sell)
-    // Simplest approach: total SOL flow for the fee payer
+    return {
+      wallet: feePayer,
+      mint: mintAddress,
+      side,
+      amountSol,
+      amountToken,
+      timestamp,
+      source: 'pumpdev',
+      txSignature: signature
+    };
+  }
+
+  /**
+   * Proposed owner-based parser.
+   */
+  private static parseSolanaTransactionProposed(tx: any, mintAddress: string): any | null {
+    if (!tx || !tx.meta || tx.meta.err) return null;
+
+    const signature = tx.transaction.signatures[0];
+    const timestamp = tx.blockTime ? new Date(tx.blockTime * 1000) : new Date();
+    
+    const accountKeys = tx.transaction.message.accountKeys.map((a: any) => 
+      typeof a === 'string' ? a : a.pubkey.toBase58()
+    );
+    const feePayer = accountKeys[0];
+
+    const preTokenBalances = tx.meta.preTokenBalances || [];
+    const postTokenBalances = tx.meta.postTokenBalances || [];
+
+    // Find fee payer's token balance change using owner
+    const preBal = preTokenBalances.find((b: any) => b.mint === mintAddress && b.owner === feePayer);
+    const postBal = postTokenBalances.find((b: any) => b.mint === mintAddress && b.owner === feePayer);
+
+    const preAmount = preBal ? Number(preBal.uiTokenAmount.uiAmount || 0) : 0;
+    const postAmount = postBal ? Number(postBal.uiTokenAmount.uiAmount || 0) : 0;
+
+    const tokenChange = postAmount - preAmount;
+    if (Math.abs(tokenChange) < 0.001) return null; // No token change for fee payer
+
+    const side = tokenChange > 0 ? 'buy' : 'sell';
+    const amountToken = Math.abs(tokenChange);
+    
+    const preSol = tx.meta.preBalances[0] || 0;
+    const postSol = tx.meta.postBalances[0] || 0;
+    const fee = tx.meta.fee || 0;
     const solChange = (preSol - postSol) / 1e9;
     const amountSol = Math.abs(solChange);
     
