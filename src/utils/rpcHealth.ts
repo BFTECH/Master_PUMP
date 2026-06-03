@@ -40,9 +40,19 @@ let getblockRpcStatus: RpcStatus = {
   blockHeight: null,
 };
 
+let validationCloudRpcStatus: RpcStatus = {
+  name: 'RPC ValidationCloud',
+  url: process.env.VALIDATION_CLOUD_RPC_URL || 'https://api.mainnet-beta.solana.com',
+  latencyMs: null,
+  status: 'ok',
+  lastChecked: new Date(0),
+  blockHeight: null,
+};
+
 export function getPublicRpcStatus(): RpcStatus { return publicRpcStatus; }
 export function getHeliusRpcStatus(): RpcStatus { return heliusRpcStatus; }
 export function getGetblockRpcStatus(): RpcStatus { return getblockRpcStatus; }
+export function getValidationCloudRpcStatus(): RpcStatus { return validationCloudRpcStatus; }
 
 // ─── 429 COUNTER — SHARED VIA MONGODB ────────────────────────────────────────
 // Worker writes; Bot reads. Both see the same data.
@@ -187,6 +197,7 @@ export async function refreshRpcHealth(): Promise<void> {
   const pubEp = endpoints.find(e => e.type === 'alchemy' || e.type === 'validationcloud') || endpoints[0];
   const helEp = endpoints.find(e => e.type === 'helius') || endpoints[0];
   const getblockEp = endpoints.find(e => e.type === 'getblock');
+  const vcEp = endpoints.find(e => e.type === 'validationcloud');
   const now = new Date();
 
   if (pubEp) {
@@ -217,6 +228,17 @@ export async function refreshRpcHealth(): Promise<void> {
       url: getblockEp.url,
       latencyMs: getblockEp.isUp ? getblockEp.latencyMs : null,
       status: getblockEp.isUp ? classifyLatency(getblockEp.latencyMs) : 'down',
+      lastChecked: now,
+      blockHeight: null,
+    };
+  }
+
+  if (vcEp) {
+    validationCloudRpcStatus = {
+      name: 'RPC ValidationCloud',
+      url: vcEp.url,
+      latencyMs: vcEp.isUp ? vcEp.latencyMs : null,
+      status: vcEp.isUp ? classifyLatency(vcEp.latencyMs) : 'down',
       lastChecked: now,
       blockHeight: null,
     };

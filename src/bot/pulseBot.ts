@@ -17,7 +17,7 @@ import Alert from '../models/Alert';
 import SmartWallet from '../models/SmartWallet';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import { MetricsCollector } from '../shared/metrics';
-import { getPublicRpcStatus, getHeliusRpcStatus, getGetblockRpcStatus, getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus, getGetblockRpcStatus, getValidationCloudRpcStatus, getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { HealthMonitor } from '../shared/HealthMonitor';
 
 if (!config.telegramToken) {
@@ -338,6 +338,7 @@ async function buildSistemaPanel() {
   // ── RPC Health ──────────────────────────────────────────────────────────
   const pubRpc = getPublicRpcStatus();
   const getblockRpc = getGetblockRpcStatus();
+  const vcRpc = getValidationCloudRpcStatus();
   const helRpc = getHeliusRpcStatus();
   const errors429 = await getErrors429Last60s();
 
@@ -436,6 +437,7 @@ async function buildSistemaPanel() {
     '<b>📡 RPC Health:</b>',
     rpcLine(pubRpc),
     rpcLine(getblockRpc),
+    rpcLine(vcRpc),
     rpcLine(helRpc),
     `🔥 Errores 429 (último min): ${errors429}`,
     '',
