@@ -34,10 +34,10 @@ export class ProviderManager {
     let attempt = 0;
     let delay = initialDelayMs;
     
-    // Choose start provider based on preference (Alchemy first, then Validation Cloud, GetBlock, Helius last to save credits)
+    // Choose start provider based on preference (ValidationCloud first — healthy and low latency, then Alchemy, GetBlock, Helius last to save credits)
     const rotationOrder: ProviderType[] = [];
-    if (config.alchemyRpcUrl) rotationOrder.push('alchemy');
     if (config.validationCloudRpcUrl) rotationOrder.push('validationcloud');
+    if (config.alchemyRpcUrl) rotationOrder.push('alchemy');
     if (config.getblockRpcUrl) rotationOrder.push('getblock');
     if (config.heliusRpcUrls.length > 0) rotationOrder.push('helius');
 

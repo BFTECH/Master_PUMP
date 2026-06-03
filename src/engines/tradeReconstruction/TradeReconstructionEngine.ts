@@ -32,9 +32,10 @@ export class TradeReconstructionEngine {
         } else if (provider === 'alchemy') {
           return await AlchemyProvider.getParsedTransactions(mint, limit);
         } else {
+          // validationcloud and getblock both use standard JSON-RPC via ValidationCloudProvider
           return await ValidationCloudProvider.getParsedTransactions(mint, limit);
         }
-      }, { maxRetries: 5, initialDelayMs: 2000 });
+      }, { maxRetries: 6, initialDelayMs: 1500 });
 
       if (!rawTxs || rawTxs.length === 0) {
         logger.warn(`[TRADE_RECON_ENGINE] No transactions fetched for token: ${mint}`);

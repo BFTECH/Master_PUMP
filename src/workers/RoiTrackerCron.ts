@@ -76,6 +76,17 @@ export class RoiTrackerCron {
           continue;
         }
 
+        // Minimum marketcap floor: skip ROI calculation for tokens with tiny initial MC
+        // to prevent extreme outlier percentages (e.g. $0.01 -> $100K = 999,999,900%)
+        const MIN_MC_FOR_ROI = 500; // $500 USD minimum
+        if (initialMc < MIN_MC_FOR_ROI) {
+          logger.debug(`[ROI_TRACKER] Alert ${alert._id} for token ${alert.tokenMint} has MC below floor ($${initialMc} < $${MIN_MC_FOR_ROI}), skipping ROI.`);
+          continue;
+        }
+
+        // Cap maximum ROI to prevent statistical distortion (100x = 10000%)
+        const MAX_ROI_CAP = 10000;
+
         // Cache real-time MC per alert during this loop iteration to minimize API calls
         let currentMcRealTime = 0;
         const fetchRealTimeMc = async () => {
@@ -125,14 +136,14 @@ export class RoiTrackerCron {
           if (ageMs - oneHourMs < 30 * 60 * 1000) {
             const currentMc = await fetchRealTimeMc();
             if (currentMc > 0) {
-              alert.roiSnapshots.roi1h = ((currentMc - initialMc) / initialMc) * 100;
+              alert.roiSnapshots.roi1h = Math.min(MAX_ROI_CAP, ((currentMc - initialMc) / initialMc) * 100);
               changed = true;
               logger.info(`[ROI_TRACKER] Updated 1h ROI for ${alert.tokenMint} using real-time MC: ${alert.roiSnapshots.roi1h.toFixed(2)}%`);
             }
           } else {
             const histMc = await calculateHistoricalMc(new Date(alert.createdAt.getTime() + oneHourMs));
             if (histMc > 0) {
-              alert.roiSnapshots.roi1h = ((histMc - initialMc) / initialMc) * 100;
+              alert.roiSnapshots.roi1h = Math.min(MAX_ROI_CAP, ((histMc - initialMc) / initialMc) * 100);
               changed = true;
               logger.info(`[ROI_TRACKER] Recovered 1h ROI for ${alert.tokenMint} using historical trade: ${alert.roiSnapshots.roi1h.toFixed(2)}%`);
             }
@@ -145,14 +156,14 @@ export class RoiTrackerCron {
           if (ageMs - sixHoursMs < 30 * 60 * 1000) {
             const currentMc = await fetchRealTimeMc();
             if (currentMc > 0) {
-              alert.roiSnapshots.roi6h = ((currentMc - initialMc) / initialMc) * 100;
+              alert.roiSnapshots.roi6h = Math.min(MAX_ROI_CAP, ((currentMc - initialMc) / initialMc) * 100);
               changed = true;
               logger.info(`[ROI_TRACKER] Updated 6h ROI for ${alert.tokenMint} using real-time MC: ${alert.roiSnapshots.roi6h.toFixed(2)}%`);
             }
           } else {
             const histMc = await calculateHistoricalMc(new Date(alert.createdAt.getTime() + sixHoursMs));
             if (histMc > 0) {
-              alert.roiSnapshots.roi6h = ((histMc - initialMc) / initialMc) * 100;
+              alert.roiSnapshots.roi6h = Math.min(MAX_ROI_CAP, ((histMc - initialMc) / initialMc) * 100);
               changed = true;
               logger.info(`[ROI_TRACKER] Recovered 6h ROI for ${alert.tokenMint} using historical trade: ${alert.roiSnapshots.roi6h.toFixed(2)}%`);
             }
@@ -165,14 +176,14 @@ export class RoiTrackerCron {
           if (ageMs - twentyFourHoursMs < 30 * 60 * 1000) {
             const currentMc = await fetchRealTimeMc();
             if (currentMc > 0) {
-              alert.roiSnapshots.roi24h = ((currentMc - initialMc) / initialMc) * 100;
+              alert.roiSnapshots.roi24h = Math.min(MAX_ROI_CAP, ((currentMc - initialMc) / initialMc) * 100);
               changed = true;
               logger.info(`[ROI_TRACKER] Updated 24h ROI for ${alert.tokenMint} using real-time MC: ${alert.roiSnapshots.roi24h.toFixed(2)}%`);
             }
           } else {
             const histMc = await calculateHistoricalMc(new Date(alert.createdAt.getTime() + twentyFourHoursMs));
             if (histMc > 0) {
-              alert.roiSnapshots.roi24h = ((histMc - initialMc) / initialMc) * 100;
+              alert.roiSnapshots.roi24h = Math.min(MAX_ROI_CAP, ((histMc - initialMc) / initialMc) * 100);
               changed = true;
               logger.info(`[ROI_TRACKER] Recovered 24h ROI for ${alert.tokenMint} using historical trade: ${alert.roiSnapshots.roi24h.toFixed(2)}%`);
             }

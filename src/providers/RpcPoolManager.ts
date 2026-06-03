@@ -28,23 +28,7 @@ class RpcPoolManagerService {
   }
 
   private initializePool() {
-    // 1. Add Alchemy endpoint FIRST (cheapest, most reliable for general use)
-    if (config.alchemyRpcUrl) {
-      this.endpoints.push({
-        name: 'alchemy',
-        url: config.alchemyRpcUrl,
-        type: 'alchemy',
-        connection: new Connection(config.alchemyRpcUrl, 'confirmed'),
-        isUp: true,
-        latencyMs: 0,
-        failureRate: 0,
-        recentResults: [],
-        budgetLimit: 5000000,
-        consecutiveFailures: 0,
-      });
-    }
-
-    // 2. Add Validation Cloud endpoint
+    // 1. Add Validation Cloud endpoint FIRST (best latency, healthy, no 429s)
     if (config.validationCloudRpcUrl) {
       this.endpoints.push({
         name: 'validationcloud',
@@ -56,6 +40,22 @@ class RpcPoolManagerService {
         failureRate: 0,
         recentResults: [],
         budgetLimit: 500000,
+        consecutiveFailures: 0,
+      });
+    }
+
+    // 2. Add Alchemy endpoint (fallback for general use)
+    if (config.alchemyRpcUrl) {
+      this.endpoints.push({
+        name: 'alchemy',
+        url: config.alchemyRpcUrl,
+        type: 'alchemy',
+        connection: new Connection(config.alchemyRpcUrl, 'confirmed'),
+        isUp: true,
+        latencyMs: 0,
+        failureRate: 0,
+        recentResults: [],
+        budgetLimit: 5000000,
         consecutiveFailures: 0,
       });
     }
@@ -184,26 +184,26 @@ class RpcPoolManagerService {
    */
   private getCandidatesForTier(tier: RpcTier): RpcEndpoint[] {
     if (tier === 'critical') {
-      // critical (transactions) -> Helius first, then Alchemy, then Validation Cloud, then GetBlock
+      // critical (transactions) -> Helius first, then ValidationCloud, then Alchemy, then GetBlock
       return [
         ...this.endpoints.filter(e => e.type === 'helius'),
-        ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
       ];
     } else if (tier === 'analysis') {
-      // analysis (heavy tx parsing) -> Alchemy / Validation Cloud / GetBlock first, Helius as last resort
+      // analysis (heavy tx parsing) -> ValidationCloud first (healthy, low latency), then Alchemy, GetBlock, Helius last
       return [
-        ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'monitoring') {
-      // monitoring (balances, slot) -> Alchemy / Validation Cloud / GetBlock first, Helius as last resort
+      // monitoring (balances, slot) -> ValidationCloud first, then Alchemy, GetBlock, Helius last
       return [
-        ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
