@@ -6,7 +6,7 @@ import { QueueManager } from '../queue/QueueManager';
 export interface RpcEndpoint {
   name: string;
   url: string;
-  type: 'helius' | 'alchemy' | 'validationcloud';
+  type: 'helius' | 'alchemy' | 'validationcloud' | 'getblock';
   connection: Connection;
   isUp: boolean;
   latencyMs: number;
@@ -60,7 +60,23 @@ class RpcPoolManagerService {
       });
     }
 
-    // 3. Add Helius endpoints LAST (most expensive, reserved for DAS/enriched tx)
+    // 3. Add GetBlock endpoint
+    if (config.getblockRpcUrl) {
+      this.endpoints.push({
+        name: 'getblock',
+        url: config.getblockRpcUrl,
+        type: 'getblock',
+        connection: new Connection(config.getblockRpcUrl, 'confirmed'),
+        isUp: true,
+        latencyMs: 0,
+        failureRate: 0,
+        recentResults: [],
+        budgetLimit: 600000,
+        consecutiveFailures: 0,
+      });
+    }
+
+    // 4. Add Helius endpoints LAST (most expensive, reserved for DAS/enriched tx)
     config.heliusRpcUrls.forEach((url, index) => {
       const name = `helius_key_${index + 1}`;
       this.endpoints.push({
@@ -168,24 +184,27 @@ class RpcPoolManagerService {
    */
   private getCandidatesForTier(tier: RpcTier): RpcEndpoint[] {
     if (tier === 'critical') {
-      // critical (transactions) -> Helius first, then Alchemy, then Validation Cloud
+      // critical (transactions) -> Helius first, then Alchemy, then Validation Cloud, then GetBlock
       return [
         ...this.endpoints.filter(e => e.type === 'helius'),
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'getblock'),
       ];
     } else if (tier === 'analysis') {
-      // analysis (heavy tx parsing) -> Alchemy / Validation Cloud first, Helius as last resort
+      // analysis (heavy tx parsing) -> Alchemy / Validation Cloud / GetBlock first, Helius as last resort
       return [
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'monitoring') {
-      // monitoring (balances, slot) -> Alchemy / Validation Cloud first, Helius as last resort
+      // monitoring (balances, slot) -> Alchemy / Validation Cloud / GetBlock first, Helius as last resort
       return [
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'helius_only') {

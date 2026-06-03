@@ -53,6 +53,7 @@ export const config = {
   ].filter(Boolean),
   validationCloudRpcUrl: process.env.VALIDATION_CLOUD_RPC_URL || '',
   validationCloudWssUrl: process.env.VALIDATION_CLOUD_WSS_URL || '',
+  getblockRpcUrl: process.env.GETBLOCK_RPC_URL || '',
   getblockWssUrl: process.env.GETBLOCK_WSS_URL || '',
 
   // PumpPortal & PumpDev APIs

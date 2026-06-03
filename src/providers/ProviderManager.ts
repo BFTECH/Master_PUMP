@@ -3,13 +3,14 @@ import { MetricsCollector } from '../shared/metrics';
 import { HealthMonitor } from '../shared/HealthMonitor';
 import { config } from '../shared/config';
 
-export type ProviderType = 'helius' | 'alchemy' | 'validationcloud';
+export type ProviderType = 'helius' | 'alchemy' | 'validationcloud' | 'getblock';
 
 export class ProviderManager {
   private static requestCounts: Record<ProviderType, number> = {
     helius: 0,
     alchemy: 0,
     validationcloud: 0,
+    getblock: 0,
   };
 
   /**
@@ -33,10 +34,11 @@ export class ProviderManager {
     let attempt = 0;
     let delay = initialDelayMs;
     
-    // Choose start provider based on preference (Alchemy first, then Validation Cloud, Helius last to save credits)
+    // Choose start provider based on preference (Alchemy first, then Validation Cloud, GetBlock, Helius last to save credits)
     const rotationOrder: ProviderType[] = [];
     if (config.alchemyRpcUrl) rotationOrder.push('alchemy');
     if (config.validationCloudRpcUrl) rotationOrder.push('validationcloud');
+    if (config.getblockRpcUrl) rotationOrder.push('getblock');
     if (config.heliusRpcUrls.length > 0) rotationOrder.push('helius');
 
     if (rotationOrder.length === 0) {

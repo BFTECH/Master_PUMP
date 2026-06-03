@@ -10,7 +10,7 @@ export interface ProviderHealth {
   lastChecked: Date;
 }
 
-export type ProviderName = 'helius' | 'alchemy' | 'pumpdev' | 'pumpportal' | 'validationcloud';
+export type ProviderName = 'helius' | 'alchemy' | 'pumpdev' | 'pumpportal' | 'validationcloud' | 'getblock';
 
 class HealthMonitorService {
   private healthData: Record<ProviderName, ProviderHealth> = {
@@ -19,6 +19,7 @@ class HealthMonitorService {
     pumpdev: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
     pumpportal: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
     validationcloud: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
+    getblock: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
   };
 
   private recentResults: Record<ProviderName, boolean[]> = {
@@ -27,6 +28,7 @@ class HealthMonitorService {
     pumpdev: [],
     pumpportal: [],
     validationcloud: [],
+    getblock: [],
   };
 
   private readonly HISTORY_SIZE = 10;
@@ -212,10 +214,10 @@ class HealthMonitorService {
     try {
       const redis = QueueManager.getRedisConnection();
       const raw = await redis.get('pulse:health:request_counts');
-      if (!raw) return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0 };
+      if (!raw) return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0 };
       return JSON.parse(raw);
     } catch {
-      return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0 };
+      return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0 };
     }
   }
 }
