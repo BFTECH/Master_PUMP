@@ -37,12 +37,12 @@ export const alertWorker = new Worker(
       const sysConfig = await getSystemConfig();
       let channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
 
-      // Route Radar alerts to a secondary channel, or keep silently in DB if not configured
-      if (alert.alertType === 'radar') {
-        if (sysConfig.radarChannelId) {
+      // If it is NOT high_conviction, check if we should route it to the secondary radar channel
+      if (alert.alertType !== 'high_conviction') {
+        if (sysConfig.radarChannelId && sysConfig.radarChannelId !== sysConfig.alertChannelId) {
           channelId = sysConfig.radarChannelId;
         } else {
-          logger.debug(`[alertWorker] Alert ${alertId} is 'radar' but no radarChannelId configured. Kept silently in DB.`);
+          logger.debug(`[alertWorker] Alert ${alertId} is '${alert.alertType}' but no separate radarChannelId is configured. Kept silently in DB.`);
           MetricsCollector.incrementSignalsNoChannel();
           return;
         }
