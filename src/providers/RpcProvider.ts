@@ -1,26 +1,13 @@
 import { Connection } from '@solana/web3.js';
-import { config } from '../shared/config';
-import { logger } from '../shared/logger';
-import { getPublicRpcStatus, getHeliusRpcStatus, enqueueRpcRequest } from '../utils/rpcHealth';
+import { RpcPoolManager } from './RpcPoolManager';
 
 export class RpcProvider {
-  private static publicConnection: Connection | null = null;
-  private static heliusConnection: Connection | null = null;
-
   public static getPublicConnection(): Connection {
-    if (!this.publicConnection) {
-      const url = config.solanaRpcUrl || 'https://api.mainnet-beta.solana.com';
-      this.publicConnection = new Connection(url, 'confirmed');
-    }
-    return this.publicConnection;
+    return RpcPoolManager.getConnectionSync('monitoring');
   }
 
   public static getHeliusConnection(): Connection {
-    if (!this.heliusConnection) {
-      const url = config.heliusRpcUrl || 'https://api.mainnet-beta.solana.com';
-      this.heliusConnection = new Connection(url, 'confirmed');
-    }
-    return this.heliusConnection;
+    return RpcPoolManager.getConnectionSync('helius_only');
   }
 
   /**
@@ -29,7 +16,7 @@ export class RpcProvider {
    * for enhanced transaction enrichment/parsing.
    */
   public static getActiveConnection(): Connection {
-    return this.getPublicConnection();
+    return RpcPoolManager.getConnectionSync('monitoring');
   }
 
   /**
@@ -39,9 +26,7 @@ export class RpcProvider {
     task: (connection: Connection) => Promise<T>,
     priority: 'high' | 'normal' = 'normal'
   ): Promise<T> {
-    return enqueueRpcRequest(() => {
-      const conn = this.getActiveConnection();
-      return task(conn);
-    }, priority);
+    const tier = priority === 'high' ? 'critical' : 'monitoring';
+    return RpcPoolManager.executeWithTierFallback(tier, task, 1);
   }
 }

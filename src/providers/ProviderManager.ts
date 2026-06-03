@@ -3,26 +3,28 @@ import { MetricsCollector } from '../shared/metrics';
 import { HealthMonitor } from '../shared/HealthMonitor';
 import { config } from '../shared/config';
 
+export type ProviderType = 'helius' | 'alchemy' | 'validationcloud';
+
 export class ProviderManager {
-  private static requestCounts: Record<'helius' | 'alchemy', number> = {
+  private static requestCounts: Record<ProviderType, number> = {
     helius: 0,
     alchemy: 0,
+    validationcloud: 0,
   };
 
   /**
    * Returns how many requests have been made to a provider
    */
-  public static getRequestCount(provider: 'helius' | 'alchemy'): number {
+  public static getRequestCount(provider: ProviderType): number {
     return this.requestCounts[provider];
   }
 
   /**
-   * Executes a task with rotation between Helius and Alchemy.
-   * Chooses the provider according to health metrics.
-   * If a provider call fails, records failure, rotates to the alternate provider, and retries.
+   * Executes a task with rotation between Alchemy, Validation Cloud and Helius.
+   * Prioritizes free/cheap providers (Alchemy, Validation Cloud) first and uses Helius as fallback.
    */
   public static async executeWithRotation<T>(
-    task: (provider: 'helius' | 'alchemy') => Promise<T>,
+    task: (provider: ProviderType) => Promise<T>,
     options?: { maxRetries?: number; initialDelayMs?: number }
   ): Promise<T> {
     const maxRetries = options?.maxRetries ?? 3;
@@ -31,34 +33,35 @@ export class ProviderManager {
     let attempt = 0;
     let delay = initialDelayMs;
     
-    // Choose start provider based on HealthMonitor best provider
-    let currentProvider: 'helius' | 'alchemy' = HealthMonitor.getBestRpcProvider();
+    // Choose start provider based on preference (Alchemy first, then Validation Cloud, Helius last to save credits)
+    const rotationOrder: ProviderType[] = [];
+    if (config.alchemyRpcUrl) rotationOrder.push('alchemy');
+    if (config.validationCloudRpcUrl) rotationOrder.push('validationcloud');
+    if (config.heliusRpcUrls.length > 0) rotationOrder.push('helius');
 
-    // If selected provider isn't configured, check the other one.
-    if (currentProvider === 'alchemy' && !config.alchemyRpcUrl) {
-      currentProvider = 'helius';
-    } else if (currentProvider === 'helius' && !config.heliusRpcUrl) {
-      currentProvider = 'alchemy';
+    if (rotationOrder.length === 0) {
+      throw new Error('[ProviderManager] No RPC providers configured.');
     }
+
+    let currentIndex = 0;
+    let currentProvider = rotationOrder[currentIndex];
 
     while (attempt < maxRetries) {
       this.requestCounts[currentProvider]++;
-      HealthMonitor.persistRequestCounts(this.requestCounts).catch(err =>
+      HealthMonitor.persistRequestCounts(this.requestCounts as any).catch(err =>
         logger.warn('[ProviderManager] Failed to persist request counts to Redis:', err.message)
       );
       const start = Date.now();
       try {
         const result = await task(currentProvider);
-        // Record success in health monitor (in case the task didn't do it)
-        HealthMonitor.recordResult(currentProvider, true, Date.now() - start);
+        HealthMonitor.recordResult(currentProvider as any, true, Date.now() - start);
         return result;
       } catch (error: any) {
         attempt++;
         MetricsCollector.incrementError(`PROVIDER_ROTATION_${currentProvider.toUpperCase()}`);
         logger.warn(`[ProviderManager] Attempt ${attempt} failed on ${currentProvider}: ${error.message}`);
         
-        // Record failure
-        HealthMonitor.recordResult(currentProvider, false);
+        HealthMonitor.recordResult(currentProvider as any, false);
 
         if (attempt >= maxRetries) {
           logger.error(`[ProviderManager] All ${maxRetries} rotation attempts failed.`);
@@ -66,11 +69,8 @@ export class ProviderManager {
         }
 
         // Rotate provider
-        if (currentProvider === 'helius' && config.alchemyRpcUrl) {
-          currentProvider = 'alchemy';
-        } else if (currentProvider === 'alchemy' && config.heliusRpcUrl) {
-          currentProvider = 'helius';
-        }
+        currentIndex = (currentIndex + 1) % rotationOrder.length;
+        currentProvider = rotationOrder[currentIndex];
 
         // Exponential backoff + jitter
         const jitter = Math.random() * 200;

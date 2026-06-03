@@ -14,13 +14,28 @@ import DistributedEntrySession, { DistributionProfile } from '../models/Distribu
 import DistributedEntryAllocation from '../models/DistributedEntryAllocation';
 import { buildConsolidatedReport } from '../utils/consolidatedBalance';
 import { getTokenProgramId } from '../utils/tokenUtils';
+import { RpcPoolManager } from '../providers/RpcPoolManager';
 
 
 dotenv.config();
 
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
-const rpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
-const panicRpc = new Connection(process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
+
+const rpc = new Proxy({} as Connection, {
+  get(target, prop, receiver) {
+    const conn = RpcPoolManager.getConnectionSync('monitoring');
+    const value = Reflect.get(conn, prop);
+    return typeof value === 'function' ? value.bind(conn) : value;
+  }
+});
+
+const panicRpc = new Proxy({} as Connection, {
+  get(target, prop, receiver) {
+    const conn = RpcPoolManager.getConnectionSync('critical');
+    const value = Reflect.get(conn, prop);
+    return typeof value === 'function' ? value.bind(conn) : value;
+  }
+});
 
 // ─── ROLLING BLOCKHASH POOL ──────────────────────────────────────────────────
 interface BlockhashEntry {

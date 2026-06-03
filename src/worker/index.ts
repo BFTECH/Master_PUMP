@@ -8,12 +8,19 @@ import Project from '../models/Project';
 import { startRpcHealthPolling } from '../utils/rpcHealth';
 import { runSolvencyCheck } from '../utils/solvencyBuffer';
 import { getTokenProgramId } from '../utils/tokenUtils';
+import { RpcPoolManager } from '../providers/RpcPoolManager';
 
 dotenv.config();
 
 // El worker solo hace monitoreo en segundo plano. Para ahorrar créditos de Helius,
 // utiliza exclusivamente el RPC Público de Solana y deja Helius libre de consumo para ventas de pánico.
-const monitorRpc = new Connection(process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
+const monitorRpc = new Proxy({} as Connection, {
+  get(target, prop, receiver) {
+    const conn = RpcPoolManager.getConnectionSync('monitoring');
+    const value = Reflect.get(conn, prop);
+    return typeof value === 'function' ? value.bind(conn) : value;
+  }
+});
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
 const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
 

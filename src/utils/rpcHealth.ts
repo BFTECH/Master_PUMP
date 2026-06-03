@@ -1,5 +1,6 @@
 import { Connection } from '@solana/web3.js';
 import SystemHealth from '../models/SystemHealth';
+import { RpcPoolManager } from '../providers/RpcPoolManager';
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 export interface RpcStatus {
@@ -157,28 +158,47 @@ function classifyLatency(ms: number | null): 'ok' | 'slow' | 'down' {
 
 // ─── MAIN HEALTH CHECK LOOP ───────────────────────────────────────────────────
 export async function refreshRpcHealth(): Promise<void> {
-  const [pubResult, helResult] = await Promise.all([
-    pingRpc(publicRpcStatus.url),
-    pingRpc(heliusRpcStatus.url),
-  ]);
+  const endpoints = RpcPoolManager.getEndpoints();
+  
+  // Ping all pool endpoints
+  await Promise.all(
+    endpoints.map(async (ep) => {
+      const result = await pingRpc(ep.url);
+      if (result) {
+        ep.isUp = true;
+        ep.latencyMs = result.latencyMs;
+      } else {
+        ep.isUp = false;
+        ep.failureRate = 1.0;
+      }
+    })
+  );
 
+  const pubEp = endpoints.find(e => e.type === 'alchemy' || e.type === 'validationcloud') || endpoints[0];
+  const helEp = endpoints.find(e => e.type === 'helius') || endpoints[0];
   const now = new Date();
 
-  publicRpcStatus = {
-    ...publicRpcStatus,
-    latencyMs: pubResult?.latencyMs ?? null,
-    blockHeight: pubResult?.blockHeight ?? null,
-    status: classifyLatency(pubResult?.latencyMs ?? null),
-    lastChecked: now,
-  };
+  if (pubEp) {
+    publicRpcStatus = {
+      name: `RPC Público (${pubEp.type})`,
+      url: pubEp.url,
+      latencyMs: pubEp.isUp ? pubEp.latencyMs : null,
+      status: pubEp.isUp ? classifyLatency(pubEp.latencyMs) : 'down',
+      lastChecked: now,
+      blockHeight: null,
+    };
+  }
 
-  heliusRpcStatus = {
-    ...heliusRpcStatus,
-    latencyMs: helResult?.latencyMs ?? null,
-    blockHeight: helResult?.blockHeight ?? null,
-    status: classifyLatency(helResult?.latencyMs ?? null),
-    lastChecked: now,
-  };
+  if (helEp) {
+    heliusRpcStatus = {
+      name: 'RPC Emergencia (Helius)',
+      url: helEp.url,
+      latencyMs: helEp.isUp ? helEp.latencyMs : null,
+      status: helEp.isUp ? classifyLatency(helEp.latencyMs) : 'down',
+      lastChecked: now,
+      blockHeight: null,
+    };
+  }
 }
 
 // ─── START BACKGROUND POLLING ─────────────────────────────────────────────────

@@ -48,6 +48,6 @@ export class CacheManager {
    */
   public static tradeReconstructionCache = new LRUCache<string, any>({
     max: 500,
-    ttl: 1000 * 60, // 60 seconds TTL — mirrors analysis cooldown
+    ttl: 1000 * 120, // 120 seconds TTL — mirrors analysis cooldown
   });
 }

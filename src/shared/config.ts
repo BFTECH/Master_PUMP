@@ -41,9 +41,19 @@ export const config = {
   pulseAlertChatId: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID || '',
 
   // RPCs — Primary (Helius) + Secondary/Fallback (Alchemy)
-  heliusRpcUrl: process.env.HELIUS_RPC_URL || '',
+  heliusRpcUrl: process.env.HELIUS_RPC_URL_1 || process.env.HELIUS_RPC_URL || '',
   alchemyRpcUrl: process.env.ALCHEMY_RPC_URL || process.env.SOLANA_RPC_URL || '',   // Optional — system degrades gracefully without it
   solanaRpcUrl: process.env.SOLANA_RPC_URL || '',
+
+  // Multi-Provider RPC Pool
+  heliusRpcUrls: [
+    process.env.HELIUS_RPC_URL_1 || process.env.HELIUS_RPC_URL || '',
+    process.env.HELIUS_RPC_URL_2 || '',
+    process.env.HELIUS_RPC_URL_3 || '',
+  ].filter(Boolean),
+  validationCloudRpcUrl: process.env.VALIDATION_CLOUD_RPC_URL || '',
+  validationCloudWssUrl: process.env.VALIDATION_CLOUD_WSS_URL || '',
+  getblockWssUrl: process.env.GETBLOCK_WSS_URL || '',
 
   // PumpPortal & PumpDev APIs
   pumpPortalApiKey: process.env.PUMPPORTAL_API_KEY || '',

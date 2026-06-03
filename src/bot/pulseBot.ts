@@ -385,13 +385,14 @@ async function buildSistemaPanel() {
     ? '🟢 <b>Ingestion + Workers: ACTIVOS</b>'
     : '🔴 <b>Ingestion + Workers: PAUSADOS</b> (ahorrando AWS free tier)';
 
-  // ── Helius / Alchemy provider health ────────────────────────────────────
+  // ── Helius / Alchemy / ValidationCloud provider health ────────────────
   await HealthMonitor.loadFromRedis();
   const reqCounts = await HealthMonitor.loadRequestCounts();
 
   const heliusHealth = HealthMonitor.getHealth('helius');
   const alchemyHealth = HealthMonitor.getHealth('alchemy');
-  function providerLine(name: string, key: 'helius' | 'alchemy', h: ReturnType<typeof HealthMonitor.getHealth>): string {
+  const vcHealth = HealthMonitor.getHealth('validationcloud');
+  function providerLine(name: string, key: 'helius' | 'alchemy' | 'validationcloud', h: ReturnType<typeof HealthMonitor.getHealth>): string {
     const icon = h.isUp ? '🟢' : '🔴';
     const lat = h.latencyMs > 0 ? `${Math.round(h.latencyMs)}ms` : 'N/A';
     const fr = `${(h.failureRate * 100).toFixed(0)}% fail`;
@@ -438,6 +439,7 @@ async function buildSistemaPanel() {
     '<b>🔌 Providers (Ingestion):</b>',
     providerLine('Helius', 'helius', heliusHealth),
     providerLine('Alchemy', 'alchemy', alchemyHealth),
+    providerLine('ValidationCloud', 'validationcloud', vcHealth),
     '',
     '<b>📊 Métricas:</b>',
     `• Tokens analizados: <b>${snapshot.tokensAnalyzed}</b>`,

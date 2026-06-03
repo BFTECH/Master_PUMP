@@ -10,7 +10,7 @@ export interface ProviderHealth {
   lastChecked: Date;
 }
 
-export type ProviderName = 'helius' | 'alchemy' | 'pumpdev' | 'pumpportal';
+export type ProviderName = 'helius' | 'alchemy' | 'pumpdev' | 'pumpportal' | 'validationcloud';
 
 class HealthMonitorService {
   private healthData: Record<ProviderName, ProviderHealth> = {
@@ -18,6 +18,7 @@ class HealthMonitorService {
     alchemy: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
     pumpdev: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
     pumpportal: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
+    validationcloud: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
   };
 
   private recentResults: Record<ProviderName, boolean[]> = {
@@ -25,6 +26,7 @@ class HealthMonitorService {
     alchemy: [],
     pumpdev: [],
     pumpportal: [],
+    validationcloud: [],
   };
 
   private readonly HISTORY_SIZE = 10;
@@ -39,6 +41,8 @@ class HealthMonitorService {
    */
   public recordResult(provider: ProviderName, success: boolean, latencyMs?: number) {
     const history = this.recentResults[provider];
+    if (!history) return;
+
     history.push(success);
     if (history.length > this.HISTORY_SIZE) {
       history.shift();
@@ -69,7 +73,7 @@ class HealthMonitorService {
     return this.healthData[provider];
   }
 
-  public getBestRpcProvider(): 'helius' | 'alchemy' {
+  public getBestRpcProvider(): 'helius' | 'alchemy' | 'validationcloud' {
     // Proactively clear recent failures if the background health check confirms the RPC is online/ok
     const heliusStatus = getHeliusRpcStatus();
     if (heliusStatus && heliusStatus.status === 'ok') {
@@ -83,19 +87,26 @@ class HealthMonitorService {
       this.healthData.alchemy.failureRate = 0;
       this.healthData.alchemy.isUp = true;
       this.recentResults.alchemy = [];
+      this.healthData.validationcloud.failureRate = 0;
+      this.healthData.validationcloud.isUp = true;
+      this.recentResults.validationcloud = [];
     }
 
     const helius = this.healthData.helius;
     const alchemy = this.healthData.alchemy;
+    const vc = this.healthData.validationcloud;
 
-    // Prioritize Helius because it provides enhanced parsed transaction data (tokenTransfers)
-    // in a single request, avoiding slow and rate-limited individual signature fetching on Alchemy.
-    if (helius.isUp) {
-      return 'helius';
-    }
-
+    // Prioritize Alchemy / ValidationCloud for general purposes if they are up to save Helius credits
     if (alchemy.isUp) {
       return 'alchemy';
+    }
+
+    if (vc.isUp) {
+      return 'validationcloud';
+    }
+
+    if (helius.isUp) {
+      return 'helius';
     }
 
     return 'alchemy'; // Ultimate fallback
@@ -105,7 +116,7 @@ class HealthMonitorService {
    * Check if we are in event degradation mode (all RPCs failing)
    */
   public isDegradedMode(): boolean {
-    return !this.healthData.helius.isUp && !this.healthData.alchemy.isUp;
+    return !this.healthData.helius.isUp && !this.healthData.alchemy.isUp && !this.healthData.validationcloud.isUp;
   }
 
   private async persistHealth() {
@@ -145,6 +156,12 @@ class HealthMonitorService {
           isUp: this.healthData.alchemy.isUp,
           lastChecked: this.healthData.alchemy.lastChecked.toISOString(),
         },
+        validationcloud: {
+          latencyMs: this.healthData.validationcloud.latencyMs,
+          failureRate: this.healthData.validationcloud.failureRate,
+          isUp: this.healthData.validationcloud.isUp,
+          lastChecked: this.healthData.validationcloud.lastChecked.toISOString(),
+        },
       };
       await redis.set('pulse:health:providers', JSON.stringify(data), 'EX', 300);
     } catch (error: any) {
@@ -163,7 +180,7 @@ class HealthMonitorService {
       if (!raw) return;
 
       const data = JSON.parse(raw);
-      for (const provider of ['helius', 'alchemy'] as const) {
+      for (const provider of ['helius', 'alchemy', 'validationcloud'] as const) {
         if (data[provider]) {
           this.healthData[provider].latencyMs = data[provider].latencyMs ?? 0;
           this.healthData[provider].failureRate = data[provider].failureRate ?? 0;
@@ -179,7 +196,7 @@ class HealthMonitorService {
   /**
    * Persist provider request counts to Redis. Called by ProviderManager.
    */
-  public async persistRequestCounts(counts: Record<'helius' | 'alchemy', number>): Promise<void> {
+  public async persistRequestCounts(counts: Record<ProviderName, number>): Promise<void> {
     try {
       const redis = QueueManager.getRedisConnection();
       await redis.set('pulse:health:request_counts', JSON.stringify(counts), 'EX', 300);
@@ -191,14 +208,14 @@ class HealthMonitorService {
   /**
    * Load provider request counts from Redis. Used by the Bot process.
    */
-  public async loadRequestCounts(): Promise<Record<'helius' | 'alchemy', number>> {
+  public async loadRequestCounts(): Promise<Record<ProviderName, number>> {
     try {
       const redis = QueueManager.getRedisConnection();
       const raw = await redis.get('pulse:health:request_counts');
-      if (!raw) return { helius: 0, alchemy: 0 };
+      if (!raw) return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0 };
       return JSON.parse(raw);
     } catch {
-      return { helius: 0, alchemy: 0 };
+      return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0 };
     }
   }
 }

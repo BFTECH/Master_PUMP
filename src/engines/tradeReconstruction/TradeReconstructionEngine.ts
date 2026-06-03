@@ -1,5 +1,6 @@
 import { HeliusProvider } from '../../providers/HeliusProvider';
 import { AlchemyProvider } from '../../providers/AlchemyProvider';
+import { ValidationCloudProvider } from '../../providers/ValidationCloudProvider';
 import { ProviderManager } from '../../providers/ProviderManager';
 import { RpcProvider } from '../../providers/RpcProvider';
 import { logger } from '../../shared/logger';
@@ -13,7 +14,7 @@ export class TradeReconstructionEngine {
    * Reconstructs trades for a given token mint using rotated RPC providers,
    * updates token metrics, and caches the result.
    */
-  public static async reconstructTrades(mint: string, limit = 50): Promise<any[]> {
+  public static async reconstructTrades(mint: string, limit = 30): Promise<any[]> {
     // 1. Check Cache
     const cached = CacheManager.tradeReconstructionCache.get(mint);
     if (cached) {
@@ -28,8 +29,10 @@ export class TradeReconstructionEngine {
       const rawTxs = await ProviderManager.executeWithRotation(async (provider) => {
         if (provider === 'helius') {
           return await HeliusProvider.getParsedTransactions(mint, limit);
-        } else {
+        } else if (provider === 'alchemy') {
           return await AlchemyProvider.getParsedTransactions(mint, limit);
+        } else {
+          return await ValidationCloudProvider.getParsedTransactions(mint, limit);
         }
       }, { maxRetries: 5, initialDelayMs: 2000 });
 
@@ -43,7 +46,7 @@ export class TradeReconstructionEngine {
 
       // 3. Parse transactions
       for (const tx of rawTxs) {
-        if (tx.source === 'ALCHEMY' || (!tx.tokenTransfers && tx.signature)) {
+        if (tx.source === 'ALCHEMY' || tx.source === 'VALIDATION_CLOUD' || (!tx.tokenTransfers && tx.signature)) {
           // It's a raw signature/basic transfer from Alchemy or generic JSON-RPC, need full parse
           signaturesToFetch.push(tx.signature);
         } else {

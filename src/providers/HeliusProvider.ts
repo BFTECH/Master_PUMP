@@ -2,20 +2,22 @@ import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { MetricsCollector } from '../shared/metrics';
 import { HealthMonitor } from '../shared/HealthMonitor';
+import { RpcPoolManager } from './RpcPoolManager';
 
 export class HeliusProvider {
   /**
    * Fetches token metadata using the Helius DAS API (getAsset).
    */
   public static async getTokenMetadata(mint: string): Promise<any> {
-    if (!config.heliusRpcUrl) {
+    const url = RpcPoolManager.getHeliusUrl();
+    if (!url) {
       logger.warn('[HELIUS_PROVIDER] Helius RPC URL not configured');
       return null;
     }
 
     const start = Date.now();
     try {
-      const response = await fetch(config.heliusRpcUrl, {
+      const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -49,12 +51,13 @@ export class HeliusProvider {
    * Fetches token account info using standard getAccountInfo on Helius RPC.
    */
   public static async getTokenAccountInfo(mint: string): Promise<any> {
-    if (!config.heliusRpcUrl) {
+    const url = RpcPoolManager.getHeliusUrl();
+    if (!url) {
       return null;
     }
     const start = Date.now();
     try {
-      const response = await fetch(config.heliusRpcUrl, {
+      const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -88,12 +91,13 @@ export class HeliusProvider {
    * Fetches priority fee estimates from Helius.
    */
   public static async getPriorityFeeEstimate(accountKeys: string[]): Promise<number> {
-    if (!config.heliusRpcUrl) {
+    const url = RpcPoolManager.getHeliusUrl();
+    if (!url) {
       return 1000; // default micro-lamports fallback
     }
 
     try {
-      const response = await fetch(config.heliusRpcUrl, {
+      const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -127,11 +131,12 @@ export class HeliusProvider {
    * Fetches enhanced transactions for a token/address to detect bundles or dev activity.
    */
   public static async getParsedTransactions(address: string, limit = 20): Promise<any[]> {
-    if (!config.heliusRpcUrl) {
+    const url = RpcPoolManager.getHeliusUrl();
+    if (!url) {
       return [];
     }
 
-    const apiKey = config.heliusRpcUrl.split('api-key=')[1]?.split('&')[0];
+    const apiKey = url.split('api-key=')[1]?.split('&')[0];
     if (!apiKey) {
       logger.warn('[HELIUS_PROVIDER] API key not found in Helius RPC URL');
       return [];
@@ -139,8 +144,8 @@ export class HeliusProvider {
 
     const start = Date.now();
     try {
-      const url = `https://api.helius.xyz/v0/addresses/${address}/transactions?api-key=${apiKey}&limit=${limit}`;
-      const response = await fetch(url);
+      const apiUrl = `https://api.helius.xyz/v0/addresses/${address}/transactions?api-key=${apiKey}&limit=${limit}`;
+      const response = await fetch(apiUrl);
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
