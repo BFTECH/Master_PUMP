@@ -25,22 +25,10 @@ export class RpcProvider {
 
   /**
    * Returns the most healthy connection available.
-   * Prefers public/alchemy unless it's down or slow, in which case it rotates to Helius.
+   * Strictly returns the public/alchemy connection to reserve Helius credits exclusively
+   * for enhanced transaction enrichment/parsing.
    */
   public static getActiveConnection(): Connection {
-    const pubStatus = getPublicRpcStatus();
-    const helStatus = getHeliusRpcStatus();
-
-    if (pubStatus.status === 'down' && helStatus.status !== 'down') {
-      logger.warn('[RPC_PROVIDER] Rotating to Helius RPC because Alchemy/Public RPC is down');
-      return this.getHeliusConnection();
-    }
-
-    if (pubStatus.status === 'slow' && helStatus.status === 'ok') {
-      logger.warn('[RPC_PROVIDER] Rotating to Helius RPC because Alchemy/Public RPC is slow');
-      return this.getHeliusConnection();
-    }
-
     return this.getPublicConnection();
   }
 
