@@ -13,6 +13,7 @@ export interface RpcEndpoint {
   failureRate: number;
   recentResults: boolean[];
   budgetLimit: number; // daily credit/request limit
+  consecutiveFailures: number; // fast circuit breaker
 }
 
 export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'helius_only';
@@ -20,13 +21,46 @@ export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'helius_only';
 class RpcPoolManagerService {
   private endpoints: RpcEndpoint[] = [];
   private readonly HISTORY_SIZE = 10;
+  private readonly CIRCUIT_BREAKER_THRESHOLD = 3; // Mark endpoint down after 3 consecutive failures
 
   constructor() {
     this.initializePool();
   }
 
   private initializePool() {
-    // 1. Add Helius endpoints
+    // 1. Add Alchemy endpoint FIRST (cheapest, most reliable for general use)
+    if (config.alchemyRpcUrl) {
+      this.endpoints.push({
+        name: 'alchemy',
+        url: config.alchemyRpcUrl,
+        type: 'alchemy',
+        connection: new Connection(config.alchemyRpcUrl, 'confirmed'),
+        isUp: true,
+        latencyMs: 0,
+        failureRate: 0,
+        recentResults: [],
+        budgetLimit: 5000000,
+        consecutiveFailures: 0,
+      });
+    }
+
+    // 2. Add Validation Cloud endpoint
+    if (config.validationCloudRpcUrl) {
+      this.endpoints.push({
+        name: 'validationcloud',
+        url: config.validationCloudRpcUrl,
+        type: 'validationcloud',
+        connection: new Connection(config.validationCloudRpcUrl, 'confirmed'),
+        isUp: true,
+        latencyMs: 0,
+        failureRate: 0,
+        recentResults: [],
+        budgetLimit: 500000,
+        consecutiveFailures: 0,
+      });
+    }
+
+    // 3. Add Helius endpoints LAST (most expensive, reserved for DAS/enriched tx)
     config.heliusRpcUrls.forEach((url, index) => {
       const name = `helius_key_${index + 1}`;
       this.endpoints.push({
@@ -38,53 +72,18 @@ class RpcPoolManagerService {
         latencyMs: 0,
         failureRate: 0,
         recentResults: [],
-        budgetLimit: 140000, // 140K credits (leaves a 10K safety buffer from 150K free tier limit)
+        budgetLimit: 140000,
+        consecutiveFailures: 0,
       });
     });
 
-    // 2. Add Alchemy endpoint
-    if (config.alchemyRpcUrl) {
-      this.endpoints.push({
-        name: 'alchemy',
-        url: config.alchemyRpcUrl,
-        type: 'alchemy',
-        connection: new Connection(config.alchemyRpcUrl, 'confirmed'),
-        isUp: true,
-        latencyMs: 0,
-        failureRate: 0,
-        recentResults: [],
-        budgetLimit: 5000000, // 5M CUs (extremely high, practically unlimited for us)
-      });
-    }
-
-    // 3. Add Validation Cloud endpoint
-    if (config.validationCloudRpcUrl) {
-      this.endpoints.push({
-        name: 'validationcloud',
-        url: config.validationCloudRpcUrl,
-        type: 'validationcloud',
-        connection: new Connection(config.validationCloudRpcUrl, 'confirmed'),
-        isUp: true,
-        latencyMs: 0,
-        failureRate: 0,
-        recentResults: [],
-        budgetLimit: 500000, // 500K requests/day
-      });
-    }
-
-    logger.info(`[RpcPoolManager] Initialized pool with ${this.endpoints.length} endpoints`);
+    logger.info(`[RpcPoolManager] Initialized pool with ${this.endpoints.length} endpoints: ${this.endpoints.map(e => e.name).join(', ')}`);
   }
 
-  /**
-   * Helper to get the current date string in UTC (YYYY-MM-DD)
-   */
   private getTodayUtcString(): string {
     return new Date().toISOString().split('T')[0];
   }
 
-  /**
-   * Get the current budget usage for an endpoint from Redis
-   */
   public async getCreditsUsed(endpointName: string): Promise<number> {
     try {
       const redis = QueueManager.getRedisConnection();
@@ -98,9 +97,6 @@ class RpcPoolManagerService {
     }
   }
 
-  /**
-   * Increment budget usage in Redis
-   */
   public async incrementCreditsUsed(endpointName: string, credits: number): Promise<void> {
     try {
       const redis = QueueManager.getRedisConnection();
@@ -108,14 +104,15 @@ class RpcPoolManagerService {
       const today = this.getTodayUtcString();
       const key = `pulse:rpc_pool:budget:${endpointName}:${today}`;
       await redis.incrby(key, credits);
-      await redis.expire(key, 86400 * 2); // 2 days TTL
+      await redis.expire(key, 86400 * 2);
     } catch (err: any) {
       // Non-fatal
     }
   }
 
   /**
-   * Records failure or success of a request on a specific connection
+   * Records failure or success of a request on a specific connection.
+   * Uses a fast circuit breaker: 3 consecutive failures = mark down immediately.
    */
   public async recordResult(connection: Connection, success: boolean, latencyMs?: number, creditsUsed = 1) {
     const endpoint = this.endpoints.find(e => e.connection === connection || e.url === connection.rpcEndpoint);
@@ -126,7 +123,18 @@ class RpcPoolManagerService {
       await this.incrementCreditsUsed(endpoint.name, creditsUsed);
     }
 
-    // Track health
+    // Fast circuit breaker
+    if (success) {
+      endpoint.consecutiveFailures = 0;
+    } else {
+      endpoint.consecutiveFailures++;
+      if (endpoint.consecutiveFailures >= this.CIRCUIT_BREAKER_THRESHOLD) {
+        endpoint.isUp = false;
+        logger.warn(`[RpcPoolManager] ⚡ Circuit breaker OPEN for ${endpoint.name} after ${endpoint.consecutiveFailures} consecutive failures`);
+      }
+    }
+
+    // Track health history
     const history = endpoint.recentResults;
     history.push(success);
     if (history.length > this.HISTORY_SIZE) {
@@ -135,150 +143,118 @@ class RpcPoolManagerService {
 
     const failures = history.filter(v => !v).length;
     endpoint.failureRate = failures / history.length;
-    endpoint.isUp = endpoint.failureRate <= 0.5;
+
+    // Only mark as down via failure rate if circuit breaker hasn't already done it
+    if (endpoint.isUp) {
+      endpoint.isUp = endpoint.failureRate <= 0.5;
+    }
 
     if (latencyMs !== undefined) {
       endpoint.latencyMs = endpoint.latencyMs === 0 ? latencyMs : (endpoint.latencyMs * 0.7) + (latencyMs * 0.3);
     }
 
-    // Also update health monitor to ensure cross-process visibility
+    // Also update health monitor for cross-process visibility
     const { HealthMonitor } = await import('../shared/HealthMonitor');
-    let providerName: any = endpoint.type;
-    if (endpoint.type === 'helius') {
-      providerName = 'helius';
-    } else if (endpoint.type === 'alchemy') {
-      providerName = 'alchemy';
-    }
+    const providerName: any = endpoint.type;
     HealthMonitor.recordResult(providerName, success, latencyMs);
   }
 
-  /**
-   * Gets the list of configured endpoints and their real-time stats
-   */
   public getEndpoints(): RpcEndpoint[] {
     return this.endpoints;
   }
 
   /**
-   * Resolves the best Connection for the given tier, considering health, latency, and daily budget.
+   * Gets ordered candidates for a tier, respecting tier priorities.
    */
-  public async getConnection(tier: RpcTier): Promise<Connection> {
-    // 1. Get candidate endpoints based on the tier priority
-    let candidates: RpcEndpoint[] = [];
-
+  private getCandidatesForTier(tier: RpcTier): RpcEndpoint[] {
     if (tier === 'critical') {
       // critical (transactions) -> Helius first, then Alchemy, then Validation Cloud
-      candidates = [
+      return [
         ...this.endpoints.filter(e => e.type === 'helius'),
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
       ];
     } else if (tier === 'analysis') {
       // analysis (heavy tx parsing) -> Alchemy / Validation Cloud first, Helius as last resort
-      candidates = [
+      return [
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'monitoring') {
-      // monitoring (balances, slot) -> Validation Cloud / Alchemy first, Helius as last resort
-      candidates = [
-        ...this.endpoints.filter(e => e.type === 'validationcloud'),
+      // monitoring (balances, slot) -> Alchemy / Validation Cloud first, Helius as last resort
+      return [
         ...this.endpoints.filter(e => e.type === 'alchemy'),
+        ...this.endpoints.filter(e => e.type === 'validationcloud'),
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'helius_only') {
-      // helius_only (DAS, priority fees) -> Helius only
-      candidates = this.endpoints.filter(e => e.type === 'helius');
+      return this.endpoints.filter(e => e.type === 'helius');
     }
+    return this.endpoints;
+  }
 
-    // If no candidate exists in the configured endpoints, return standard connection
+  /**
+   * Select the best endpoint from an array of candidates.
+   * Preference: isUp > lower failureRate > lower latency.
+   */
+  private selectBestEndpoint(candidates: RpcEndpoint[]): RpcEndpoint {
+    const sorted = [...candidates].sort((a, b) => {
+      if (a.isUp !== b.isUp) return a.isUp ? -1 : 1;
+      if (a.failureRate !== b.failureRate) return a.failureRate - b.failureRate;
+      return (a.latencyMs || 0) - (b.latencyMs || 0);
+    });
+    return sorted[0];
+  }
+
+  /**
+   * Resolves the best Connection for the given tier, considering health, latency, and daily budget.
+   */
+  public async getConnection(tier: RpcTier): Promise<Connection> {
+    const candidates = this.getCandidatesForTier(tier);
+
     if (candidates.length === 0) {
       return this.endpoints[0]?.connection || new Connection('https://api.mainnet-beta.solana.com');
     }
 
-    // 2. Filter candidates that are up (healthy) and have remaining budget
+    // Filter healthy candidates with remaining budget
     const healthyWithBudget: RpcEndpoint[] = [];
     for (const cand of candidates) {
       if (cand.isUp) {
         const used = await this.getCreditsUsed(cand.name);
-        // Ensure we haven't crossed 90% of the daily budget
         if (used < cand.budgetLimit * 0.9) {
           healthyWithBudget.push(cand);
         } else {
-          logger.warn(`[RpcPoolManager] Endpoint ${cand.name} reached 90% of daily budget limit (${used}/${cand.budgetLimit}). Excluding from normal routing.`);
+          logger.warn(`[RpcPoolManager] Endpoint ${cand.name} reached 90% budget (${used}/${cand.budgetLimit}). Skipping.`);
         }
       }
     }
 
-    // 3. Fallback to just healthy candidates if all candidates have exhausted budget
-    const finalSelectionPool = healthyWithBudget.length > 0 
-      ? healthyWithBudget 
-      : candidates.filter(e => e.isUp);
+    // Fallback chain: healthy+budget -> healthy -> any
+    const finalPool = healthyWithBudget.length > 0
+      ? healthyWithBudget
+      : candidates.filter(e => e.isUp).length > 0
+        ? candidates.filter(e => e.isUp)
+        : candidates;
 
-    // 4. Fallback to absolutely any candidate if all are marked down
-    const fallbackPool = finalSelectionPool.length > 0 
-      ? finalSelectionPool 
-      : candidates;
-
-    // 5. Select endpoint within the pool using weighted round-robin or simple round-robin.
-    // To make it robust: select the one with the lowest failure rate and lowest latency.
-    // For similar stats, we randomly pick or round-robin. Let's do weight based on (1 / (1 + latency)) if latency is known,
-    // otherwise default to a random selection among the top best endpoints.
-    fallbackPool.sort((a, b) => {
-      // Sort by isUp (true first), then failureRate (lower first), then latency (lower first)
-      if (a.isUp !== b.isUp) return a.isUp ? -1 : 1;
-      if (a.failureRate !== b.failureRate) return a.failureRate - b.failureRate;
-      return (a.latencyMs || 0) - (b.latencyMs || 0);
-    });
-
-    const selected = fallbackPool[0];
-    logger.debug(`[RpcPoolManager] Routed tier '${tier}' to endpoint: ${selected.name} (${selected.type})`);
+    const selected = this.selectBestEndpoint(finalPool);
+    logger.debug(`[RpcPoolManager] Routed tier '${tier}' -> ${selected.name} (${selected.type})`);
     return selected.connection;
   }
 
   /**
-   * Synchronous version of getConnection (does not query Redis for budgets, but checks in-memory health).
+   * Synchronous version — uses in-memory health only.
    */
   public getConnectionSync(tier: RpcTier): Connection {
-    let candidates: RpcEndpoint[] = [];
-
-    if (tier === 'critical') {
-      candidates = [
-        ...this.endpoints.filter(e => e.type === 'helius'),
-        ...this.endpoints.filter(e => e.type === 'alchemy'),
-        ...this.endpoints.filter(e => e.type === 'validationcloud'),
-      ];
-    } else if (tier === 'analysis') {
-      candidates = [
-        ...this.endpoints.filter(e => e.type === 'alchemy'),
-        ...this.endpoints.filter(e => e.type === 'validationcloud'),
-        ...this.endpoints.filter(e => e.type === 'helius'),
-      ];
-    } else if (tier === 'monitoring') {
-      candidates = [
-        ...this.endpoints.filter(e => e.type === 'validationcloud'),
-        ...this.endpoints.filter(e => e.type === 'alchemy'),
-        ...this.endpoints.filter(e => e.type === 'helius'),
-      ];
-    } else if (tier === 'helius_only') {
-      candidates = this.endpoints.filter(e => e.type === 'helius');
-    }
+    const candidates = this.getCandidatesForTier(tier);
 
     if (candidates.length === 0) {
       return this.endpoints[0]?.connection || new Connection('https://api.mainnet-beta.solana.com');
     }
 
-    const finalPool = candidates.filter(e => e.isUp);
-    const fallbackPool = finalPool.length > 0 ? finalPool : candidates;
-
-    fallbackPool.sort((a, b) => {
-      if (a.isUp !== b.isUp) return a.isUp ? -1 : 1;
-      if (a.failureRate !== b.failureRate) return a.failureRate - b.failureRate;
-      return (a.latencyMs || 0) - (b.latencyMs || 0);
-    });
-
-    return fallbackPool[0].connection;
+    const healthy = candidates.filter(e => e.isUp);
+    const pool = healthy.length > 0 ? healthy : candidates;
+    return this.selectBestEndpoint(pool).connection;
   }
 
   /**
@@ -295,36 +271,51 @@ class RpcPoolManagerService {
   }
 
   /**
-   * Executes a task using a connection retrieved for a specific tier, and handles fallback/retries automatically.
+   * Executes a task with tier-based routing and automatic cross-endpoint failover.
+   * Key fix: each retry attempt picks a DIFFERENT endpoint if the previous one failed.
    */
   public async executeWithTierFallback<T>(
     tier: RpcTier,
     task: (connection: Connection) => Promise<T>,
     creditsCostEstimate = 1
   ): Promise<T> {
-    let attempt = 0;
-    const maxRetries = 3;
+    const candidates = this.getCandidatesForTier(tier);
+    const maxRetries = Math.min(candidates.length + 1, 5); // At most try all endpoints + 1
     let lastError: any = null;
+    const triedEndpoints = new Set<string>();
 
-    while (attempt < maxRetries) {
-      const conn = await this.getConnection(tier);
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      // Find a connection we haven't tried yet, or fall back to best available
+      let conn: Connection;
+      const untried = candidates.filter(e => e.isUp && !triedEndpoints.has(e.name));
+      
+      if (untried.length > 0) {
+        const selected = this.selectBestEndpoint(untried);
+        conn = selected.connection;
+        triedEndpoints.add(selected.name);
+      } else {
+        // All have been tried; fall back to async getConnection (includes budget check)
+        conn = await this.getConnection(tier);
+      }
+
       const start = Date.now();
       try {
         const result = await task(conn);
         await this.recordResult(conn, true, Date.now() - start, creditsCostEstimate);
         return result;
       } catch (error: any) {
-        attempt++;
         lastError = error;
         await this.recordResult(conn, false, Date.now() - start, 0);
-        logger.warn(`[RpcPoolManager] Attempt ${attempt} failed on tier ${tier} with endpoint ${conn.rpcEndpoint}: ${error.message}`);
         
-        // Wait briefly with jitter before retry
-        await new Promise(resolve => setTimeout(resolve, 500 + Math.random() * 200));
+        const endpointName = this.endpoints.find(e => e.connection === conn)?.name || 'unknown';
+        logger.warn(`[RpcPoolManager] Attempt ${attempt + 1}/${maxRetries} failed on tier '${tier}' endpoint ${endpointName}: ${error.message}`);
+        
+        // Brief jittered delay before retry
+        await new Promise(resolve => setTimeout(resolve, 300 + Math.random() * 200));
       }
     }
 
-    logger.error(`[RpcPoolManager] Exceeded maximum retry attempts for tier ${tier}.`);
+    logger.error(`[RpcPoolManager] All ${maxRetries} attempts exhausted for tier '${tier}'.`);
     throw lastError || new Error(`Failed execution on tier ${tier}`);
   }
 }
