@@ -71,7 +71,7 @@ class RpcPoolManagerService {
         latencyMs: 0,
         failureRate: 0,
         recentResults: [],
-        budgetLimit: 600000,
+        budgetLimit: 50000,
         consecutiveFailures: 0,
       });
     }
