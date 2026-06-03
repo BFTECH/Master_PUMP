@@ -370,41 +370,48 @@ interface QueuedRequest<T> {
 }
 
 const rpcQueue: QueuedRequest<any>[] = [];
-let isQueueProcessing = false;
+let activeCount = 0;
+const MAX_CONCURRENT_RPC = 8;
 
 async function processQueue() {
-  if (isQueueProcessing || rpcQueue.length === 0) return;
-  isQueueProcessing = true;
+  if (activeCount >= MAX_CONCURRENT_RPC || rpcQueue.length === 0) return;
 
-  while (rpcQueue.length > 0) {
+  while (rpcQueue.length > 0 && activeCount < MAX_CONCURRENT_RPC) {
     // Sort to ensure 'high' priority requests run first
     rpcQueue.sort((a, b) => (a.priority === 'high' ? -1 : 1) - (b.priority === 'high' ? -1 : 1));
     const req = rpcQueue.shift()!;
+    activeCount++;
 
-    try {
-      // 1. Wait for rate limiter token
-      await globalRpcBucket.acquire(1);
+    // Execute the task in the background
+    (async () => {
+      try {
+        // 1. Wait for rate limiter token
+        await globalRpcBucket.acquire(1);
 
-      // 2. Wait for circuit breaker if degraded
-      const err429 = await getErrors429Last60s();
-      if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
-        await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
-      } else if (err429 > 0) {
-        await new Promise(r => setTimeout(r, err429 * 500));
+        // 2. Wait for circuit breaker if degraded
+        const err429 = await getErrors429Last60s();
+        if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
+          await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
+        } else if (err429 > 0) {
+          await new Promise(r => setTimeout(r, err429 * 500));
+        }
+
+        // 3. Execute
+        const result = await req.task();
+        req.resolve(result);
+      } catch (err: any) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errMsg.includes('429') || errMsg.includes('Too Many')) {
+          await register429Error().catch(() => {});
+        }
+        req.reject(err);
+      } finally {
+        activeCount--;
+        // Trigger queue processing again for next tasks
+        processQueue().catch(console.error);
       }
-
-      // 3. Execute
-      const result = await req.task();
-      req.resolve(result);
-    } catch (err: any) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      if (errMsg.includes('429') || errMsg.includes('Too Many')) {
-        await register429Error().catch(() => {});
-      }
-      req.reject(err);
-    }
+    })();
   }
-  isQueueProcessing = false;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { logger } from './logger';
 import SystemHealth from '../models/SystemHealth';
-import { getPublicRpcStatus } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus } from '../utils/rpcHealth';
 import { QueueManager } from '../queue/QueueManager';
 
 export interface ProviderHealth {
@@ -70,25 +70,34 @@ class HealthMonitorService {
   }
 
   public getBestRpcProvider(): 'helius' | 'alchemy' {
-    // If the background health check confirms the public RPC (Alchemy) is online/ok,
-    // proactively clear recent failures to prevent sticky/permanent Helius lockouts.
+    // Proactively clear recent failures if the background health check confirms the RPC is online/ok
+    const heliusStatus = getHeliusRpcStatus();
+    if (heliusStatus && heliusStatus.status === 'ok') {
+      this.healthData.helius.failureRate = 0;
+      this.healthData.helius.isUp = true;
+      this.recentResults.helius = [];
+    }
+
     const pubStatus = getPublicRpcStatus();
     if (pubStatus && pubStatus.status === 'ok') {
       this.healthData.alchemy.failureRate = 0;
       this.healthData.alchemy.isUp = true;
       this.recentResults.alchemy = [];
-      return 'alchemy';
     }
 
     const helius = this.healthData.helius;
     const alchemy = this.healthData.alchemy;
 
-    // Prioritize Alchemy to save expensive Helius credits if Alchemy is healthy (failure rate <= 10%)
-    if (alchemy.isUp && alchemy.failureRate <= 0.1) {
+    // Prioritize Helius because it provides enhanced parsed transaction data (tokenTransfers)
+    // in a single request, avoiding slow and rate-limited individual signature fetching on Alchemy.
+    if (helius.isUp) {
+      return 'helius';
+    }
+
+    if (alchemy.isUp) {
       return 'alchemy';
     }
 
-    if (helius.isUp) return 'helius';
     return 'alchemy'; // Ultimate fallback
   }
 
