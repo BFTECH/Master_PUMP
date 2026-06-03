@@ -35,6 +35,13 @@ export interface ISystemConfig extends Document {
   riskSigmoidSensitivity: number;
   /** Sigmoid inflection point in [0,1] risk space (default: 0.45) */
   riskSigmoidCenter: number;
+  // ── V3.5: Entropy Boost parameters ─────────────────────────────────────────
+  /** Weight of entropy layer in final score (default: 0.15) */
+  entropyBoostLambda: number;
+  /** Minimum surprise threshold in standard deviation units (default: 1.0) */
+  entropyMinSurprise: number;
+  /** Rolling window size for Welford stats (default: 500) */
+  entropyWindowSize: number;
 }
 
 const SystemConfigSchema = new Schema<ISystemConfig>({
@@ -66,6 +73,10 @@ const SystemConfigSchema = new Schema<ISystemConfig>({
   // V3: Sigmoid risk calibration
   riskSigmoidSensitivity: { type: Number, default: config.defaultAlertSettings.riskSigmoidSensitivity ?? 8 },
   riskSigmoidCenter: { type: Number, default: config.defaultAlertSettings.riskSigmoidCenter ?? 0.45 },
+  // V3.5: Entropy Boost
+  entropyBoostLambda: { type: Number, default: config.defaultAlertSettings.entropyBoostLambda ?? 0.15 },
+  entropyMinSurprise: { type: Number, default: config.defaultAlertSettings.entropyMinSurprise ?? 1.0 },
+  entropyWindowSize: { type: Number, default: config.defaultAlertSettings.entropyWindowSize ?? 500 },
 });
 
 const SystemConfigModel = mongoose.model<ISystemConfig>('SystemConfig', SystemConfigSchema);

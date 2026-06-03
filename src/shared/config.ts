@@ -81,5 +81,9 @@ export const config = {
     // ── V3: Sigmoid risk calibration ────────────────────────────────────────
     riskSigmoidSensitivity: 8,    // steepness k
     riskSigmoidCenter: 0.45,      // inflection point x0
+    // ── V3.5: Entropy Boost parameters ──────────────────────────────────────
+    entropyBoostLambda: 0.15,     // Weight of entropy layer in final score
+    entropyMinSurprise: 1.0,      // Minimum surprise threshold (σ units)
+    entropyWindowSize: 500,       // Rolling window size for Welford stats
   }
 };
