@@ -244,7 +244,7 @@ bot.action('menu:help', async (ctx) => {
 Aquí tienes una explicación detallada de cada sección del bot:
 
 🚀 <b>New Alpha:</b>
-Detección en tiempo real de tokens con alta puntuación. Filtra tokens con Alpha Score &gt;= 70 y ordena por orden de llegada. Su motor evalúa 7 factores ponderados (calidad de carteras, velocidad, liquidez, etc.).
+Detección en tiempo real de tokens con alta puntuación. Filtra tokens con Alpha Score >= 70 y ordena por orden de llegada. Su motor evalúa 7 factores ponderados (calidad de carteras, velocidad, liquidez, etc.).
 
 🔥 <b>Top Movers:</b>
 Unifica las antiguas secciones de Momentum y Trending. Te permite ordenar los tokens más activos por:
@@ -255,7 +255,7 @@ Unifica las antiguas secciones de Momentum y Trending. Te permite ordenar los to
 Monitorea compras realizadas por wallets inteligentes (Winrate real alto, rentabilidad alta e historial limpio sin rug pulls). Detecta compras coordinadas on-chain en tiempo real.
 
 🛡️ <b>Safe Early:</b>
-Lista tokens extremadamente nuevos (menores a 30 minutos de edad) que tienen un nivel de riesgo muy bajo (Risk Score &lt; 30%) y buen calentamiento de score (Alpha Score &gt; 50).
+Lista tokens extremadamente nuevos (menores a 30 minutos de edad) que tienen un nivel de riesgo muy bajo (Risk Score < 30%) y buen calentamiento de score (Alpha Score > 50).
 
 👀 <b>Watchlist:</b>
 Tu panel de seguimiento personalizado. Muestra los tokens que agregas manualmente, enseñando su variación de precio/Market Cap y edad actual.
@@ -265,6 +265,14 @@ Un dashboard ROI de alertas en tiempo real. Muestra las estadísticas de las ale
 
 🩺 <b>Sistema:</b>
 Muestra la salud operativa del bot: PM2 ingestion, latencias de RPCs (Alchemy y Helius), errores de límite (429) y métricas generales del flujo de datos.
+
+📖 <b>GLOSARIO DE TÉRMINOS CLAVE:</b>
+
+• <b>Puntuación Alpha (Alpha Score):</b> Puntuación matemática (0-100) que mide el potencial alcista de un token. Evalúa la calidad de smart money, velocidad de compras, balance de volumen (OIP), distribución de holders (Entropía) y momentum, penalizado de forma bayesiana según el nivel de riesgo de rug.
+• <b>Momentum (Aceleración):</b> Mide el cambio de velocidad en las compras. Compara las compras del último minuto frente al minuto anterior. Un valor mayor a 0 indica que la presión de compra está acelerando.
+• <b>RADAR (Monitorear de cerca):</b> Alerta inicial emitida para tokens que alcanzan un Alpha Score entre <b>40 y 47</b>, señalando indicios iniciales de interés o anomalías estadísticas (Entropy Boost).
+• <b>SEÑAL TEMPRANA DETECTADA (Early Alpha):</b> Alerta de prioridad media para tokens con Alpha Score entre <b>48 y 54</b>. Indica un crecimiento estable con buena presión de compra.
+• <b>ALTA CONVICCIÓN (High Conviction):</b> Alerta de prioridad máxima para tokens con Alpha Score <b>>= 55</b>. Representa tokens con fuerte presión de compra, excelente distribución de holders, participación de Smart Money y riesgo mínimo.
   `;
 
   const keyboard = Markup.inlineKeyboard([
