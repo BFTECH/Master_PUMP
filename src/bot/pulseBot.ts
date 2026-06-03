@@ -17,7 +17,7 @@ import Alert from '../models/Alert';
 import SmartWallet from '../models/SmartWallet';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import { MetricsCollector } from '../shared/metrics';
-import { getPublicRpcStatus, getHeliusRpcStatus, getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
+import { getPublicRpcStatus, getHeliusRpcStatus, getGetblockRpcStatus, getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { HealthMonitor } from '../shared/HealthMonitor';
 
 if (!config.telegramToken) {
@@ -337,6 +337,7 @@ async function buildSistemaPanel() {
 
   // ── RPC Health ──────────────────────────────────────────────────────────
   const pubRpc = getPublicRpcStatus();
+  const getblockRpc = getGetblockRpcStatus();
   const helRpc = getHeliusRpcStatus();
   const errors429 = await getErrors429Last60s();
 
@@ -385,14 +386,15 @@ async function buildSistemaPanel() {
     ? '🟢 <b>Ingestion + Workers: ACTIVOS</b>'
     : '🔴 <b>Ingestion + Workers: PAUSADOS</b> (ahorrando AWS free tier)';
 
-  // ── Helius / Alchemy / ValidationCloud provider health ────────────────
+  // ── Helius / Alchemy / GetBlock / ValidationCloud provider health ──────
   await HealthMonitor.loadFromRedis();
   const reqCounts = await HealthMonitor.loadRequestCounts();
 
   const heliusHealth = HealthMonitor.getHealth('helius');
   const alchemyHealth = HealthMonitor.getHealth('alchemy');
+  const getblockHealth = HealthMonitor.getHealth('getblock');
   const vcHealth = HealthMonitor.getHealth('validationcloud');
-  function providerLine(name: string, key: 'helius' | 'alchemy' | 'validationcloud', h: ReturnType<typeof HealthMonitor.getHealth>): string {
+  function providerLine(name: string, key: 'helius' | 'alchemy' | 'validationcloud' | 'getblock', h: ReturnType<typeof HealthMonitor.getHealth>): string {
     const icon = h.isUp ? '🟢' : '🔴';
     const lat = h.latencyMs > 0 ? `${Math.round(h.latencyMs)}ms` : 'N/A';
     const fr = `${(h.failureRate * 100).toFixed(0)}% fail`;
@@ -433,12 +435,14 @@ async function buildSistemaPanel() {
     '',
     '<b>📡 RPC Health:</b>',
     rpcLine(pubRpc),
+    rpcLine(getblockRpc),
     rpcLine(helRpc),
     `🔥 Errores 429 (último min): ${errors429}`,
     '',
     '<b>🔌 Providers (Ingestion):</b>',
     providerLine('Helius', 'helius', heliusHealth),
     providerLine('Alchemy', 'alchemy', alchemyHealth),
+    providerLine('GetBlock', 'getblock', getblockHealth),
     providerLine('ValidationCloud', 'validationcloud', vcHealth),
     '',
     '<b>📊 Métricas:</b>',
@@ -562,18 +566,18 @@ async function startBot() {
   logger.info('Starting background RPC health polling...');
   startRpcHealthPolling(undefined, 60000);
   
-  // Set Spanish Translated Descriptions dynamically
+  // Set Spanish Translated Descriptions dynamically (under 512 characters to avoid Telegram validation errors)
   const botDescription = `🚀 SOLSWAP PULSE AI — INTEL TERMINAL v1.0
 
-Panel inteligente de detección de alpha para Solana microcaps.
+Detección de alpha en Solana microcaps en tiempo real:
 
-🚀 New Alpha: Detección de tokens con puntuación alta (Alpha Score >= 70).
-🔥 Top Movers: Monitoreo en vivo de velocidad de compra y crecimiento de Market Cap.
-🧠 Smart Money: Análisis de wallets inteligentes, winrate y clusters de compra.
-🛡️ Safe Early: Identificación de tokens con bajo riesgo y edad < 30 min.
-👀 Watchlist: Panel de seguimiento personalizado con deltas en tiempo real.
-📊 Rendimiento: Dashboard ROI de alertas (+1h, +6h, +24h).
-🩺 Sistema: Diagnóstico en tiempo real de latencias, errores 429 y colas.`;
+🚀 New Alpha: Tokens con puntuación >= 70.
+🔥 Top Movers: Velocidad de compra y MC.
+🧠 Smart Money: Análisis de wallets inteligentes y winrate.
+🛡️ Safe Early: Bajo riesgo y edad < 30 min.
+👀 Watchlist: Monitoreo personalizado en vivo.
+📊 Rendimiento: Historial de ROI (+1h, +6h, +24h).
+🩺 Sistema: Latencias y colas en tiempo real.`;
 
   await bot.telegram.setMyDescription(botDescription).catch(err => logger.error('Error setMyDescription:', err));
   await bot.telegram.setMyShortDescription('Terminal inteligente de detección de alpha en Solana.').catch(err => logger.error('Error setMyShortDescription:', err));
