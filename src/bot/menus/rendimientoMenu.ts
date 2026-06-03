@@ -128,20 +128,45 @@ export async function renderRendimientoMenu() {
   ]);
 
   // ── 2. Load alerts from last 7 days ──────────────────────────────────────
-  const alertsWith1h = await Alert.find({
+  const raw1h = await Alert.find({
     createdAt: { $gte: sevenDaysAgo },
     'roiSnapshots.roi1h': { $exists: true },
-  }).select('alertType roiSnapshots scoreSnapshot').lean();
+  }).select('alertType roiSnapshots scoreSnapshot marketcapAtAlert').lean();
 
-  const alertsWith6h = await Alert.find({
+  const raw6h = await Alert.find({
     createdAt: { $gte: sevenDaysAgo },
     'roiSnapshots.roi6h': { $exists: true },
-  }).select('alertType roiSnapshots scoreSnapshot').lean();
+  }).select('alertType roiSnapshots scoreSnapshot marketcapAtAlert').lean();
 
-  const alertsWith24h = await Alert.find({
+  const raw24h = await Alert.find({
     createdAt: { $gte: sevenDaysAgo },
     'roiSnapshots.roi24h': { $exists: true },
-  }).select('alertType roiSnapshots scoreSnapshot').lean();
+  }).select('alertType roiSnapshots scoreSnapshot marketcapAtAlert').lean();
+
+  const preprocessAlerts = (alerts: any[]) => {
+    return alerts
+      .filter(a => a.marketcapAtAlert === undefined || a.marketcapAtAlert === null || a.marketcapAtAlert >= 500)
+      .map(a => {
+        const roiSnapshots = { ...a.roiSnapshots };
+        if (roiSnapshots.roi1h !== undefined && roiSnapshots.roi1h !== null) {
+          roiSnapshots.roi1h = Math.min(10000, roiSnapshots.roi1h);
+        }
+        if (roiSnapshots.roi6h !== undefined && roiSnapshots.roi6h !== null) {
+          roiSnapshots.roi6h = Math.min(10000, roiSnapshots.roi6h);
+        }
+        if (roiSnapshots.roi24h !== undefined && roiSnapshots.roi24h !== null) {
+          roiSnapshots.roi24h = Math.min(10000, roiSnapshots.roi24h);
+        }
+        return {
+          ...a,
+          roiSnapshots
+        };
+      });
+  };
+
+  const alertsWith1h = preprocessAlerts(raw1h);
+  const alertsWith6h = preprocessAlerts(raw6h);
+  const alertsWith24h = preprocessAlerts(raw24h);
 
   // ── 3. Calculate Global Statistics ───────────────────────────────────────
   const stats1h = calculateStats(alertsWith1h, 'roi1h');

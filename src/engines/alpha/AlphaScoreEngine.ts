@@ -82,9 +82,6 @@ export class AlphaScoreEngine {
       // Load dynamic scoring weights
       const weights = await ScoreWeightsManager.getWeights();
 
-      // Compute raw positive factors (each 0.0 - 1.0)
-      
-      // Factor A: Wallet Quality (NULL-aware con peso dinámico)
       const uniqueBuyers = await Trade.distinct('wallet', { mint, side: 'buy' });
       let walletQuality: number | null = null;
       let smartMoneyCount = 0;
@@ -100,23 +97,7 @@ export class AlphaScoreEngine {
       // Factor B: Buy Velocity (log-scale)
       const buyVelocityNormalized = Math.min(1.0, Math.log(1 + (token.buyVelocity || 0)) / Math.log(1 + 50));
 
-      // Factor C: Order Imbalance Pressure (replacing liquidityGrowth weight)
-      // OIP = (buyVolSOL - sellVolSOL) / totalVolSOL
-      const recentTrades = await Trade.find({ 
-        mint, 
-        timestamp: { $gte: new Date(Date.now() - 5 * 60 * 1000) } 
-      });
-      let buyVolSol = 0, sellVolSol = 0;
-      for (const t of recentTrades) {
-        if (t.side === 'buy') buyVolSol += t.amountSol;
-        else sellVolSol += t.amountSol;
-      }
-      const totalVol = buyVolSol + sellVolSol;
-      const orderImbalance = totalVol > 0 
-        ? 0.5 + 0.5 * ((buyVolSol - sellVolSol) / totalVol)
-        : 0.5;
-
-      // Factor D: Holder Distribution (Shannon Entropy)
+      // Factor D: Holder Distribution (Shannon Entropy of active balances)
       const trades = await Trade.find({ mint }).sort({ timestamp: 1 });
       const balances: Record<string, number> = {};
       for (const t of trades) {
@@ -129,7 +110,7 @@ export class AlphaScoreEngine {
       }
       const activeBalances = Object.values(balances).filter(b => b > 0.01);
       const totalHeld = activeBalances.reduce((sum, b) => sum + b, 0);
-      let holderDistribution = 0.5; // default para 0-1 holders
+      let holderDistribution = 0.5; // default for 0-1 holders
       if (activeBalances.length >= 2 && totalHeld > 0) {
         let entropy = 0;
         for (const bal of activeBalances) {
@@ -144,79 +125,134 @@ export class AlphaScoreEngine {
       const rawMomentum = token.momentum || 0;
       const momentumNormalized = Math.max(0, Math.min(1.0, Math.tanh(0.3 * rawMomentum)));
 
-      // Factor F & G: Narrative & Market Conditions (V1 Stubs)
-      const narrative = 0.5;
-      const marketConditions = 0.5;
-
       // ───────────────────────────────────────────────────────────────────────
-      // Decaimiento Estructural con Vidas Medias Diferenciadas
+      // 🧭 Hybrid Regime Engine (R)
       // ───────────────────────────────────────────────────────────────────────
       const ageMs = Date.now() - token.firstSeenAt.getTime();
-      const hQuality = sysConfig.walletQualityHalfLifeMs ?? 3600000;
-      const hLiquidity = sysConfig.liquidityHalfLifeMs ?? 900000;
-      const hHolder = sysConfig.holderDistHalfLifeMs ?? 14400000;
+      const R_time = Math.min(1.0, ageMs / (600 * 1000)); // normalized to 10 mins (600s)
 
-      const decayQuality = Math.pow(2, -ageMs / hQuality);
-      const decayLiquidity = Math.pow(2, -ageMs / hLiquidity);
-      const decayHolder = Math.pow(2, -ageMs / hHolder);
-
-      const walletQualityDecayed = walletQuality !== null ? walletQuality * decayQuality : 0;
-      const orderImbalanceDecayed = orderImbalance * decayLiquidity;
-      const holderDistributionDecayed = holderDistribution * decayHolder;
-
-      // Dynamic weight redistribution when walletQuality has no data
-      let activeWeights = { ...weights };
-      if (walletQuality === null) {
-        const redistributed = weights.walletQuality;
-        const remainingSum = 1.0 - redistributed;
-        if (remainingSum > 0) {
-          for (const key of Object.keys(activeWeights) as (keyof typeof activeWeights)[]) {
-            if (key !== 'walletQuality') {
-              activeWeights[key] = activeWeights[key] + (activeWeights[key] / remainingSum) * redistributed;
+      // Capa 1: Short-term Entropy with decay
+      let entropyVal = 0;
+      const nowTime = Date.now();
+      if (trades.length > 0) {
+        let totalWeight = 0;
+        const walletWeights: Record<string, number> = {};
+        for (const t of trades) {
+          const ageSec = (nowTime - t.timestamp.getTime()) / 1000;
+          const weight = Math.exp(-ageSec / 300); // 5 min decay constant
+          if (!walletWeights[t.wallet]) {
+            walletWeights[t.wallet] = 0;
+          }
+          walletWeights[t.wallet] += weight;
+          totalWeight += weight;
+        }
+        if (totalWeight > 0) {
+          let h = 0;
+          const uniqueWallets = Object.keys(walletWeights).length;
+          for (const wallet of Object.keys(walletWeights)) {
+            const p = walletWeights[wallet] / totalWeight;
+            if (p > 0) {
+              h -= p * Math.log2(p);
             }
           }
+          const maxEntropy = Math.log2(Math.max(2, uniqueWallets));
+          entropyVal = maxEntropy > 0 ? h / maxEntropy : 0;
         }
-        activeWeights.walletQuality = 0;
       }
 
-      const positiveScore = 
-        (walletQualityDecayed * activeWeights.walletQuality) +
-        (buyVelocityNormalized * activeWeights.buyVelocity) +
-        (orderImbalanceDecayed * activeWeights.liquidityGrowth) +
-        (holderDistributionDecayed * activeWeights.holderDistribution) +
-        (momentumNormalized * activeWeights.momentum) +
-        (narrative * activeWeights.narrative) +
-        (marketConditions * activeWeights.marketConditions);
+      // Capa 2: Medium-term Retention
+      const walletsBuys: Record<string, { firstBuy: Date; bought: number; sold: number }> = {};
+      for (const t of trades) {
+        if (!walletsBuys[t.wallet]) {
+          walletsBuys[t.wallet] = { firstBuy: t.timestamp, bought: 0, sold: 0 };
+        }
+        if (t.side === 'buy') {
+          walletsBuys[t.wallet].bought += t.amountToken;
+          if (t.timestamp < walletsBuys[t.wallet].firstBuy) {
+            walletsBuys[t.wallet].firstBuy = t.timestamp;
+          }
+        } else {
+          walletsBuys[t.wallet].sold += t.amountToken;
+        }
+      }
 
-      // ───────────────────────────────────────────────────────────────────────
-      // Capa de Entropía (Anomaly / Surprise Boost)
-      // ───────────────────────────────────────────────────────────────────────
-      let entropyBoost = 0;
-      const lambda = sysConfig.entropyBoostLambda ?? 0.15;
-      const minSurprise = sysConfig.entropyMinSurprise ?? 1.0;
-      const windowSize = sysConfig.entropyWindowSize ?? 500;
-
-      if (lambda > 0) {
-        const featuresToTrack = {
-          buyVelocity: buyVelocityNormalized,
-          orderImbalance: orderImbalance,
-          holderEntropy: holderDistribution,
-          momentum: momentumNormalized
-        };
-
-        let surpriseSum = 0;
-        const featureWeight = 0.25;
-
-        for (const [name, val] of Object.entries(featuresToTrack)) {
-          const surprise = await EntropyLayer.updateAndGetSurprise(name, val, windowSize);
-          if (surprise >= minSurprise) {
-            surpriseSum += featureWeight * surprise;
+      let eligibleWallets = 0;
+      let retainingWallets = 0;
+      for (const wallet of Object.keys(walletsBuys)) {
+        const info = walletsBuys[wallet];
+        if (info.bought > 0 && (nowTime - info.firstBuy.getTime() >= 120 * 1000)) {
+          eligibleWallets++;
+          const net = info.bought - info.sold;
+          if (net > 0.05 * info.bought) {
+            retainingWallets++;
           }
         }
-        entropyBoost = surpriseSum;
       }
+      const retentionRatio = eligibleWallets > 0 ? retainingWallets / eligibleWallets : 0.0;
 
-      const combinedPositiveScore = Math.min(1.0, positiveScore + (lambda * entropyBoost));
+      const R_structure = 0.5 * entropyVal + 0.5 * retentionRatio;
+      const regimeConfidence = 0.5 * R_time + 0.5 * R_structure;
+      token.regimeConfidence = regimeConfidence;
+
+      // ───────────────────────────────────────────────────────────────────────
+      // 📊 Orthogonal Market Score (S_market)
+      // ───────────────────────────────────────────────────────────────────────
+      const recentWindowMs = 5 * 60 * 1000;
+      const recentTrades = trades.filter(t => nowTime - t.timestamp.getTime() <= recentWindowMs);
+      let buyVolSol = 0, sellVolSol = 0;
+      for (const t of recentTrades) {
+        if (t.side === 'buy') buyVolSol += t.amountSol;
+        else sellVolSol += t.amountSol;
+      }
+      const totalVol = buyVolSol + sellVolSol;
+      const buyPressure = totalVol > 0 ? buyVolSol / totalVol : 0.5;
+      const marketVelocity = 0.7 * buyVelocityNormalized + 0.3 * buyPressure;
+
+      const uniqueGrowth = Math.min(1.0, uniqueBuyers.length / 30);
+
+      const marketScore = Math.round(100 * (0.4 * marketVelocity + 0.3 * holderDistribution + 0.3 * uniqueGrowth));
+      token.marketScore = marketScore;
+
+      // ───────────────────────────────────────────────────────────────────────
+      // ⚠️ Sniper and Manipulation Score (S_sniper)
+      // ───────────────────────────────────────────────────────────────────────
+      const velocityShock = Math.min(1.0, (token.buyVelocity || 0) / 120);
+      const walletClustering = Math.max(
+        token.riskBreakdown?.sameFundingWallets || 0,
+        token.riskBreakdown?.bundledSupply || 0,
+        token.riskBreakdown?.sniperOnlyActivity || 0
+      );
+
+      let instantReversalCount = 0;
+      const walletTxTimes: Record<string, { firstBuy?: Date; firstSell?: Date }> = {};
+      for (const t of trades) {
+        if (!walletTxTimes[t.wallet]) walletTxTimes[t.wallet] = {};
+        if (t.side === 'buy' && !walletTxTimes[t.wallet].firstBuy) {
+          walletTxTimes[t.wallet].firstBuy = t.timestamp;
+        } else if (t.side === 'sell' && !walletTxTimes[t.wallet].firstSell) {
+          walletTxTimes[t.wallet].firstSell = t.timestamp;
+        }
+      }
+      for (const w of Object.keys(walletTxTimes)) {
+        const times = walletTxTimes[w];
+        if (times.firstBuy && times.firstSell) {
+          const diff = times.firstSell.getTime() - times.firstBuy.getTime();
+          if (diff >= 0 && diff < 120 * 1000) {
+            instantReversalCount++;
+          }
+        }
+      }
+      const totalTradingWallets = Object.keys(walletTxTimes).length;
+      const instantReversalRatio = totalTradingWallets > 0 ? instantReversalCount / totalTradingWallets : 0.0;
+
+      const sniperScore = Math.round(100 * (0.4 * velocityShock + 0.3 * walletClustering + 0.3 * instantReversalRatio));
+      token.sniperScore = sniperScore;
+
+      // ───────────────────────────────────────────────────────────────────────
+      // 🧮 Integration and Softcap Penalty
+      // ───────────────────────────────────────────────────────────────────────
+      const combinedPositive = regimeConfidence * marketScore + (1 - regimeConfidence) * (100 - sniperScore);
+      const penaltyFactor = 1.0 - 0.7 * Math.tanh(sniperScore / 40) * (1 - regimeConfidence);
 
       // ───────────────────────────────────────────────────────────────────────
       // Escalar de Riesgo de Mercado Unificado (ρ = 1 - p̂)
@@ -264,8 +300,8 @@ export class AlphaScoreEngine {
       const rawGamma = baseGamma * (0.75 + rho);
       const dynamicGamma = Math.max(0.8, Math.min(4.5, rawGamma));
 
-      // Compute final multiplicative risk-adjusted score
-      const finalScore = Math.round(100 * combinedPositiveScore * Math.pow(1 - R_calibrated, dynamicGamma));
+      // Compute final score
+      const finalScore = Math.max(0, Math.min(100, Math.round(combinedPositive * penaltyFactor * Math.pow(1 - R_calibrated, dynamicGamma))));
 
       // ───────────────────────────────────────────────────────────────────────
       // Memoria de Estado y Cálculo de Velocidades de Primer Orden
@@ -301,28 +337,53 @@ export class AlphaScoreEngine {
       await token.save();
 
       logger.info(
-        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V3.5 calculated. ` +
-        `Score: ${finalScore} (BaseM=${positiveScore.toFixed(3)}, EntropyBoost=${(lambda * entropyBoost).toFixed(3)}, CombinedM=${combinedPositiveScore.toFixed(3)}, R_calibrated=${R_calibrated.toFixed(3)}, ρ=${rho.toFixed(2)}, dAlpha/dt=${dAlpha_dt.toFixed(3)})`
+        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V3.6.2 calculated. ` +
+        `Score: ${finalScore} (CombinedPositive=${combinedPositive.toFixed(1)}, PenaltyFactor=${penaltyFactor.toFixed(3)}, R=${regimeConfidence.toFixed(3)}, R_calibrated=${R_calibrated.toFixed(3)}, ρ=${rho.toFixed(2)}, dAlpha/dt=${dAlpha_dt.toFixed(3)})`
       );
 
       // Update reanalysis interval based on new score
       PollingScheduler.reschedule(mint, finalScore);
 
-      // Alert Triggering & Cooldown Evaluation
-      const minAlertScore = sysConfig.minAlphaScoreForAlert || 40;
-      const maxAlertRug = sysConfig.maxRugProbForAlert || 35;
+      // ───────────────────────────────────────────────────────────────────────
+      // 🚨 Guardrails de Seguridad y Compuertas de Alerta
+      // ───────────────────────────────────────────────────────────────────────
       
-      const meetsStandard = finalScore >= minAlertScore && rugScore <= maxAlertRug;
-
-      if (finalScore >= minAlertScore) {
-        MetricsCollector.incrementAlphaAboveThreshold();
+      // Kill Switch Duro: sniperScore > 90 & ageMs < 120s
+      if (sniperScore > 90 && (ageMs < 120 * 1000)) {
+        logger.info(`[ALPHA_SCORE_ENGINE] Kill Switch triggered for ${token.symbol} (${mint}) due to sniperScore=${sniperScore} & age=${(ageMs/1000).toFixed(0)}s. Aborting alert.`);
+        token.alphaScore = 0;
+        token.riskVelocity = 0;
+        token.alphaVelocity = 0;
+        await token.save();
+        PollingScheduler.cancelReanalysis(mint);
+        return 0;
       }
 
-      if (finalScore >= minAlertScore && rugScore > maxAlertRug) {
-        MetricsCollector.incrementRugBlocked();
+      // Calculate wallet dispersion slope
+      let walletDispersionSlope = 1; // default to positive if no history
+      if (token.metrics && token.metrics.length >= 2) {
+        const latest = token.metrics[token.metrics.length - 1];
+        const prev = token.metrics[token.metrics.length - 2];
+        const timeDiff = (latest.timestamp.getTime() - prev.timestamp.getTime()) / 1000;
+        if (timeDiff > 0) {
+          walletDispersionSlope = (latest.holders - prev.holders) / timeDiff;
+        } else {
+          walletDispersionSlope = latest.holders - prev.holders;
+        }
       }
 
-      if (meetsStandard) {
+      let alertType: 'high_conviction' | 'early_alpha' | null = null;
+      
+      const meetsHighConviction = regimeConfidence >= 0.5 && marketScore >= 60 && sniperScore <= 35;
+      const meetsEarlyConviction = regimeConfidence < 0.5 && marketScore >= 50 && sniperScore <= 45 && instantReversalCount === 0 && walletDispersionSlope > 0;
+      
+      if (meetsHighConviction) {
+        alertType = 'high_conviction';
+      } else if (meetsEarlyConviction) {
+        alertType = 'early_alpha';
+      }
+
+      if (alertType) {
         // Evaluate cooldown: max 1 alert per token every 5 minutes
         const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
         const recentAlert = await Alert.findOne({
@@ -331,12 +392,8 @@ export class AlphaScoreEngine {
         });
 
         if (!recentAlert) {
-          logger.info(`[ALPHA_SCORE_ENGINE] Alert threshold met for ${token.symbol} (${mint}). Queueing alert (Score: ${finalScore}).`);
+          logger.info(`[ALPHA_SCORE_ENGINE] Alert threshold met for ${token.symbol} (${mint}). Queueing alert (Type: ${alertType}, Score: ${finalScore}).`);
           MetricsCollector.incrementSignalsGenerated();
-          
-          let alertType: 'radar' | 'early_alpha' | 'high_conviction' = 'radar';
-          if (finalScore >= 55) alertType = 'high_conviction';
-          else if (finalScore >= 48) alertType = 'early_alpha';
           
           const alertDoc = new Alert({
             tokenMint: mint,
@@ -344,9 +401,12 @@ export class AlphaScoreEngine {
             scoreSnapshot: {
               alphaScore: finalScore,
               riskScore: rugScore,
-              momentumScore: Math.round(combinedPositiveScore * 100),
+              momentumScore: Math.round(combinedPositive),
               buyVelocity: token.buyVelocity || 0,
               smartMoneyCount: smartMoneyCount,
+              regimeConfidence,
+              marketScore,
+              sniperScore,
             },
             marketcapAtAlert: token.marketcap || 0,
             telegramSent: false,

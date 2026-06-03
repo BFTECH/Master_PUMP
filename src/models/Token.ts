@@ -69,6 +69,11 @@ export interface IToken extends Document {
   riskVelocity?: number;
   /** dAlpha/dt: relative alpha velocity ((ΔAlpha / (Alpha_prev + 1)) / Δt_sec) */
   alphaVelocity?: number;
+
+  // ── V3.6.2: Regime Classification Metrics
+  regimeConfidence?: number; // R (0.0 - 1.0)
+  marketScore?: number;      // S_market (0 - 100)
+  sniperScore?: number;      // S_sniper (0 - 100)
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -121,6 +126,10 @@ const TokenSchema = new Schema<IToken>({
   // V3: First-order state memory
   riskVelocity: { type: Number, default: 0 },
   alphaVelocity: { type: Number, default: 0 },
+  // V3.6.2: Regime Classification Metrics
+  regimeConfidence: { type: Number, default: 0 },
+  marketScore: { type: Number, default: 0 },
+  sniperScore: { type: Number, default: 0 },
 });
 
 // TTL index to automatically purge dead or rugged tokens after 7 days
