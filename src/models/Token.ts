@@ -12,6 +12,7 @@ export interface ITokenMetric {
   riskScore?: number;  // State memory for dR/dt computation
   sustainabilityScore?: number;
   exitPressure?: number;
+  momentumScore?: number;
 }
 
 export interface IRiskBreakdown {
@@ -98,6 +99,7 @@ const TokenMetricSchema = new Schema<ITokenMetric>({
   riskScore: { type: Number },
   sustainabilityScore: { type: Number },
   exitPressure: { type: Number },
+  momentumScore: { type: Number },
 }, { _id: false });
 
 const TokenSchema = new Schema<IToken>({

@@ -617,6 +617,7 @@ export class AlphaScoreEngine {
         token.metrics[lastIndex].riskScore = rugScore;
         token.metrics[lastIndex].sustainabilityScore = S;
         token.metrics[lastIndex].exitPressure = E;
+        token.metrics[lastIndex].momentumScore = M;
       }
 
       await token.save();
