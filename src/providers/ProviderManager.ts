@@ -79,8 +79,8 @@ export class ProviderManager {
       skippedInRow = 0; // reset
 
       this.requestCounts[currentProvider]++;
-      HealthMonitor.persistRequestCounts(this.requestCounts as any).catch(err =>
-        logger.warn('[ProviderManager] Failed to persist request counts to Redis:', err.message)
+      HealthMonitor.incrementRequestCount(currentProvider as any).catch(err =>
+        logger.warn('[ProviderManager] Failed to increment request counts in Redis:', err.message)
       );
       const start = Date.now();
       try {

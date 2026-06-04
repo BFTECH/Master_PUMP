@@ -420,13 +420,47 @@ export class MetricsCollector {
       Token.countDocuments({ status: 'high_conviction_candidate' })
     ]).catch(() => [0, 0, 0]);
 
-    const requestCountsRaw = await redis.get('pulse:health:request_counts').catch(() => null);
+    // DMPEM metrics retrieval
+    const carRaw = await redis.get('pulse:dmpem:metrics:car').catch(() => null);
+    const deiRaw = await redis.get('pulse:dmpem:metrics:dei').catch(() => null);
+    const car = carRaw ? parseFloat(carRaw) * 100 : 100.0;
+    const dei = deiRaw ? parseFloat(deiRaw) : 0.0;
+
+    const { RpcPoolManager } = require('../providers/RpcPoolManager');
+    const { DmpemRouter } = require('../providers/DmpemRouter');
+    const endpoints = RpcPoolManager.getEndpoints();
+    const statsList: any[] = [];
+    const prs: Record<string, number> = {};
+    for (const ep of endpoints) {
+      const used = await RpcPoolManager.getCreditsUsed(ep.name);
+      statsList.push({
+        name: ep.name,
+        latencyMs: ep.latencyMs,
+        failureRate: ep.failureRate,
+        consecutiveFailures: ep.consecutiveFailures,
+        budgetLimit: ep.budgetLimit,
+        creditsUsed: used,
+        state: ep.state || 'HEALTHY',
+        lastStateTransition: ep.lastStateTransition || Date.now(),
+      });
+      prs[ep.name] = Math.round((1.0 - ep.failureRate) * 100);
+    }
+    const routingEntropy = DmpemRouter.calculateRoutingEntropy(statsList);
+
+    const requestCountsRaw = await redis.hgetall('pulse:health:request_counts_hash').catch(() => null);
     let totalRpcRequests = 0;
-    if (requestCountsRaw) {
+    if (requestCountsRaw && Object.keys(requestCountsRaw).length > 0) {
       try {
-        const counts = JSON.parse(requestCountsRaw);
-        totalRpcRequests = Object.values(counts).reduce((a: any, b: any) => a + b, 0) as number;
+        totalRpcRequests = Object.values(requestCountsRaw).reduce((a: number, b: any) => a + (parseInt(b, 10) || 0), 0);
       } catch {}
+    } else {
+      const legacyRaw = await redis.get('pulse:health:request_counts').catch(() => null);
+      if (legacyRaw) {
+        try {
+          const counts = JSON.parse(legacyRaw);
+          totalRpcRequests = Object.values(counts).reduce((a: any, b: any) => a + b, 0) as number;
+        } catch {}
+      }
     }
     const sigGen = parseInt(signalsGenerated || '0', 10);
     const rpcPerSignal = sigGen > 0 ? (totalRpcRequests / sigGen).toFixed(2) : '0';
@@ -458,6 +492,12 @@ export class MetricsCollector {
       progressionsLateTotal: pLate,
       falseProgressionsEarly: fEarly,
       falseProgressionsLate: fLate,
+      dmpem: {
+        car: car.toFixed(1) + '%',
+        dei: dei.toFixed(2),
+        routingEntropy: routingEntropy.toFixed(3),
+        prs
+      },
       errorsByModule,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
@@ -549,13 +589,47 @@ export class MetricsCollector {
       Token.countDocuments({ status: 'high_conviction_candidate' })
     ]).catch(() => [0, 0, 0]);
 
-    const requestCountsRaw = await redis.get('pulse:health:request_counts').catch(() => null);
+    // DMPEM metrics retrieval
+    const carRaw = await redis.get('pulse:dmpem:metrics:car').catch(() => null);
+    const deiRaw = await redis.get('pulse:dmpem:metrics:dei').catch(() => null);
+    const car = carRaw ? parseFloat(carRaw) * 100 : 100.0;
+    const dei = deiRaw ? parseFloat(deiRaw) : 0.0;
+
+    const { RpcPoolManager } = require('../providers/RpcPoolManager');
+    const { DmpemRouter } = require('../providers/DmpemRouter');
+    const endpoints = RpcPoolManager.getEndpoints();
+    const statsList: any[] = [];
+    const prs: Record<string, number> = {};
+    for (const ep of endpoints) {
+      const used = await RpcPoolManager.getCreditsUsed(ep.name);
+      statsList.push({
+        name: ep.name,
+        latencyMs: ep.latencyMs,
+        failureRate: ep.failureRate,
+        consecutiveFailures: ep.consecutiveFailures,
+        budgetLimit: ep.budgetLimit,
+        creditsUsed: used,
+        state: ep.state || 'HEALTHY',
+        lastStateTransition: ep.lastStateTransition || Date.now(),
+      });
+      prs[ep.name] = Math.round((1.0 - ep.failureRate) * 100);
+    }
+    const routingEntropy = DmpemRouter.calculateRoutingEntropy(statsList);
+
+    const requestCountsRaw = await redis.hgetall('pulse:health:request_counts_hash').catch(() => null);
     let totalRpcRequests = 0;
-    if (requestCountsRaw) {
+    if (requestCountsRaw && Object.keys(requestCountsRaw).length > 0) {
       try {
-        const counts = JSON.parse(requestCountsRaw);
-        totalRpcRequests = Object.values(counts).reduce((a: any, b: any) => a + b, 0) as number;
+        totalRpcRequests = Object.values(requestCountsRaw).reduce((a: number, b: any) => a + (parseInt(b, 10) || 0), 0);
       } catch {}
+    } else {
+      const legacyRaw = await redis.get('pulse:health:request_counts').catch(() => null);
+      if (legacyRaw) {
+        try {
+          const counts = JSON.parse(legacyRaw);
+          totalRpcRequests = Object.values(counts).reduce((a: any, b: any) => a + b, 0) as number;
+        } catch {}
+      }
     }
     const sigGen = parseInt(signalsGenerated || '0', 10);
     const rpcPerSignal = sigGen > 0 ? totalRpcRequests / sigGen : 0;
@@ -596,6 +670,12 @@ export class MetricsCollector {
       avgEer,
       avgRaEer,
       totalExposure,
+      dmpem: {
+        car,
+        dei,
+        routingEntropy,
+        prs
+      },
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
         alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),

@@ -527,7 +527,8 @@ async function buildSistemaPanel(perf?: { pm2CheckTime?: number; mongoQueryTime?
     const lat = h.latencyMs > 0 ? `${Math.round(h.latencyMs)}ms` : 'N/A';
     const fr = `${(h.failureRate * 100).toFixed(0)}% fail`;
     const count = reqCounts[key] ?? 0;
-    return `${icon} ${name}: ${lat} | ${fr} (reqs: ${count})`;
+    const prsVal = Math.round((1.0 - h.failureRate) * 100);
+    return `${icon} ${name}: ${lat} | ${fr} | PRS: <b>${prsVal}%</b> (reqs: ${count})`;
   }
 
   const errorsList = Object.entries(snapshot.errorsByModule)
@@ -600,6 +601,11 @@ async function buildSistemaPanel(perf?: { pm2CheckTime?: number; mongoQueryTime?
     `• Miss-Weighted Opportunity Miss Rate (OMR): <b>${((snapshot as any).omr ?? 0.0).toFixed(1)}%</b>`,
     `• Time-Weighted FPR (Early): <b>${(snapshot as any).earlyFpr.toFixed(1)}%</b> (rFPR: <b>${((snapshot as any).earlyRFpr ?? 0).toFixed(1)}%</b>) (f: ${(snapshot as any).fEarly} / t: ${(snapshot as any).pEarly})`,
     `• Time-Weighted FPR (Late): <b>${(snapshot as any).lateFpr.toFixed(1)}%</b> (rFPR: <b>${((snapshot as any).lateRFpr ?? 0).toFixed(1)}%</b>) (f: ${(snapshot as any).fLate} / t: ${(snapshot as any).pLate})`,
+    '',
+    '<b>🕸️ 3. Deterministic Routing Mesh (DMPEM):</b>',
+    `• Canonical Agreement Rate (CAR): <b>${((snapshot as any).dmpem?.car ?? 100.0).toFixed(1)}%</b>`,
+    `• Drift Exposure Index (DEI): <b>${((snapshot as any).dmpem?.dei ?? 0.0).toFixed(2)} slots</b>`,
+    `• Routing Entropy (RE): <b>${((snapshot as any).dmpem?.routingEntropy ?? 0.0).toFixed(3)}</b>`,
     '',
     '<b>🔬 Distribución Alpha (Últimas 24h):</b>',
     distText,

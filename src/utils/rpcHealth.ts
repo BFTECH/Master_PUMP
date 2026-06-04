@@ -194,6 +194,18 @@ export async function refreshRpcHealth(): Promise<void> {
     })
   );
 
+  // Consistency layer consensus & drift check
+  const activeConnections = endpoints
+    .filter(e => e.isUp && e.state !== 'QUARANTINED')
+    .map(e => ({ name: e.name, connection: e.connection }));
+  
+  if (activeConnections.length > 0) {
+    const { ConsistencyLayer } = await import('../providers/ConsistencyLayer');
+    await ConsistencyLayer.resolveCanonicalSlot(activeConnections).catch(err => {
+      console.error('[RPC Health] ConsistencyLayer failed:', err);
+    });
+  }
+
   const pubEp = endpoints.find(e => e.type === 'alchemy' || e.type === 'validationcloud') || endpoints[0];
   const helEp = endpoints.find(e => e.type === 'helius') || endpoints[0];
   const getblockEp = endpoints.find(e => e.type === 'getblock');

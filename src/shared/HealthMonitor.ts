@@ -196,11 +196,30 @@ class HealthMonitorService {
   }
 
   /**
+   * Atomic increment of request counts in Redis.
+   */
+  public async incrementRequestCount(provider: ProviderName, amount = 1): Promise<void> {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      if (!redis) return;
+      await redis.hincrby('pulse:health:request_counts_hash', provider, amount);
+      await redis.expire('pulse:health:request_counts_hash', 86400 * 2); // 2 days expiration
+    } catch (error: any) {
+      // Non-fatal
+    }
+  }
+
+  /**
    * Persist provider request counts to Redis. Called by ProviderManager.
    */
   public async persistRequestCounts(counts: Record<ProviderName, number>): Promise<void> {
     try {
       const redis = QueueManager.getRedisConnection();
+      // Also write to hash to migrate
+      for (const [key, val] of Object.entries(counts)) {
+        await redis.hset('pulse:health:request_counts_hash', key, val.toString());
+      }
+      await redis.expire('pulse:health:request_counts_hash', 86400 * 2);
       await redis.set('pulse:health:request_counts', JSON.stringify(counts), 'EX', 300);
     } catch (error: any) {
       // Non-fatal
@@ -213,9 +232,18 @@ class HealthMonitorService {
   public async loadRequestCounts(): Promise<Record<ProviderName, number>> {
     try {
       const redis = QueueManager.getRedisConnection();
-      const raw = await redis.get('pulse:health:request_counts');
-      if (!raw) return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0 };
-      return JSON.parse(raw);
+      const raw = await redis.hgetall('pulse:health:request_counts_hash');
+      const counts: Record<ProviderName, number> = { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0 };
+      if (raw && Object.keys(raw).length > 0) {
+        for (const [key, val] of Object.entries(raw)) {
+          counts[key as ProviderName] = parseInt(val as string, 10) || 0;
+        }
+        return counts;
+      }
+      // Fallback to legacy string key if hash is not populated yet
+      const legacyRaw = await redis.get('pulse:health:request_counts');
+      if (!legacyRaw) return counts;
+      return JSON.parse(legacyRaw);
     } catch {
       return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0 };
     }
@@ -223,3 +251,4 @@ class HealthMonitorService {
 }
 
 export const HealthMonitor = new HealthMonitorService();
+

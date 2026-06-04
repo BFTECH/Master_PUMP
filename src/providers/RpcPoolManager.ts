@@ -2,6 +2,7 @@ import { Connection } from '@solana/web3.js';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { QueueManager } from '../queue/QueueManager';
+import { DmpemRouter, CircuitBreakerState, ProviderStats } from './DmpemRouter';
 
 // Fail-fast timeout fetch wrapper for Connection configuration
 const fetchWithTimeout = (url: string, options: any = {}) => {
@@ -24,6 +25,9 @@ export interface RpcEndpoint {
   recentResults: boolean[];
   budgetLimit: number; // daily credit/request limit
   consecutiveFailures: number; // fast circuit breaker
+  state: CircuitBreakerState;
+  lastStateTransition: number;
+  creditsUsed: number;
 }
 
 export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'helius_only';
@@ -31,19 +35,20 @@ export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'helius_only';
 class RpcPoolManagerService {
   private endpoints: RpcEndpoint[] = [];
   private readonly HISTORY_SIZE = 10;
-  private readonly CIRCUIT_BREAKER_THRESHOLD = 3; // Mark endpoint down after 3 consecutive failures
 
   constructor() {
     this.initializePool();
     // V2: Heal/Reset circuit breakers every 60s to recover from transient network errors
     setInterval(() => {
       for (const endpoint of this.endpoints) {
-        if (!endpoint.isUp) {
+        if (!endpoint.isUp || endpoint.state !== 'HEALTHY') {
           logger.info(`[RpcPoolManager] 🔄 Circuit breaker reset/cooldown check for ${endpoint.name}`);
           endpoint.isUp = true;
           endpoint.consecutiveFailures = 0;
           endpoint.recentResults = [];
           endpoint.failureRate = 0;
+          endpoint.state = 'HEALTHY';
+          endpoint.lastStateTransition = Date.now();
         }
       }
     }, 60000);
@@ -66,6 +71,9 @@ class RpcPoolManagerService {
         recentResults: [],
         budgetLimit: 500000,
         consecutiveFailures: 0,
+        state: 'HEALTHY',
+        lastStateTransition: Date.now(),
+        creditsUsed: 0,
       });
     }
 
@@ -85,6 +93,9 @@ class RpcPoolManagerService {
         recentResults: [],
         budgetLimit: 5000000,
         consecutiveFailures: 0,
+        state: 'HEALTHY',
+        lastStateTransition: Date.now(),
+        creditsUsed: 0,
       });
     }
 
@@ -104,6 +115,9 @@ class RpcPoolManagerService {
         recentResults: [],
         budgetLimit: 50000,
         consecutiveFailures: 0,
+        state: 'HEALTHY',
+        lastStateTransition: Date.now(),
+        creditsUsed: 0,
       });
     }
 
@@ -124,6 +138,9 @@ class RpcPoolManagerService {
         recentResults: [],
         budgetLimit: 140000,
         consecutiveFailures: 0,
+        state: 'HEALTHY',
+        lastStateTransition: Date.now(),
+        creditsUsed: 0,
       });
     });
 
@@ -162,7 +179,6 @@ class RpcPoolManagerService {
 
   /**
    * Records failure or success of a request on a specific connection.
-   * Uses a fast circuit breaker: 3 consecutive failures = mark down immediately.
    */
   public async recordResult(connection: Connection, success: boolean, latencyMs?: number, creditsUsed = 1) {
     const endpoint = this.endpoints.find(e => e.connection === connection || e.url === connection.rpcEndpoint);
@@ -171,18 +187,13 @@ class RpcPoolManagerService {
     // Track budget usage
     if (success && creditsUsed > 0) {
       await this.incrementCreditsUsed(endpoint.name, creditsUsed);
+      endpoint.creditsUsed = (endpoint.creditsUsed || 0) + creditsUsed;
     }
 
-    // Fast circuit breaker
-    if (success) {
-      endpoint.consecutiveFailures = 0;
-    } else {
-      endpoint.consecutiveFailures++;
-      if (endpoint.consecutiveFailures >= this.CIRCUIT_BREAKER_THRESHOLD) {
-        endpoint.isUp = false;
-        logger.warn(`[RpcPoolManager] ⚡ Circuit breaker OPEN for ${endpoint.name} after ${endpoint.consecutiveFailures} consecutive failures`);
-      }
-    }
+    // Increment request count in Redis (thread-safe, atomic) for bot observability
+    const { HealthMonitor } = await import('../shared/HealthMonitor');
+    const providerName: any = endpoint.type;
+    await HealthMonitor.incrementRequestCount(providerName, 1);
 
     // Track health history
     const history = endpoint.recentResults;
@@ -194,18 +205,31 @@ class RpcPoolManagerService {
     const failures = history.filter(v => !v).length;
     endpoint.failureRate = failures / history.length;
 
-    // Only mark as down via failure rate if circuit breaker hasn't already done it
-    if (endpoint.isUp) {
-      endpoint.isUp = endpoint.failureRate <= 0.5;
-    }
-
     if (latencyMs !== undefined) {
       endpoint.latencyMs = endpoint.latencyMs === 0 ? latencyMs : (endpoint.latencyMs * 0.7) + (latencyMs * 0.3);
     }
 
+    // DMPEM Adaptive Circuit Breaker integration
+    const stats: ProviderStats = {
+      name: endpoint.name,
+      latencyMs: endpoint.latencyMs,
+      failureRate: endpoint.failureRate,
+      consecutiveFailures: endpoint.consecutiveFailures,
+      budgetLimit: endpoint.budgetLimit,
+      creditsUsed: endpoint.creditsUsed || 0,
+      state: endpoint.state || 'HEALTHY',
+      lastStateTransition: endpoint.lastStateTransition || Date.now(),
+    };
+
+    DmpemRouter.updateCircuitBreaker(stats, success);
+
+    // Sync state back to endpoint
+    endpoint.consecutiveFailures = stats.consecutiveFailures;
+    endpoint.state = stats.state;
+    endpoint.lastStateTransition = stats.lastStateTransition;
+    endpoint.isUp = stats.state !== 'QUARANTINED';
+
     // Also update health monitor for cross-process visibility
-    const { HealthMonitor } = await import('../shared/HealthMonitor');
-    const providerName: any = endpoint.type;
     HealthMonitor.recordResult(providerName, success, latencyMs);
   }
 
@@ -248,16 +272,28 @@ class RpcPoolManagerService {
   }
 
   /**
-   * Select the best endpoint from an array of candidates.
-   * Preference: isUp > lower failureRate > lower latency.
+   * Select the best endpoint from an array of candidates using DMPEM routing.
    */
   private selectBestEndpoint(candidates: RpcEndpoint[]): RpcEndpoint {
-    const sorted = [...candidates].sort((a, b) => {
-      if (a.isUp !== b.isUp) return a.isUp ? -1 : 1;
-      if (a.failureRate !== b.failureRate) return a.failureRate - b.failureRate;
-      return (a.latencyMs || 0) - (b.latencyMs || 0);
-    });
-    return sorted[0];
+    const statsList: ProviderStats[] = candidates.map(cand => ({
+      name: cand.name,
+      latencyMs: cand.latencyMs,
+      failureRate: cand.failureRate,
+      consecutiveFailures: cand.consecutiveFailures,
+      budgetLimit: cand.budgetLimit,
+      creditsUsed: cand.creditsUsed || 0,
+      state: cand.state || 'HEALTHY',
+      lastStateTransition: cand.lastStateTransition || Date.now(),
+    }));
+
+    const bestStats = DmpemRouter.selectDeterministic(statsList);
+    if (bestStats) {
+      const selected = candidates.find(c => c.name === bestStats.name);
+      if (selected) return selected;
+    }
+    
+    // Ultimate fallback if all are quarantined
+    return candidates[0];
   }
 
   /**
@@ -270,28 +306,30 @@ class RpcPoolManagerService {
       return this.endpoints[0]?.connection || new Connection('https://api.mainnet-beta.solana.com');
     }
 
-    // Filter healthy candidates with remaining budget
-    const healthyWithBudget: RpcEndpoint[] = [];
+    // Fetch credits used for candidates to make budget calculation accurate
+    const statsList: ProviderStats[] = [];
     for (const cand of candidates) {
-      if (cand.isUp) {
-        const used = await this.getCreditsUsed(cand.name);
-        if (used < cand.budgetLimit * 0.9) {
-          healthyWithBudget.push(cand);
-        } else {
-          logger.warn(`[RpcPoolManager] Endpoint ${cand.name} reached 90% budget (${used}/${cand.budgetLimit}). Skipping.`);
-        }
-      }
+      const used = await this.getCreditsUsed(cand.name);
+      cand.creditsUsed = used; // sync locally
+      statsList.push({
+        name: cand.name,
+        latencyMs: cand.latencyMs,
+        failureRate: cand.failureRate,
+        consecutiveFailures: cand.consecutiveFailures,
+        budgetLimit: cand.budgetLimit,
+        creditsUsed: used,
+        state: cand.state || 'HEALTHY',
+        lastStateTransition: cand.lastStateTransition || Date.now(),
+      });
     }
 
-    // Fallback chain: healthy+budget -> healthy -> any
-    const finalPool = healthyWithBudget.length > 0
-      ? healthyWithBudget
-      : candidates.filter(e => e.isUp).length > 0
-        ? candidates.filter(e => e.isUp)
-        : candidates;
+    // Route using DMPEM Deterministic Router argmax(W)
+    const bestStats = DmpemRouter.selectDeterministic(statsList);
+    const selected = bestStats
+      ? candidates.find(c => c.name === bestStats.name)!
+      : this.selectBestEndpoint(candidates);
 
-    const selected = this.selectBestEndpoint(finalPool);
-    logger.debug(`[RpcPoolManager] Routed tier '${tier}' -> ${selected.name} (${selected.type})`);
+    logger.debug(`[RpcPoolManager] Routed tier '${tier}' -> ${selected.name} (${selected.type}) using DMPEM`);
     return selected.connection;
   }
 
@@ -305,16 +343,30 @@ class RpcPoolManagerService {
       return this.endpoints[0]?.connection || new Connection('https://api.mainnet-beta.solana.com');
     }
 
-    const healthy = candidates.filter(e => e.isUp);
-    const pool = healthy.length > 0 ? healthy : candidates;
-    return this.selectBestEndpoint(pool).connection;
+    const statsList = candidates.map(cand => ({
+      name: cand.name,
+      latencyMs: cand.latencyMs,
+      failureRate: cand.failureRate,
+      consecutiveFailures: cand.consecutiveFailures,
+      budgetLimit: cand.budgetLimit,
+      creditsUsed: cand.creditsUsed || 0,
+      state: cand.state || 'HEALTHY',
+      lastStateTransition: cand.lastStateTransition || Date.now(),
+    }));
+
+    const bestStats = DmpemRouter.selectDeterministic(statsList);
+    const selected = bestStats
+      ? candidates.find(c => c.name === bestStats.name)!
+      : this.selectBestEndpoint(candidates);
+
+    return selected.connection;
   }
 
   /**
    * Helper to get a healthy Helius URL from the pool.
    */
   public getHeliusUrl(): string {
-    const heliusEndpoints = this.endpoints.filter(e => e.type === 'helius' && e.isUp);
+    const heliusEndpoints = this.endpoints.filter(e => e.type === 'helius' && e.state !== 'QUARANTINED');
     const pool = heliusEndpoints.length > 0 ? heliusEndpoints : this.endpoints.filter(e => e.type === 'helius');
     if (pool.length === 0) {
       return config.heliusRpcUrl;
@@ -325,7 +377,6 @@ class RpcPoolManagerService {
 
   /**
    * Executes a task with tier-based routing and automatic cross-endpoint failover.
-   * Key fix: each retry attempt picks a DIFFERENT endpoint if the previous one failed.
    */
   public async executeWithTierFallback<T>(
     tier: RpcTier,
@@ -338,16 +389,14 @@ class RpcPoolManagerService {
     const triedEndpoints = new Set<string>();
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
-      // Find a connection we haven't tried yet, or fall back to best available
       let conn: Connection;
-      const untried = candidates.filter(e => e.isUp && !triedEndpoints.has(e.name));
+      const untried = candidates.filter(e => e.state !== 'QUARANTINED' && !triedEndpoints.has(e.name));
       
       if (untried.length > 0) {
         const selected = this.selectBestEndpoint(untried);
         conn = selected.connection;
         triedEndpoints.add(selected.name);
       } else {
-        // All have been tried; fall back to async getConnection (includes budget check)
         conn = await this.getConnection(tier);
       }
 
@@ -363,7 +412,6 @@ class RpcPoolManagerService {
         const endpointName = this.endpoints.find(e => e.connection === conn)?.name || 'unknown';
         logger.warn(`[RpcPoolManager] Attempt ${attempt + 1}/${maxRetries} failed on tier '${tier}' endpoint ${endpointName}: ${error.message}`);
         
-        // Brief jittered delay before retry
         await new Promise(resolve => setTimeout(resolve, 300 + Math.random() * 200));
       }
     }
@@ -374,3 +422,4 @@ class RpcPoolManagerService {
 }
 
 export const RpcPoolManager = new RpcPoolManagerService();
+
