@@ -35,7 +35,7 @@ export class TradeReconstructionEngine {
           // validationcloud and getblock both use standard JSON-RPC via ValidationCloudProvider
           return await ValidationCloudProvider.getParsedTransactions(mint, limit);
         }
-      }, { maxRetries: 6, initialDelayMs: 1500 });
+      }, { maxRetries: 3, initialDelayMs: 300 });
 
       if (!rawTxs || rawTxs.length === 0) {
         logger.warn(`[TRADE_RECON_ENGINE] No transactions fetched for token: ${mint}`);
@@ -60,39 +60,48 @@ export class TradeReconstructionEngine {
       // 4. Batch-fetch full parsed transactions from standard RPC connection if needed
       if (signaturesToFetch.length > 0) {
         try {
-          let resolvedProviderName = 'unknown';
-          const fetchedTxs = await RpcProvider.execute(async (conn) => {
-            const endpoint = conn.rpcEndpoint || (conn as any)._rpcEndpoint || '';
-            resolvedProviderName = endpoint.includes('alchemy.com') 
-              ? 'alchemy' 
-              : endpoint.includes('validationcloud.io') 
-                ? 'validationcloud' 
-                : 'other';
+          // Query DB for already existing trades in signaturesToFetch to prevent redundant RPC fetch
+          const existingTrades = await Trade.find({ txSignature: { $in: signaturesToFetch } }, { txSignature: 1 }).lean();
+          const existingSignatures = new Set(existingTrades.map(t => t.txSignature));
+          const signaturesToQuery = signaturesToFetch.filter(sig => !existingSignatures.has(sig));
 
-            const isAlchemy = endpoint.includes('alchemy.com');
+          logger.debug(`[TRADE_RECON_ENGINE] Out of ${signaturesToFetch.length} signatures, ${signaturesToQuery.length} are new. (${existingSignatures.size} already in DB)`);
 
-            // If Alchemy, use chunk size of 1 and delay 800ms between calls to stay under 330 CU/s limit.
-            // If Helius (or other), use chunk size of 20 to balance credit efficiency.
-            const chunkSize = isAlchemy ? 1 : 20;
-            const results: any[] = [];
+          if (signaturesToQuery.length > 0) {
+            let resolvedProviderName = 'unknown';
+            const fetchedTxs = await RpcProvider.execute(async (conn) => {
+              const endpoint = conn.rpcEndpoint || (conn as any)._rpcEndpoint || '';
+              resolvedProviderName = endpoint.includes('alchemy.com') 
+                ? 'alchemy' 
+                : endpoint.includes('validationcloud.io') 
+                  ? 'validationcloud' 
+                  : 'other';
 
-            for (let i = 0; i < signaturesToFetch.length; i += chunkSize) {
-              if (i > 0 && isAlchemy) {
-                // Sleep for 800ms to allow Alchemy's rate limit bucket to refill
-                await new Promise(r => setTimeout(r, 800));
+              const isAlchemy = endpoint.includes('alchemy.com');
+
+              // If Alchemy, use chunk size of 1 and delay 800ms between calls to stay under 330 CU/s limit.
+              // If Helius (or other), use chunk size of 20 to balance credit efficiency.
+              const chunkSize = isAlchemy ? 1 : 20;
+              const results: any[] = [];
+
+              for (let i = 0; i < signaturesToQuery.length; i += chunkSize) {
+                if (i > 0 && isAlchemy) {
+                  // Sleep for 800ms to allow Alchemy's rate limit bucket to refill
+                  await new Promise(r => setTimeout(r, 800));
+                }
+                const chunk = signaturesToQuery.slice(i, i + chunkSize);
+                const txs = await conn.getParsedTransactions(chunk, {
+                  maxSupportedTransactionVersion: 0
+                });
+                results.push(...txs);
               }
-              const chunk = signaturesToFetch.slice(i, i + chunkSize);
-              const txs = await conn.getParsedTransactions(chunk, {
-                maxSupportedTransactionVersion: 0
-              });
-              results.push(...txs);
-            }
-            return results;
-          }, 'normal');
+              return results;
+            }, 'normal');
 
-          for (const tx of fetchedTxs) {
-            const trade = this.parseSolanaTransaction(tx, mint, resolvedProviderName);
-            if (trade) reconstructedTrades.push(trade);
+            for (const tx of fetchedTxs) {
+              const trade = this.parseSolanaTransaction(tx, mint, resolvedProviderName);
+              if (trade) reconstructedTrades.push(trade);
+            }
           }
         } catch (rpcErr: any) {
           logger.error(`[TRADE_RECON_ENGINE] Failed to fetch raw transactions for reconstruction:`, rpcErr.message);

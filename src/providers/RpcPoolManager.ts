@@ -3,6 +3,16 @@ import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { QueueManager } from '../queue/QueueManager';
 
+// Fail-fast timeout fetch wrapper for Connection configuration
+const fetchWithTimeout = (url: string, options: any = {}) => {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), 6000); // 6s timeout limit
+  return fetch(url, {
+    ...options,
+    signal: controller.signal
+  }).finally(() => clearTimeout(id));
+};
+
 export interface RpcEndpoint {
   name: string;
   url: string;
@@ -25,6 +35,18 @@ class RpcPoolManagerService {
 
   constructor() {
     this.initializePool();
+    // V2: Heal/Reset circuit breakers every 60s to recover from transient network errors
+    setInterval(() => {
+      for (const endpoint of this.endpoints) {
+        if (!endpoint.isUp) {
+          logger.info(`[RpcPoolManager] 🔄 Circuit breaker reset/cooldown check for ${endpoint.name}`);
+          endpoint.isUp = true;
+          endpoint.consecutiveFailures = 0;
+          endpoint.recentResults = [];
+          endpoint.failureRate = 0;
+        }
+      }
+    }, 60000);
   }
 
   private initializePool() {
@@ -34,7 +56,10 @@ class RpcPoolManagerService {
         name: 'validationcloud',
         url: config.validationCloudRpcUrl,
         type: 'validationcloud',
-        connection: new Connection(config.validationCloudRpcUrl, 'confirmed'),
+        connection: new Connection(config.validationCloudRpcUrl, {
+          commitment: 'confirmed',
+          fetch: fetchWithTimeout as any
+        }),
         isUp: true,
         latencyMs: 0,
         failureRate: 0,
@@ -50,7 +75,10 @@ class RpcPoolManagerService {
         name: 'alchemy',
         url: config.alchemyRpcUrl,
         type: 'alchemy',
-        connection: new Connection(config.alchemyRpcUrl, 'confirmed'),
+        connection: new Connection(config.alchemyRpcUrl, {
+          commitment: 'confirmed',
+          fetch: fetchWithTimeout as any
+        }),
         isUp: true,
         latencyMs: 0,
         failureRate: 0,
@@ -66,7 +94,10 @@ class RpcPoolManagerService {
         name: 'getblock',
         url: config.getblockRpcUrl,
         type: 'getblock',
-        connection: new Connection(config.getblockRpcUrl, 'confirmed'),
+        connection: new Connection(config.getblockRpcUrl, {
+          commitment: 'confirmed',
+          fetch: fetchWithTimeout as any
+        }),
         isUp: true,
         latencyMs: 0,
         failureRate: 0,
@@ -83,7 +114,10 @@ class RpcPoolManagerService {
         name,
         url,
         type: 'helius',
-        connection: new Connection(url, 'confirmed'),
+        connection: new Connection(url, {
+          commitment: 'confirmed',
+          fetch: fetchWithTimeout as any
+        }),
         isUp: true,
         latencyMs: 0,
         failureRate: 0,

@@ -77,7 +77,7 @@ export class ProviderManager {
         // Exponential backoff + jitter
         const jitter = Math.random() * 200;
         await new Promise((resolve) => setTimeout(resolve, delay + jitter));
-        delay *= 2;
+        delay = Math.min(2000, delay * 2); // Cap backoff delay at 2s
       }
     }
 

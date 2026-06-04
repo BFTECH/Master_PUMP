@@ -25,5 +25,6 @@ const TradeSchema = new Schema<ITrade>({
 // Indexes for query performance
 TradeSchema.index({ wallet: 1, timestamp: -1 });
 TradeSchema.index({ mint: 1, timestamp: -1 });
+TradeSchema.index({ txSignature: 1 }, { sparse: true });
 
 export default mongoose.model<ITrade>('Trade', TradeSchema);

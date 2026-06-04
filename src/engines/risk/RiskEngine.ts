@@ -100,6 +100,7 @@ export class RiskEngine {
         token.status = 'rugged';
       }
 
+      token.lastUpdatedAt = new Date();
       await token.save();
       
       // Call metrics collector to mark this token as analyzed
