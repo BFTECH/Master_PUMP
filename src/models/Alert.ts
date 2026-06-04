@@ -23,6 +23,11 @@ export interface IAlert extends Document {
   peakRoi?: number;
   actualRoi?: number;
   expectedMoveCaptureRatio?: number;
+  exitRoi?: number;
+  efficiencyGain?: number;
+  ttpEstimated?: number;
+  ttpObserved?: number;
+  ttpError?: number;
   telegramSent: boolean;
   telegramMessageId?: number;
   createdAt: Date;
@@ -55,6 +60,11 @@ const AlertSchema = new Schema<IAlert>({
   peakRoi: { type: Number },
   actualRoi: { type: Number },
   expectedMoveCaptureRatio: { type: Number },
+  exitRoi: { type: Number },
+  efficiencyGain: { type: Number },
+  ttpEstimated: { type: Number },
+  ttpObserved: { type: Number },
+  ttpError: { type: Number },
   telegramSent: { type: Boolean, default: false },
   telegramMessageId: { type: Number },
   createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 } // Keep for 30 days to allow long-term tracking

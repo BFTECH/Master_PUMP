@@ -190,6 +190,26 @@ export class RoiTrackerCron {
           }
         }
 
+        if (alert.roiSnapshots.roi24h !== undefined && alert.ttpObserved === undefined) {
+          const r1h = alert.roiSnapshots.roi1h || 0;
+          const r6h = alert.roiSnapshots.roi6h || 0;
+          const r24h = alert.roiSnapshots.roi24h || 0;
+          let ttpObs = 1.0;
+          if (r6h > r1h && r6h >= r24h) {
+            ttpObs = 6.0;
+          } else if (r24h > r1h && r24h > r6h) {
+            ttpObs = 24.0;
+          }
+          alert.ttpObserved = ttpObs;
+          if (alert.ttpEstimated !== undefined) {
+            alert.ttpError = Math.abs(alert.ttpEstimated - ttpObs);
+          }
+          if (alert.exitRoi !== undefined) {
+            alert.efficiencyGain = alert.exitRoi > r24h ? (alert.exitRoi - r24h) : 0.0;
+          }
+          changed = true;
+        }
+
         if (changed) {
           const r1h = alert.roiSnapshots.roi1h || 0;
           const r6h = alert.roiSnapshots.roi6h || 0;
@@ -208,6 +228,22 @@ export class RoiTrackerCron {
           alert.peakRoi = peak;
           alert.actualRoi = actual;
           alert.expectedMoveCaptureRatio = peak > 0 ? actual / peak : 0.0;
+
+          if (alert.roiSnapshots.roi24h !== undefined) {
+            let ttpObs = 1.0;
+            if (r6h > r1h && r6h >= r24h) {
+              ttpObs = 6.0;
+            } else if (r24h > r1h && r24h > r6h) {
+              ttpObs = 24.0;
+            }
+            alert.ttpObserved = ttpObs;
+            if (alert.ttpEstimated !== undefined) {
+              alert.ttpError = Math.abs(alert.ttpEstimated - ttpObs);
+            }
+            if (alert.exitRoi !== undefined) {
+              alert.efficiencyGain = alert.exitRoi > r24h ? (alert.exitRoi - r24h) : 0.0;
+            }
+          }
 
           await alert.save();
         }

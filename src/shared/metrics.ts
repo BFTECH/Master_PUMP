@@ -138,11 +138,25 @@ export class MetricsCollector {
       
       const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const recentAlerts = await Alert.find({
-        createdAt: { $gte: twentyFourHoursAgo },
-        alertType: { $in: ['early_alpha', 'high_conviction'] }
+        createdAt: { $gte: twentyFourHoursAgo }
       }).lean();
+
+      // Map each tokenMint to its highest alert type
+      const alertMap = new Map<string, string>();
+      for (const a of recentAlerts) {
+        const current = alertMap.get(a.tokenMint);
+        if (a.alertType === 'high_conviction') {
+          alertMap.set(a.tokenMint, 'high_conviction');
+        } else if (a.alertType === 'early_alpha' && current !== 'high_conviction') {
+          alertMap.set(a.tokenMint, 'early_alpha');
+        }
+      }
+
+      const filteredAlerts = recentAlerts.filter((a: any) =>
+        a.alertType === 'early_alpha' || a.alertType === 'high_conviction'
+      );
       
-      const mints = recentAlerts.map((a: any) => a.tokenMint);
+      const mints = filteredAlerts.map((a: any) => a.tokenMint);
       const tokens = await Token.find({ mint: { $in: mints } }, { mint: 1, status: 1 }).lean();
       const tokenStatusMap = new Map(tokens.map((t: any) => [t.mint, t.status]));
       
@@ -159,7 +173,7 @@ export class MetricsCollector {
       let totalEmcr = 0;
       let countEmcr = 0;
       
-      for (const alert of recentAlerts) {
+      for (const alert of filteredAlerts) {
         const status = tokenStatusMap.get(alert.tokenMint);
         const r1h = alert.roiSnapshots?.roi1h;
         const r6h = alert.roiSnapshots?.roi6h;
@@ -203,6 +217,83 @@ export class MetricsCollector {
       const earlyFpr = earlyMaxWeightSum > 0 ? (earlyFailureWeightSum / earlyMaxWeightSum) * 100 : 0;
       const lateFpr = lateMaxWeightSum > 0 ? (lateFailureWeightSum / lateMaxWeightSum) * 100 : 0;
       const emcr = countEmcr > 0 ? (totalEmcr / countEmcr) * 100 : 0.0;
+
+      // High Conviction Survival Rate
+      const hcAlerts = filteredAlerts.filter((a: any) => a.alertType === 'high_conviction');
+      const hcSurvivalRate = hcAlerts.length > 0
+        ? (hcAlerts.filter((a: any) => {
+            const status = tokenStatusMap.get(a.tokenMint);
+            const r1h = a.roiSnapshots?.roi1h;
+            const r6h = a.roiSnapshots?.roi6h;
+            const r24h = a.roiSnapshots?.roi24h;
+            let latestRoi = 0;
+            if (r24h !== undefined) latestRoi = r24h;
+            else if (r6h !== undefined) latestRoi = r6h;
+            else if (r1h !== undefined) latestRoi = r1h;
+            return !(status === 'dead' || status === 'dead_early' || status === 'rugged' || latestRoi < 0);
+          }).length / hcAlerts.length) * 100
+        : 100.0;
+
+      // Realized Alert PnL (24h ROI mean)
+      const alertsWithActualRoi = filteredAlerts.filter((a: any) => {
+        const r1h = a.roiSnapshots?.roi1h;
+        const r6h = a.roiSnapshots?.roi6h;
+        const r24h = a.roiSnapshots?.roi24h;
+        return r24h !== undefined || r6h !== undefined || r1h !== undefined;
+      });
+      const avgRealizedPnL = alertsWithActualRoi.length > 0
+        ? alertsWithActualRoi.reduce((sum: number, a: any) => {
+            const r1h = a.roiSnapshots?.roi1h;
+            const r6h = a.roiSnapshots?.roi6h;
+            const r24h = a.roiSnapshots?.roi24h;
+            let latestRoi = 0;
+            if (r24h !== undefined) latestRoi = r24h;
+            else if (r6h !== undefined) latestRoi = r6h;
+            else if (r1h !== undefined) latestRoi = r1h;
+            return sum + latestRoi;
+          }, 0) / alertsWithActualRoi.length
+        : 0.0;
+
+      // Average Efficiency Gain
+      const alertsWithEg = recentAlerts.filter((a: any) => a.efficiencyGain !== undefined);
+      const avgEg = alertsWithEg.length > 0
+        ? alertsWithEg.reduce((sum: number, a: any) => sum + (a.efficiencyGain || 0), 0) / alertsWithEg.length
+        : 0.0;
+
+      // Weighted Opportunity Miss Rate (OMR)
+      const tokens24h = await Token.find({
+        firstSeenAt: { $gte: twentyFourHoursAgo }
+      }).lean();
+
+      let totalPumpedTokens = 0;
+      let totalMissWeight = 0;
+
+      for (const t of tokens24h) {
+        const initialMc = t.metrics && t.metrics.length > 0 ? t.metrics[0].marketcap : t.marketcap;
+        if (!initialMc || initialMc <= 0) continue;
+
+        let peakMc = initialMc;
+        if (t.metrics && t.metrics.length > 0) {
+          for (const m of t.metrics) {
+            if (m.marketcap > peakMc) peakMc = m.marketcap;
+          }
+        }
+        if (t.marketcap > peakMc) peakMc = t.marketcap;
+
+        if (peakMc >= 1.5 * initialMc) {
+          totalPumpedTokens++;
+          const alertType = alertMap.get(t.mint);
+          if (alertType === 'high_conviction') {
+            // caught: 0% miss weight
+          } else if (alertType === 'early_alpha') {
+            totalMissWeight += 0.5;
+          } else {
+            totalMissWeight += 1.0;
+          }
+        }
+      }
+
+      const omr = (totalMissWeight / (totalPumpedTokens + 0.001)) * 100;
       
       return { 
         earlyFpr, 
@@ -211,11 +302,15 @@ export class MetricsCollector {
         pEarly: earlyTotal, 
         pLate: lateTotal, 
         fEarly: earlyFailures, 
-        fLate: lateFailures 
+        fLate: lateFailures,
+        hcSurvivalRate,
+        avgRealizedPnL,
+        avgEg,
+        omr
       };
     } catch (err: any) {
       logger.error('[METRICS] Error computing realized metrics:', err.message);
-      return { earlyFpr: 0, lateFpr: 0, emcr: 0, pEarly: 0, pLate: 0, fEarly: 0, fLate: 0 };
+      return { earlyFpr: 0, lateFpr: 0, emcr: 0, pEarly: 0, pLate: 0, fEarly: 0, fLate: 0, hcSurvivalRate: 100, avgRealizedPnL: 0, avgEg: 0, omr: 0 };
     }
   }
 
@@ -248,7 +343,19 @@ export class MetricsCollector {
     const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
 
     // Realized FPR & EMCR calculations
-    const { earlyFpr, lateFpr, emcr, pEarly, pLate, fEarly, fLate } = await this.computeRealizedMetrics();
+    const {
+      earlyFpr,
+      lateFpr,
+      emcr,
+      pEarly,
+      pLate,
+      fEarly,
+      fLate,
+      hcSurvivalRate,
+      avgRealizedPnL,
+      avgEg,
+      omr
+    } = await this.computeRealizedMetrics();
 
     // Fetch active regime and calculate rFPR
     const regimeRaw = await redis.get('pulse:macro:regime').catch(() => null);
@@ -300,6 +407,10 @@ export class MetricsCollector {
       lateFpr: lateFpr.toFixed(1) + '%',
       earlyRFpr: earlyRFpr.toFixed(1) + '%',
       lateRFpr: lateRFpr.toFixed(1) + '%',
+      hcSurvivalRate: hcSurvivalRate.toFixed(1) + '%',
+      avgRealizedPnL: avgRealizedPnL.toFixed(1) + '%',
+      avgEg: avgEg.toFixed(1) + '%',
+      omr: omr.toFixed(1) + '%',
       progressionsEarlyTotal: pEarly,
       progressionsLateTotal: pLate,
       falseProgressionsEarly: fEarly,
@@ -353,7 +464,19 @@ export class MetricsCollector {
     const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
 
     // Realized FPR & EMCR calculations
-    const { earlyFpr, lateFpr, emcr, pEarly, pLate, fEarly, fLate } = await this.computeRealizedMetrics();
+    const {
+      earlyFpr,
+      lateFpr,
+      emcr,
+      pEarly,
+      pLate,
+      fEarly,
+      fLate,
+      hcSurvivalRate,
+      avgRealizedPnL,
+      avgEg,
+      omr
+    } = await this.computeRealizedMetrics();
 
     // Fetch active regime and calculate rFPR
     const regimeRaw = await redis.get('pulse:macro:regime').catch(() => null);
@@ -418,6 +541,10 @@ export class MetricsCollector {
       earlyRFpr,
       lateRFpr,
       emcr,
+      hcSurvivalRate,
+      avgRealizedPnL,
+      avgEg,
+      omr,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
         alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),

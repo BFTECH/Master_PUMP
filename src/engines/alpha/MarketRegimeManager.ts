@@ -3,7 +3,7 @@ import Trade from '../../models/Trade';
 import { QueueManager } from '../../queue/QueueManager';
 import { logger } from '../../shared/logger';
 
-export type MarketRegime = 'BULL' | 'CHOP' | 'MANIPULATION' | 'MANIPULATION_CHOP';
+export type MarketRegime = 'BULL' | 'NORMAL' | 'CHOP' | 'MANIPULATION' | 'MANIPULATION_CHOP';
 
 export interface RegimeParameters {
   regime: MarketRegime;
@@ -28,6 +28,18 @@ const paramsMap: Record<MarketRegime, RegimeParameters> = {
     lambda_R: 0.3,
     thresholdPromising: 0.50,
     thresholdHighConviction: 0.70,
+    deepFetchDisabled: false,
+    eventBumpIgnored: false,
+  },
+  NORMAL: {
+    regime: 'NORMAL',
+    regimeMultiplier: 1.0,
+    alpha: 1.8,
+    beta: 2.0,
+    gamma: 2.8,
+    lambda_R: 0.0,
+    thresholdPromising: 0.58,
+    thresholdHighConviction: 0.78,
     deepFetchDisabled: false,
     eventBumpIgnored: false,
   },
@@ -57,15 +69,15 @@ const paramsMap: Record<MarketRegime, RegimeParameters> = {
   },
   MANIPULATION_CHOP: {
     regime: 'MANIPULATION_CHOP',
-    regimeMultiplier: 0.70,
-    alpha: 0.8,
-    beta: 2.8,
+    regimeMultiplier: 0.75,
+    alpha: 1.0,
+    beta: 2.5,
     gamma: 1.8,
-    lambda_R: -0.4,
-    thresholdPromising: 0.65,
-    thresholdHighConviction: 0.85,
-    deepFetchDisabled: true,
-    eventBumpIgnored: true,
+    lambda_R: -0.3,
+    thresholdPromising: 0.62,
+    thresholdHighConviction: 0.83,
+    deepFetchDisabled: false,
+    eventBumpIgnored: false,
   }
 };
 
@@ -214,8 +226,10 @@ export class MarketRegimeManager {
         (crossTokenCorrelation > 0.55 && pctSpikes > 0.20)
       ) {
         proposedRegime = 'MANIPULATION_CHOP';
-      } else if (meanM > 0.4 && volumeTrend > 0 && walletOverlapRatio < 0.15 && lateFpr < 25 && pctSpikes <= 0.20) {
+      } else if (meanM > 0.4 && volumeTrend > 0 && walletOverlapRatio < 0.15 && lateFpr < 20 && pctSpikes <= 0.15) {
         proposedRegime = 'BULL';
+      } else if (meanM > 0.25 && volumeTrend >= 0 && walletOverlapRatio < 0.20 && lateFpr < 30 && pctSpikes <= 0.20) {
+        proposedRegime = 'NORMAL';
       }
 
       logger.info(

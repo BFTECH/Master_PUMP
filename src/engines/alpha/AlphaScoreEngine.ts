@@ -390,7 +390,25 @@ export class AlphaScoreEngine {
       const HRC_norm = Math.max(0, Math.min(1.0, 1.0 / (1.0 + Math.exp(-(HRC - 0.97) * 25.0))));
 
       // 3. Volume Exhaustion Index (VEI)
-      const VEI = Math.max(0, Math.min(1.0, (buyVolSol - sellVolSol) / (totalVol + 1.0)));
+      const VEI_raw = Math.max(0, Math.min(1.0, (buyVolSol - sellVolSol) / (totalVol + 1.0)));
+      
+      let HHI = 0.0;
+      if (recentTrades.length > 0) {
+        const walletVols = new Map<string, number>();
+        let totalVolInCycle = 0;
+        for (const t of recentTrades) {
+          walletVols.set(t.wallet, (walletVols.get(t.wallet) || 0) + t.amountSol);
+          totalVolInCycle += t.amountSol;
+        }
+        if (totalVolInCycle > 0) {
+          for (const vol of walletVols.values()) {
+            const share = vol / totalVolInCycle;
+            HHI += share * share;
+          }
+        }
+      }
+      const WalletDiversity = Math.max(0.0, Math.min(1.0, 1.0 - HHI));
+      const VEI = VEI_raw * WalletDiversity;
 
       // 4. Entropy-Weighted Whale Exit Signal (W)
       const TradeModel = require('../../models/Trade').default;
@@ -435,8 +453,26 @@ export class AlphaScoreEngine {
       const E = Math.max(0.0, Math.min(1.0, 1.0 - S + LS + W));
 
       // 7. Time To Peak (TTP)
-      const ttpRaw = 1.0 / (1.0 + Math.exp(-(3.0 * M + 2.0 * S - 4.0 * E)));
-      const TTP = 1.0 + 9.0 * ttpRaw;
+      let peakAlreadyPassed = false;
+      if (token.metrics && token.metrics.length >= 2) {
+        const prevMetric = token.metrics[token.metrics.length - 2];
+        const prevMScore = prevMetric.momentumScore || 0.0;
+        const prevEScore = prevMetric.exitPressure || 0.0;
+        const dM = M - prevMScore;
+        const dE = E - prevEScore;
+        
+        if (dM < 0 && dE > 0) {
+          peakAlreadyPassed = true;
+        }
+      }
+      
+      let TTP = 0.0;
+      if (peakAlreadyPassed) {
+        TTP = 1.0;
+      } else {
+        const ttpRaw = 1.0 / (1.0 + Math.exp(-(3.0 * M + 2.0 * S - 4.0 * E)));
+        TTP = 1.0 + 9.0 * ttpRaw;
+      }
 
       // ───────────────────────────────────────────────────────────────────────
       // Memoria de Estado y Cálculo de Velocidades de Primer Orden
@@ -535,13 +571,31 @@ export class AlphaScoreEngine {
           }
         }
 
+        let didExit = false;
         if (E > 0.75) {
           logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) hard exited due to Exit Pressure (E: ${E.toFixed(2)} > 0.75). Marking as dead.`);
           token.status = 'dead';
           PollingScheduler.cancelReanalysis(mint);
+          didExit = true;
         } else if (E > 0.60 && dE_dt > 0) {
           logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) soft exited/downgraded due to Exit Pressure and positive change rate (E: ${E.toFixed(2)} > 0.60, dE/dt: ${dE_dt.toFixed(4)}). Downgrading to promising.`);
           token.status = 'promising';
+          didExit = true;
+        }
+
+        if (didExit) {
+          try {
+            const AlertModel = require('../../models/Alert').default;
+            const alert = await AlertModel.findOne({ tokenMint: mint, alertType: 'high_conviction' }).sort({ createdAt: -1 });
+            if (alert && alert.marketcapAtAlert && alert.exitRoi === undefined) {
+              const currentExitRoi = ((token.marketcap - alert.marketcapAtAlert) / alert.marketcapAtAlert) * 100;
+              alert.exitRoi = currentExitRoi;
+              await alert.save();
+              logger.info(`[STATE_TRANSITION] Saved exitRoi for ${token.symbol} (${mint}) at ${currentExitRoi.toFixed(2)}%`);
+            }
+          } catch (exitErr: any) {
+            logger.error(`[STATE_TRANSITION] Error saving exitRoi: ${exitErr.message}`);
+          }
         }
       }
 
@@ -642,6 +696,7 @@ export class AlphaScoreEngine {
             marketcapAtAlert: token.marketcap || 0,
             telegramSent: false,
             createdAt: new Date(),
+            ttpEstimated: TTP,
           });
           await alertDoc.save();
 
