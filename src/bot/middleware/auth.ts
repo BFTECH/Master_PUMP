@@ -14,6 +14,7 @@ export const authMiddleware: MiddlewareFn<Context> = async (ctx, next) => {
   const isHardcodedAdmin = config.adminIds.includes(userId);
 
   if (!isHardcodedAdmin) {
+    logger.warn(`[AUTH_FAILED] User ${userId} (${ctx.from.username || 'no_username'}) is not in hardcoded admin list: ${config.adminIds.join(',')}`);
     if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
       await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true });
       return;
@@ -46,6 +47,7 @@ export const authMiddleware: MiddlewareFn<Context> = async (ctx, next) => {
   }
 
   if (!isAuthorized) {
+    logger.warn(`[AUTH_FAILED] User ${userId} (${ctx.from.username || 'no_username'}) is admin but failed group check for group: ${logGroupId}`);
     if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
       await ctx.answerCbQuery('⏳ Aún no has sido aprobado en el grupo o no te has unido.', { show_alert: true });
       return;
