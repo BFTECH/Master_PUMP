@@ -202,7 +202,7 @@ export class MetricsCollector {
       const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
       
       const tokens = await Token.find({
-        lastUpdatedAt: { $gte: cutoff }
+        firstSeenAt: { $gte: cutoff }
       }, { alphaScore: 1 }).lean();
 
       const totalEvaluated = tokens.length;
