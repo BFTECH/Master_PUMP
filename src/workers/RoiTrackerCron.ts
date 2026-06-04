@@ -207,6 +207,7 @@ export class RoiTrackerCron {
           if (alert.exitRoi !== undefined) {
             alert.efficiencyGain = alert.exitRoi > r24h ? (alert.exitRoi - r24h) : 0.0;
           }
+          await this.backfillExecutionTrade(alert._id, r24h, alert.exitRoi);
           changed = true;
         }
 
@@ -243,6 +244,7 @@ export class RoiTrackerCron {
             if (alert.exitRoi !== undefined) {
               alert.efficiencyGain = alert.exitRoi > r24h ? (alert.exitRoi - r24h) : 0.0;
             }
+            await this.backfillExecutionTrade(alert._id, r24h, alert.exitRoi);
           }
 
           await alert.save();
@@ -250,6 +252,38 @@ export class RoiTrackerCron {
       } catch (err: any) {
         logger.warn(`[ROI_TRACKER] Failed to update ROI for ${alert.tokenMint}: ${err.message}`);
       }
+    }
+  }
+
+  private async backfillExecutionTrade(alertId: any, r24h: number, exitRoi?: number) {
+    try {
+      const ExecutionTrade = require('../models/ExecutionTrade').default;
+      const executionTrade = await ExecutionTrade.findOne({ alertId });
+      if (executionTrade) {
+        const finalRoi = r24h;
+        executionTrade.theoreticalExitMc = executionTrade.theoreticalEntryMc * (1.0 + finalRoi / 100.0);
+        executionTrade.theoreticalPnL = finalRoi;
+        
+        const realizedPnL = executionTrade.realizedPnL || 0.0;
+        let eer = 1.0;
+        if (finalRoi > 0) {
+          eer = realizedPnL / finalRoi;
+        } else if (finalRoi < 0) {
+          if (realizedPnL >= 0) {
+            eer = 1.5 + (realizedPnL / 100.0);
+          } else {
+            eer = finalRoi / realizedPnL;
+          }
+        }
+        executionTrade.eer = eer;
+        
+        const eg = exitRoi !== undefined && exitRoi > finalRoi ? (exitRoi - finalRoi) : 0.0;
+        const avoidedDrawdownFactor = Math.max(0, eg / 100.0);
+        executionTrade.raEer = eer * (1.0 + avoidedDrawdownFactor);
+        await executionTrade.save();
+      }
+    } catch (err: any) {
+      logger.error(`[ROI_TRACKER] Error backfilling execution trade EER: ${err.message}`);
     }
   }
 }

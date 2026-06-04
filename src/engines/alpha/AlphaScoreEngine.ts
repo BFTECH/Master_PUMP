@@ -622,6 +622,13 @@ export class AlphaScoreEngine {
 
       await token.save();
 
+      try {
+        const { ExecutionEngine } = await import('./ExecutionEngine');
+        await ExecutionEngine.updateTrade(token, M, S, E, regimeParams.regime);
+      } catch (execErr: any) {
+        logger.error(`[ALPHA_SCORE_ENGINE] Error updating execution trade: ${execErr.message}`);
+      }
+
       logger.info(
         `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V5.0 calculated. ` +
         `Score: ${finalScore} (M=${M.toFixed(3)}, C=${C.toFixed(3)}, S=${S.toFixed(3)}, E=${E.toFixed(3)}, TTP=${TTP.toFixed(2)}, dα/dt=${dAlpha_dt.toFixed(3)})`
@@ -700,6 +707,13 @@ export class AlphaScoreEngine {
             ttpEstimated: TTP,
           });
           await alertDoc.save();
+
+          try {
+            const { ExecutionEngine } = await import('./ExecutionEngine');
+            await ExecutionEngine.openTrade(alertDoc, token, M, S, E, regimeParams.regime);
+          } catch (execErr: any) {
+            logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
+          }
 
           // Enqueue job to alert worker
           await alertsQueue.add('send-telegram-alert', {

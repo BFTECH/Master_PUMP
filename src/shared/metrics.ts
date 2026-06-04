@@ -294,6 +294,37 @@ export class MetricsCollector {
       }
 
       const omr = (totalMissWeight / (totalPumpedTokens + 0.001)) * 100;
+
+      // Execution Trade Metrics
+      const ExecutionTrade = require('../models/ExecutionTrade').default;
+      const executionTrades = await ExecutionTrade.find({
+        createdAt: { $gte: twentyFourHoursAgo }
+      }).lean();
+
+      let totalExecPnL = 0;
+      let countExecPnL = 0;
+      let totalEer = 0;
+      let countEer = 0;
+      let totalRaEer = 0;
+      let countRaEer = 0;
+
+      for (const t of executionTrades) {
+        if (t.realizedPnL !== undefined) {
+          totalExecPnL += t.realizedPnL;
+          countExecPnL++;
+        }
+        if (t.eer !== undefined) {
+          totalEer += t.eer;
+          countEer++;
+        }
+        if (t.raEer !== undefined) {
+          totalRaEer += t.raEer;
+          countRaEer++;
+        }
+      }
+
+      const activeTrades = await ExecutionTrade.find({ status: 'active' }).lean();
+      const totalExposure = activeTrades.reduce((sum: number, t: any) => sum + (t.allocatedSol || 0.0), 0.0);
       
       return { 
         earlyFpr, 
@@ -306,11 +337,15 @@ export class MetricsCollector {
         hcSurvivalRate,
         avgRealizedPnL,
         avgEg,
-        omr
+        omr,
+        avgExecPnL: countExecPnL > 0 ? totalExecPnL / countExecPnL : 0.0,
+        avgEer: countEer > 0 ? totalEer / countEer : 1.0,
+        avgRaEer: countRaEer > 0 ? totalRaEer / countRaEer : 1.0,
+        totalExposure
       };
     } catch (err: any) {
       logger.error('[METRICS] Error computing realized metrics:', err.message);
-      return { earlyFpr: 0, lateFpr: 0, emcr: 0, pEarly: 0, pLate: 0, fEarly: 0, fLate: 0, hcSurvivalRate: 100, avgRealizedPnL: 0, avgEg: 0, omr: 0 };
+      return { earlyFpr: 0, lateFpr: 0, emcr: 0, pEarly: 0, pLate: 0, fEarly: 0, fLate: 0, hcSurvivalRate: 100, avgRealizedPnL: 0, avgEg: 0, omr: 0, avgExecPnL: 0, avgEer: 1, avgRaEer: 1, totalExposure: 0 };
     }
   }
 
@@ -354,7 +389,11 @@ export class MetricsCollector {
       hcSurvivalRate,
       avgRealizedPnL,
       avgEg,
-      omr
+      omr,
+      avgExecPnL,
+      avgEer,
+      avgRaEer,
+      totalExposure
     } = await this.computeRealizedMetrics();
 
     // Fetch active regime and calculate rFPR
@@ -411,6 +450,10 @@ export class MetricsCollector {
       avgRealizedPnL: avgRealizedPnL.toFixed(1) + '%',
       avgEg: avgEg.toFixed(1) + '%',
       omr: omr.toFixed(1) + '%',
+      avgExecPnL: avgExecPnL.toFixed(1) + '%',
+      avgEer: avgEer.toFixed(2),
+      avgRaEer: avgRaEer.toFixed(2),
+      totalExposure: totalExposure.toFixed(2) + ' SOL',
       progressionsEarlyTotal: pEarly,
       progressionsLateTotal: pLate,
       falseProgressionsEarly: fEarly,
@@ -475,7 +518,11 @@ export class MetricsCollector {
       hcSurvivalRate,
       avgRealizedPnL,
       avgEg,
-      omr
+      omr,
+      avgExecPnL,
+      avgEer,
+      avgRaEer,
+      totalExposure
     } = await this.computeRealizedMetrics();
 
     // Fetch active regime and calculate rFPR
@@ -545,6 +592,10 @@ export class MetricsCollector {
       avgRealizedPnL,
       avgEg,
       omr,
+      avgExecPnL,
+      avgEer,
+      avgRaEer,
+      totalExposure,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
         alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),
