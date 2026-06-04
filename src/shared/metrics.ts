@@ -173,6 +173,22 @@ export class MetricsCollector {
     const earlyFpr = pEarly > 0 ? (fEarly / pEarly) * 100 : 0;
     const lateFpr = pLate > 0 ? (fLate / pLate) * 100 : 0;
 
+    // Fetch active regime and calculate rFPR
+    const regimeRaw = await redis.get('pulse:macro:regime').catch(() => null);
+    let regimeName = 'CHOP';
+    let regimePenalty = 1.0;
+    if (regimeRaw) {
+      try {
+        const parsed = JSON.parse(regimeRaw);
+        regimeName = parsed.regime || 'CHOP';
+        if (regimeName === 'BULL') regimePenalty = 1.25;
+        else if (regimeName === 'MANIPULATION') regimePenalty = 0.75;
+      } catch {}
+    }
+
+    const earlyRFpr = earlyFpr * regimePenalty;
+    const lateRFpr = lateFpr * regimePenalty;
+
     const Token = require('../models/Token').default;
     const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
       Token.countDocuments({ status: 'candidate' }),
@@ -201,8 +217,11 @@ export class MetricsCollector {
       rpcAvoidedDedup: parseInt(rpcAvoidedDedup || '0', 10),
       rpcAvoidedSigCheck: parseInt(rpcAvoidedSigCheck || '0', 10),
       tokensDeadEarly: parseInt(tokensDeadEarly || '0', 10),
+      regime: regimeName,
       earlyFpr: earlyFpr.toFixed(1) + '%',
       lateFpr: lateFpr.toFixed(1) + '%',
+      earlyRFpr: earlyRFpr.toFixed(1) + '%',
+      lateRFpr: lateRFpr.toFixed(1) + '%',
       progressionsEarlyTotal: pEarly,
       progressionsLateTotal: pLate,
       falseProgressionsEarly: fEarly,
@@ -269,6 +288,22 @@ export class MetricsCollector {
     const earlyFpr = pEarly > 0 ? (fEarly / pEarly) * 100 : 0;
     const lateFpr = pLate > 0 ? (fLate / pLate) * 100 : 0;
 
+    // Fetch active regime and calculate rFPR
+    const regimeRaw = await redis.get('pulse:macro:regime').catch(() => null);
+    let regimeName = 'CHOP';
+    let regimePenalty = 1.0;
+    if (regimeRaw) {
+      try {
+        const parsed = JSON.parse(regimeRaw);
+        regimeName = parsed.regime || 'CHOP';
+        if (regimeName === 'BULL') regimePenalty = 1.25;
+        else if (regimeName === 'MANIPULATION') regimePenalty = 0.75;
+      } catch {}
+    }
+
+    const earlyRFpr = earlyFpr * regimePenalty;
+    const lateRFpr = lateFpr * regimePenalty;
+
     const Token = require('../models/Token').default;
     const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
       Token.countDocuments({ status: 'candidate' }),
@@ -311,6 +346,9 @@ export class MetricsCollector {
       falseProgressionsLate: fLate,
       earlyFpr,
       lateFpr,
+      regime: regimeName,
+      earlyRFpr,
+      lateRFpr,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
         alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),

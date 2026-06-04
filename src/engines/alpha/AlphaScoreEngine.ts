@@ -10,6 +10,7 @@ import { RugDetectors } from '../risk/RugDetectors';
 import { PollingScheduler } from '../pollingScheduler/PollingScheduler';
 import { MetricsCollector } from '../../shared/metrics';
 import { EntropyLayer } from './EntropyLayer';
+import { MarketRegimeManager } from './MarketRegimeManager';
 
 export class AlphaScoreEngine {
   /**
@@ -361,8 +362,18 @@ export class AlphaScoreEngine {
 
       const C = Math.max(0, Math.min(1.0, 1.0 - (R_noise + R_manipulation + R_instability)));
 
-      // Non-linear logistic gate for conviction probability
-      const P_conviction = 1.0 / (1.0 + Math.exp(-(2.2 * M + 1.8 * C + 3.5 * M * C - 2.0)));
+      // ── V5.0 Market Regime Layer Modulation ────────────────────────────────
+      const regimeParams = await MarketRegimeManager.getActiveParameters();
+      const C_prime = Math.max(0, Math.min(1.0, C * regimeParams.regimeMultiplier));
+
+      // Non-linear logistic gate with dynamic weights and bias
+      const P_conviction = 1.0 / (1.0 + Math.exp(-(
+        regimeParams.alpha * M + 
+        regimeParams.beta * C_prime + 
+        regimeParams.gamma * M * C_prime - 
+        2.0 + 
+        regimeParams.lambda_R
+      )));
       const finalScore = Math.round(P_conviction * 100);
 
       // ───────────────────────────────────────────────────────────────────────
@@ -403,8 +414,8 @@ export class AlphaScoreEngine {
 
       // 1. Dead Early Rule (only for candidate, requires 2 cycles)
       if (token.status === 'candidate' && (token.screeningCycles || 0) >= 2) {
-        if (C < 0.25 && M < 0.3) {
-          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) marked as dead_early (Cycles: ${token.screeningCycles}, M: ${M.toFixed(2)}, C: ${C.toFixed(2)})`);
+        if (C_prime < 0.25 && M < 0.3) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) marked as dead_early (Cycles: ${token.screeningCycles}, M: ${M.toFixed(2)}, C': ${C_prime.toFixed(2)})`);
           token.status = 'dead_early';
           await MetricsCollector.incrementTokensDeadEarly();
         }
@@ -412,8 +423,8 @@ export class AlphaScoreEngine {
 
       // 2. Transition from Candidate -> Promising (Fase 2)
       if (token.status === 'candidate') {
-        if (P_conviction > 0.55 && P_prev > 0.5 && C > 0.4) {
-          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted candidate -> promising (P: ${P_conviction.toFixed(2)}, P_prev: ${P_prev.toFixed(2)}, C: ${C.toFixed(2)})`);
+        if (P_conviction > regimeParams.thresholdPromising && P_prev > 0.5 && C_prime > 0.4) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted candidate -> promising (P: ${P_conviction.toFixed(2)}, P_prev: ${P_prev.toFixed(2)}, C': ${C_prime.toFixed(2)})`);
           token.status = 'promising';
           await MetricsCollector.incrementProgressionsEarlyTotal();
         }
@@ -421,8 +432,8 @@ export class AlphaScoreEngine {
 
       // 3. Transition to High Conviction Candidate (Fase 3)
       if (token.status === 'promising') {
-        if (P_conviction > 0.75 && M > 0.7 && C > 0.6 && (M - prevM > 0)) {
-          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted promising -> high_conviction_candidate (P: ${P_conviction.toFixed(2)}, M: ${M.toFixed(2)}, C: ${C.toFixed(2)}, M_slope: ${(M - prevM).toFixed(2)})`);
+        if (P_conviction > regimeParams.thresholdHighConviction && M > 0.7 && C_prime > 0.6 && (M - prevM > 0)) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted promising -> high_conviction_candidate (P: ${P_conviction.toFixed(2)}, M: ${M.toFixed(2)}, C': ${C_prime.toFixed(2)}, M_slope: ${(M - prevM).toFixed(2)})`);
           token.status = 'high_conviction_candidate';
           await MetricsCollector.incrementProgressionsLateTotal();
         }
@@ -443,7 +454,7 @@ export class AlphaScoreEngine {
       token.alphaVelocity = dAlpha_dt;
       token.alphaScore = finalScore;
       token.momentumScore = M;
-      token.confidenceScore = C;
+      token.confidenceScore = C_prime;
       
       // Update the current metrics snapshot if one exists
       if (token.metrics && token.metrics.length > 0) {
