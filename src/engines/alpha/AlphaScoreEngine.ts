@@ -366,7 +366,7 @@ export class AlphaScoreEngine {
       const regimeParams = await MarketRegimeManager.getActiveParameters();
       const C_prime = Math.max(0, Math.min(1.0, C * regimeParams.regimeMultiplier));
 
-      // Non-linear logistic gate with dynamic weights and bias
+      // Non-linear logistic gate with dynamic weights and bias (Layer 1: Decision Score)
       const P_conviction = 1.0 / (1.0 + Math.exp(-(
         regimeParams.alpha * M + 
         regimeParams.beta * C_prime + 
@@ -375,6 +375,69 @@ export class AlphaScoreEngine {
         regimeParams.lambda_R
       )));
       const finalScore = Math.round(P_conviction * 100);
+
+      // ── Layer 2: Sustainability & Exit Prediction Engine (SEPE) ────────────
+      // 1. Momentum Decay Model (MDM)
+      const deltaM = M - prevM;
+      const D_norm = Math.max(0, -deltaM / (prevM + 0.01));
+
+      // 2. Holder Retention Curve (HRC)
+      let prevHolders = token.holders || 1;
+      if (token.metrics && token.metrics.length >= 2) {
+        prevHolders = token.metrics[token.metrics.length - 2].holders || 1;
+      }
+      const HRC = token.holders / prevHolders;
+      const HRC_norm = Math.max(0, Math.min(1.0, 1.0 / (1.0 + Math.exp(-(HRC - 0.97) * 25.0))));
+
+      // 3. Volume Exhaustion Index (VEI)
+      const sellVolSol = totalVol - buyVolSol;
+      const VEI = Math.max(0, Math.min(1.0, (buyVolSol - sellVolSol) / (totalVol + 1.0)));
+
+      // 4. Entropy-Weighted Whale Exit Signal (W)
+      const TradeModel = require('../../models/Trade').default;
+      const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
+      const recentTradesList = await TradeModel.find({ mint, timestamp: { $gte: tenMinsAgo } }).lean();
+      
+      let W = 0.0;
+      if (recentTradesList.length > 0) {
+        const walletVolumes = new Map<string, { buy: number; sell: number }>();
+        let totalTradeVol = 0;
+        for (const t of recentTradesList) {
+          const v = walletVolumes.get(t.wallet) || { buy: 0, sell: 0 };
+          if (t.side === 'buy') v.buy += t.amountSol;
+          else v.sell += t.amountSol;
+          totalTradeVol += t.amountSol;
+          walletVolumes.set(t.wallet, v);
+        }
+        
+        let weightedSellSum = 0;
+        let totalWeight = 0;
+        for (const [wallet, v] of walletVolumes.entries()) {
+          const walletTotal = v.buy + v.sell;
+          if (walletTotal > 0) {
+            const sellRatio = v.sell / walletTotal;
+            const weight = walletTotal / (totalTradeVol + 0.001);
+            weightedSellSum += sellRatio * weight;
+            totalWeight += weight;
+          }
+        }
+        W = totalWeight > 0 ? (weightedSellSum / totalWeight) : 0.0;
+      }
+
+      // 5. Sustainability Score (S)
+      const S = Math.max(0, Math.min(1.0, 0.35 * HRC_norm + 0.35 * VEI + 0.30 * (1.0 - D_norm)));
+
+      // 6. Exit Pressure (E)
+      let prevVolume = totalVol;
+      if (token.metrics && token.metrics.length >= 2) {
+        prevVolume = token.metrics[token.metrics.length - 2].volume || 0.0;
+      }
+      const LS = prevVolume > 0 ? Math.min(1.0, Math.abs(totalVol - prevVolume) / prevVolume) : 0.0;
+      const E = Math.max(0.0, Math.min(1.0, 1.0 - S + LS + W));
+
+      // 7. Time To Peak (TTP)
+      const ttpRaw = 1.0 / (1.0 + Math.exp(-(3.0 * M + 2.0 * S - 4.0 * E)));
+      const TTP = 1.0 + 9.0 * ttpRaw;
 
       // ───────────────────────────────────────────────────────────────────────
       // Memoria de Estado y Cálculo de Velocidades de Primer Orden
@@ -432,20 +495,54 @@ export class AlphaScoreEngine {
 
       // 3. Transition to High Conviction Candidate (Fase 3)
       if (token.status === 'promising') {
-        if (P_conviction > regimeParams.thresholdHighConviction && M > 0.7 && C_prime > 0.6 && (M - prevM > 0)) {
-          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted promising -> high_conviction_candidate (P: ${P_conviction.toFixed(2)}, M: ${M.toFixed(2)}, C': ${C_prime.toFixed(2)}, M_slope: ${(M - prevM).toFixed(2)})`);
+        if (P_conviction > regimeParams.thresholdHighConviction && S > 0.65 && E < 0.4 && M > 0.7 && C_prime > 0.6 && (M - prevM > 0)) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted promising -> high_conviction_candidate (P: ${P_conviction.toFixed(2)}, M: ${M.toFixed(2)}, C': ${C_prime.toFixed(2)}, S: ${S.toFixed(2)}, E: ${E.toFixed(2)})`);
           token.status = 'high_conviction_candidate';
           await MetricsCollector.incrementProgressionsLateTotal();
         }
       }
 
-      // 4. Promising timeout rule (Fase 2 timeout: 30 mins)
+      // 4. Promising timeout and invalidation rules
       if (token.status === 'promising') {
+        // Promising timeout rule (Fase 2 timeout: 30 mins)
         const ageMs = Date.now() - token.firstSeenAt.getTime();
         if (ageMs > 30 * 60 * 1000) {
           logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) failed to improve in 30 mins. Marking as dead.`);
           token.status = 'dead';
           await MetricsCollector.incrementFalseProgressionsEarly();
+        } else if (token.metrics && token.metrics.length >= 3) {
+          // PROMISING invalidation: S drops 2 cycles consecutively
+          const m_t1 = token.metrics[token.metrics.length - 2];
+          const m_t2 = token.metrics[token.metrics.length - 3];
+          const s_t1 = m_t1.sustainabilityScore !== undefined ? m_t1.sustainabilityScore : 1.0;
+          const s_t2 = m_t2.sustainabilityScore !== undefined ? m_t2.sustainabilityScore : 1.0;
+          
+          if (S < s_t1 && s_t1 < s_t2) {
+            logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) demoted promising -> candidate due to consecutive Sustainability decay (S: ${S.toFixed(2)} < ${s_t1.toFixed(2)} < ${s_t2.toFixed(2)})`);
+            token.status = 'candidate';
+          }
+        }
+      }
+
+      // 5. High Conviction Exit Hysteresis System
+      if (token.status === 'high_conviction_candidate') {
+        let dE_dt = 0;
+        if (token.metrics && token.metrics.length >= 2) {
+          const prevMetric = token.metrics[token.metrics.length - 2];
+          const prevE = prevMetric.exitPressure !== undefined ? prevMetric.exitPressure : 0.0;
+          const timeDiffSec = (Date.now() - prevMetric.timestamp.getTime()) / 1000;
+          if (timeDiffSec > 0) {
+            dE_dt = (E - prevE) / timeDiffSec;
+          }
+        }
+
+        if (E > 0.75) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) hard exited due to Exit Pressure (E: ${E.toFixed(2)} > 0.75). Marking as dead.`);
+          token.status = 'dead';
+          PollingScheduler.cancelReanalysis(mint);
+        } else if (E > 0.60 && dE_dt > 0) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) soft exited/downgraded due to Exit Pressure and positive change rate (E: ${E.toFixed(2)} > 0.60, dE/dt: ${dE_dt.toFixed(4)}). Downgrading to promising.`);
+          token.status = 'promising';
         }
       }
 
@@ -455,19 +552,25 @@ export class AlphaScoreEngine {
       token.alphaScore = finalScore;
       token.momentumScore = M;
       token.confidenceScore = C_prime;
+      token.sustainabilityScore = S;
+      token.exitPressure = E;
+      token.timeToPeak = TTP;
+      token.decayRate = deltaM;
       
       // Update the current metrics snapshot if one exists
       if (token.metrics && token.metrics.length > 0) {
         const lastIndex = token.metrics.length - 1;
         token.metrics[lastIndex].alphaScore = finalScore;
         token.metrics[lastIndex].riskScore = rugScore;
+        token.metrics[lastIndex].sustainabilityScore = S;
+        token.metrics[lastIndex].exitPressure = E;
       }
 
       await token.save();
 
       logger.info(
-        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V4.5 calculated. ` +
-        `Score: ${finalScore} (M=${M.toFixed(3)}, C=${C.toFixed(3)}, P_conv=${P_conviction.toFixed(3)}, prevM=${prevM.toFixed(3)}, SM=${smartMoneyCount}, dα/dt=${dAlpha_dt.toFixed(3)})`
+        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V5.0 calculated. ` +
+        `Score: ${finalScore} (M=${M.toFixed(3)}, C=${C.toFixed(3)}, S=${S.toFixed(3)}, E=${E.toFixed(3)}, TTP=${TTP.toFixed(2)}, dα/dt=${dAlpha_dt.toFixed(3)})`
       );
 
       // Update reanalysis interval based on new score

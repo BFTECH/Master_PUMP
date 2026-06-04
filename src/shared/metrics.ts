@@ -131,6 +131,94 @@ export class MetricsCollector {
     }
   }
 
+  private static async computeRealizedMetrics() {
+    try {
+      const Alert = require('../models/Alert').default;
+      const Token = require('../models/Token').default;
+      
+      const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const recentAlerts = await Alert.find({
+        createdAt: { $gte: twentyFourHoursAgo },
+        alertType: { $in: ['early_alpha', 'high_conviction'] }
+      }).lean();
+      
+      const mints = recentAlerts.map((a: any) => a.tokenMint);
+      const tokens = await Token.find({ mint: { $in: mints } }, { mint: 1, status: 1 }).lean();
+      const tokenStatusMap = new Map(tokens.map((t: any) => [t.mint, t.status]));
+      
+      let earlyFailureWeightSum = 0;
+      let earlyMaxWeightSum = 0;
+      let lateFailureWeightSum = 0;
+      let lateMaxWeightSum = 0;
+      
+      let earlyFailures = 0;
+      let lateFailures = 0;
+      let earlyTotal = 0;
+      let lateTotal = 0;
+      
+      let totalEmcr = 0;
+      let countEmcr = 0;
+      
+      for (const alert of recentAlerts) {
+        const status = tokenStatusMap.get(alert.tokenMint);
+        const r1h = alert.roiSnapshots?.roi1h;
+        const r6h = alert.roiSnapshots?.roi6h;
+        const r24h = alert.roiSnapshots?.roi24h;
+        
+        let latestRoi = 0;
+        if (r24h !== undefined) latestRoi = r24h;
+        else if (r6h !== undefined) latestRoi = r6h;
+        else if (r1h !== undefined) latestRoi = r1h;
+        
+        const hasFailed = (status === 'dead' || status === 'dead_early' || status === 'rugged' || latestRoi < 0);
+        
+        if (alert.alertType === 'early_alpha') {
+          earlyTotal++;
+          earlyMaxWeightSum += 1.5;
+          if (hasFailed) {
+            earlyFailures++;
+            if (r1h !== undefined && r1h < 0) earlyFailureWeightSum += 1.5;
+            else if (r6h !== undefined && r6h < 0) earlyFailureWeightSum += 1.0;
+            else if (r24h !== undefined && r24h < 0) earlyFailureWeightSum += 0.5;
+            else earlyFailureWeightSum += 1.5;
+          }
+        } else if (alert.alertType === 'high_conviction') {
+          lateTotal++;
+          lateMaxWeightSum += 2.0;
+          if (hasFailed) {
+            lateFailures++;
+            if (r1h !== undefined && r1h < 0) lateFailureWeightSum += 2.0;
+            else if (r6h !== undefined && r6h < 0) lateFailureWeightSum += 1.5;
+            else if (r24h !== undefined && r24h < 0) lateFailureWeightSum += 1.0;
+            else lateFailureWeightSum += 2.0;
+          }
+        }
+        
+        if (alert.expectedMoveCaptureRatio !== undefined) {
+          totalEmcr += alert.expectedMoveCaptureRatio;
+          countEmcr++;
+        }
+      }
+      
+      const earlyFpr = earlyMaxWeightSum > 0 ? (earlyFailureWeightSum / earlyMaxWeightSum) * 100 : 0;
+      const lateFpr = lateMaxWeightSum > 0 ? (lateFailureWeightSum / lateMaxWeightSum) * 100 : 0;
+      const emcr = countEmcr > 0 ? (totalEmcr / countEmcr) * 100 : 0.0;
+      
+      return { 
+        earlyFpr, 
+        lateFpr, 
+        emcr, 
+        pEarly: earlyTotal, 
+        pLate: lateTotal, 
+        fEarly: earlyFailures, 
+        fLate: lateFailures 
+      };
+    } catch (err: any) {
+      logger.error('[METRICS] Error computing realized metrics:', err.message);
+      return { earlyFpr: 0, lateFpr: 0, emcr: 0, pEarly: 0, pLate: 0, fEarly: 0, fLate: 0 };
+    }
+  }
+
   private static async report() {
     const redis = QueueManager.getRedisConnection();
     const latenciesRaw = await redis.lrange('pulse:metrics:latencies', 0, 99).catch(() => []);
@@ -159,19 +247,8 @@ export class MetricsCollector {
     const rpcAvoidedSigCheck = await redis.get('pulse:metrics:rpc_avoided_sig_check').catch(() => '0');
     const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
 
-    // Split FPR metrics
-    const progressionsEarlyTotal = await redis.get('pulse:metrics:progressions_early_total').catch(() => '0');
-    const progressionsLateTotal = await redis.get('pulse:metrics:progressions_late_total').catch(() => '0');
-    const falseProgressionsEarly = await redis.get('pulse:metrics:false_progressions_early').catch(() => '0');
-    const falseProgressionsLate = await redis.get('pulse:metrics:false_progressions_late').catch(() => '0');
-
-    const pEarly = parseInt(progressionsEarlyTotal || '0', 10);
-    const pLate = parseInt(progressionsLateTotal || '0', 10);
-    const fEarly = parseInt(falseProgressionsEarly || '0', 10);
-    const fLate = parseInt(falseProgressionsLate || '0', 10);
-
-    const earlyFpr = pEarly > 0 ? (fEarly / pEarly) * 100 : 0;
-    const lateFpr = pLate > 0 ? (fLate / pLate) * 100 : 0;
+    // Realized FPR & EMCR calculations
+    const { earlyFpr, lateFpr, emcr, pEarly, pLate, fEarly, fLate } = await this.computeRealizedMetrics();
 
     // Fetch active regime and calculate rFPR
     const regimeRaw = await redis.get('pulse:macro:regime').catch(() => null);
@@ -182,6 +259,7 @@ export class MetricsCollector {
         const parsed = JSON.parse(regimeRaw);
         regimeName = parsed.regime || 'CHOP';
         if (regimeName === 'BULL') regimePenalty = 1.25;
+        else if (regimeName === 'MANIPULATION_CHOP') regimePenalty = 0.85;
         else if (regimeName === 'MANIPULATION') regimePenalty = 0.75;
       } catch {}
     }
@@ -274,19 +352,8 @@ export class MetricsCollector {
     const rpcAvoidedSigCheck = await redis.get('pulse:metrics:rpc_avoided_sig_check').catch(() => '0');
     const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
 
-    // Split FPR metrics
-    const progressionsEarlyTotal = await redis.get('pulse:metrics:progressions_early_total').catch(() => '0');
-    const progressionsLateTotal = await redis.get('pulse:metrics:progressions_late_total').catch(() => '0');
-    const falseProgressionsEarly = await redis.get('pulse:metrics:false_progressions_early').catch(() => '0');
-    const falseProgressionsLate = await redis.get('pulse:metrics:false_progressions_late').catch(() => '0');
-
-    const pEarly = parseInt(progressionsEarlyTotal || '0', 10);
-    const pLate = parseInt(progressionsLateTotal || '0', 10);
-    const fEarly = parseInt(falseProgressionsEarly || '0', 10);
-    const fLate = parseInt(falseProgressionsLate || '0', 10);
-
-    const earlyFpr = pEarly > 0 ? (fEarly / pEarly) * 100 : 0;
-    const lateFpr = pLate > 0 ? (fLate / pLate) * 100 : 0;
+    // Realized FPR & EMCR calculations
+    const { earlyFpr, lateFpr, emcr, pEarly, pLate, fEarly, fLate } = await this.computeRealizedMetrics();
 
     // Fetch active regime and calculate rFPR
     const regimeRaw = await redis.get('pulse:macro:regime').catch(() => null);
@@ -297,6 +364,7 @@ export class MetricsCollector {
         const parsed = JSON.parse(regimeRaw);
         regimeName = parsed.regime || 'CHOP';
         if (regimeName === 'BULL') regimePenalty = 1.25;
+        else if (regimeName === 'MANIPULATION_CHOP') regimePenalty = 0.85;
         else if (regimeName === 'MANIPULATION') regimePenalty = 0.75;
       } catch {}
     }
@@ -349,6 +417,7 @@ export class MetricsCollector {
       regime: regimeName,
       earlyRFpr,
       lateRFpr,
+      emcr,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
         alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),

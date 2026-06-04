@@ -191,6 +191,24 @@ export class RoiTrackerCron {
         }
 
         if (changed) {
+          const r1h = alert.roiSnapshots.roi1h || 0;
+          const r6h = alert.roiSnapshots.roi6h || 0;
+          const r24h = alert.roiSnapshots.roi24h || 0;
+          const peak = Math.max(0, r1h, r6h, r24h);
+          
+          let actual = 0;
+          if (alert.roiSnapshots.roi24h !== undefined) {
+            actual = alert.roiSnapshots.roi24h;
+          } else if (alert.roiSnapshots.roi6h !== undefined) {
+            actual = alert.roiSnapshots.roi6h;
+          } else if (alert.roiSnapshots.roi1h !== undefined) {
+            actual = alert.roiSnapshots.roi1h;
+          }
+          
+          alert.peakRoi = peak;
+          alert.actualRoi = actual;
+          alert.expectedMoveCaptureRatio = peak > 0 ? actual / peak : 0.0;
+
           await alert.save();
         }
       } catch (err: any) {

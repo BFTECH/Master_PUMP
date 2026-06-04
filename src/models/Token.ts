@@ -10,6 +10,8 @@ export interface ITokenMetric {
   volume: number;
   alphaScore?: number; // State memory for dAlpha/dt computation
   riskScore?: number;  // State memory for dR/dt computation
+  sustainabilityScore?: number;
+  exitPressure?: number;
 }
 
 export interface IRiskBreakdown {
@@ -78,6 +80,10 @@ export interface IToken extends Document {
   screeningCycles?: number;
   momentumScore?: number;
   confidenceScore?: number;
+  sustainabilityScore?: number;
+  exitPressure?: number;
+  timeToPeak?: number;
+  decayRate?: number;
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -90,6 +96,8 @@ const TokenMetricSchema = new Schema<ITokenMetric>({
   volume: { type: Number, default: 0 },
   alphaScore: { type: Number },
   riskScore: { type: Number },
+  sustainabilityScore: { type: Number },
+  exitPressure: { type: Number },
 }, { _id: false });
 
 const TokenSchema = new Schema<IToken>({
@@ -138,6 +146,10 @@ const TokenSchema = new Schema<IToken>({
   regimeConfidence: { type: Number, default: 0 },
   marketScore: { type: Number, default: 0 },
   sniperScore: { type: Number, default: 0 },
+  sustainabilityScore: { type: Number, default: 0 },
+  exitPressure: { type: Number, default: 0 },
+  timeToPeak: { type: Number, default: 0 },
+  decayRate: { type: Number, default: 0 },
 });
 
 // TTL index to automatically purge dead or rugged tokens after 7 days

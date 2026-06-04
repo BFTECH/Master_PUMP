@@ -3,7 +3,7 @@ import Trade from '../../models/Trade';
 import { QueueManager } from '../../queue/QueueManager';
 import { logger } from '../../shared/logger';
 
-export type MarketRegime = 'BULL' | 'CHOP' | 'MANIPULATION';
+export type MarketRegime = 'BULL' | 'CHOP' | 'MANIPULATION' | 'MANIPULATION_CHOP';
 
 export interface RegimeParameters {
   regime: MarketRegime;
@@ -52,6 +52,18 @@ const paramsMap: Record<MarketRegime, RegimeParameters> = {
     lambda_R: -0.6,
     thresholdPromising: 0.70,
     thresholdHighConviction: 0.90,
+    deepFetchDisabled: true,
+    eventBumpIgnored: true,
+  },
+  MANIPULATION_CHOP: {
+    regime: 'MANIPULATION_CHOP',
+    regimeMultiplier: 0.70,
+    alpha: 0.8,
+    beta: 2.8,
+    gamma: 1.8,
+    lambda_R: -0.4,
+    thresholdPromising: 0.65,
+    thresholdHighConviction: 0.85,
     deepFetchDisabled: true,
     eventBumpIgnored: true,
   }
@@ -149,18 +161,60 @@ export class MarketRegimeManager {
       const walletOverlapRatio = totalUniqueWallets > 0 ? multiTokenWallets / totalUniqueWallets : 0;
       const newWalletRatio = totalUniqueWallets > 0 ? totalUniqueWallets / (recentTrades.length + 0.1) : 1.0;
 
-      // 6. Fetch late FPR metric from Redis
+      // 6. Compute Pearson cross-token volume correlation
+      let crossTokenCorrelation = 0;
+      try {
+        const validTokens = activeTokens.filter(t => t.metrics && t.metrics.length >= 5);
+        if (validTokens.length >= 2) {
+          const steps = 5;
+          const globalVolSeries = new Array(steps).fill(0);
+          for (let step = 0; step < steps; step++) {
+            for (const t of validTokens) {
+              const metricIndex = t.metrics.length - steps + step;
+              globalVolSeries[step] += t.metrics[metricIndex].volume || 0;
+            }
+          }
+          
+          let totalCorr = 0;
+          let countCorr = 0;
+          for (const t of validTokens) {
+            const tokenVolSeries = new Array(steps).fill(0);
+            for (let step = 0; step < steps; step++) {
+              const metricIndex = t.metrics.length - steps + step;
+              tokenVolSeries[step] = t.metrics[metricIndex].volume || 0;
+            }
+            
+            const r = this.pearsonCorrelation(tokenVolSeries, globalVolSeries);
+            if (!isNaN(r)) {
+              totalCorr += r;
+              countCorr++;
+            }
+          }
+          crossTokenCorrelation = countCorr > 0 ? (totalCorr / countCorr) : 0;
+        }
+      } catch (corrErr: any) {
+        logger.warn(`[REGIME_MANAGER] Error calculating crossTokenCorrelation: ${corrErr.message}`);
+      }
+
+      // 7. Fetch late FPR metric from Redis
       const progressionsLateTotal = await redis.get('pulse:metrics:progressions_late_total').catch(() => '0');
       const falseProgressionsLate = await redis.get('pulse:metrics:false_progressions_late').catch(() => '0');
       const pLate = parseInt(progressionsLateTotal || '0', 10);
       const fLate = parseInt(falseProgressionsLate || '0', 10);
       const lateFpr = pLate > 0 ? (fLate / pLate) * 100 : 0;
 
-      // 7. Regime classification logic
+      // 8. Regime classification logic
       let proposedRegime: MarketRegime = 'CHOP';
-      if (walletOverlapRatio > 0.3 || newWalletRatio > 0.8 || pctSpikes > 0.4) {
+      if (walletOverlapRatio > 0.35 || pctSpikes > 0.45 || (crossTokenCorrelation > 0.75 && pctSpikes > 0.30)) {
         proposedRegime = 'MANIPULATION';
-      } else if (meanM > 0.4 && volumeTrend > 0 && walletOverlapRatio < 0.15 && lateFpr < 25) {
+      } else if (
+        (walletOverlapRatio > 0.20 && walletOverlapRatio <= 0.35) || 
+        (pctSpikes > 0.25 && pctSpikes <= 0.45) || 
+        lateFpr > 35 || 
+        (crossTokenCorrelation > 0.55 && pctSpikes > 0.20)
+      ) {
+        proposedRegime = 'MANIPULATION_CHOP';
+      } else if (meanM > 0.4 && volumeTrend > 0 && walletOverlapRatio < 0.15 && lateFpr < 25 && pctSpikes <= 0.20) {
         proposedRegime = 'BULL';
       }
 
@@ -169,10 +223,10 @@ export class MarketRegimeManager {
         `meanM: ${meanM.toFixed(3)} | skewM: ${skewM.toFixed(3)} | kurtM: ${kurtM.toFixed(3)} | ` +
         `volumeTrend: ${volumeTrend.toFixed(2)} SOL | pctSpikes: ${(pctSpikes * 100).toFixed(0)}% | ` +
         `walletOverlap: ${(walletOverlapRatio * 100).toFixed(0)}% | newWalletRatio: ${newWalletRatio.toFixed(2)} | ` +
-        `lateFpr: ${lateFpr.toFixed(1)}%`
+        `crossTokenCorr: ${crossTokenCorrelation.toFixed(3)} | lateFpr: ${lateFpr.toFixed(1)}%`
       );
 
-      // 8. Hysteresis (consensus of 3 consecutive identical cycles)
+      // 9. Hysteresis (consensus of 3 consecutive identical cycles)
       await redis.lpush('pulse:macro:regime_history', proposedRegime);
       await redis.ltrim('pulse:macro:regime_history', 0, 2);
       const history = await redis.lrange('pulse:macro:regime_history', 0, 2);
@@ -211,5 +265,22 @@ export class MarketRegimeManager {
     } catch (err: any) {
       logger.error('[REGIME_MANAGER] Failed to set active regime in Redis:', err.message);
     }
+  }
+
+  private static pearsonCorrelation(x: number[], y: number[]): number {
+    const n = x.length;
+    let sumX = 0, sumY = 0, sumXY = 0;
+    let sumX2 = 0, sumY2 = 0;
+    for (let i = 0; i < n; i++) {
+      sumX += x[i];
+      sumY += y[i];
+      sumXY += x[i] * y[i];
+      sumX2 += x[i] * x[i];
+      sumY2 += y[i] * y[i];
+    }
+    const num = n * sumXY - sumX * sumY;
+    const den = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY));
+    if (den === 0) return 0;
+    return num / den;
   }
 }
