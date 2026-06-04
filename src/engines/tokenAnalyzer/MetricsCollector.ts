@@ -182,11 +182,11 @@ export class MetricsCollector {
       }
 
       if (shouldEnqueue) {
-        const existingJob = await riskAnalysisQueue.getJob(`risk-analysis:${mint}`);
+        const existingJob = await riskAnalysisQueue.getJob(`risk-analysis__${mint}`);
         if (!existingJob) {
-          await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis:${mint}`, removeOnComplete: true, removeOnFail: true });
+          await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis__${mint}`, removeOnComplete: true, removeOnFail: true });
         } else {
-          logger.debug(`[METRICS_COLLECTOR] Job risk-analysis:${mint} already exists in queue. Skipping duplicate enqueue.`);
+          logger.debug(`[METRICS_COLLECTOR] Job risk-analysis__${mint} already exists in queue. Skipping duplicate enqueue.`);
         }
       } else {
         logger.debug(`[METRICS_COLLECTOR] Risk analysis throttled for ${mint}`);

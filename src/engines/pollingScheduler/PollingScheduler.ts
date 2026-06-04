@@ -88,7 +88,7 @@ class PollingSchedulerService {
         }
 
         // Deduplication: check if active or waiting job already exists in BullMQ
-        const existingJob = await riskAnalysisQueue.getJob(`risk-analysis:${mint}`);
+        const existingJob = await riskAnalysisQueue.getJob(`risk-analysis__${mint}`);
         if (existingJob) {
           const { MetricsCollector } = await import('../../shared/metrics');
           await MetricsCollector.incrementRpcAvoidedDedup();
@@ -97,7 +97,7 @@ class PollingSchedulerService {
         }
 
         logger.debug(`[POLLING_SCHEDULER] Triggering scheduled reanalysis for token: ${mint}`);
-        await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis:${mint}`, removeOnComplete: true, removeOnFail: true });
+        await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis__${mint}`, removeOnComplete: true, removeOnFail: true });
       } catch (err: any) {
         logger.error(`[POLLING_SCHEDULER] Error during scheduled reanalysis for ${mint}:`, err.message);
       }
