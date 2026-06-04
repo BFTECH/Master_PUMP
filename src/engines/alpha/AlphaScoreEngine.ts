@@ -135,6 +135,7 @@ export class AlphaScoreEngine {
       // 🧭 Hybrid Regime Engine (R)
       // ───────────────────────────────────────────────────────────────────────
       const ageMs = Date.now() - token.firstSeenAt.getTime();
+      const nowTime = Date.now();
       let regimeConfidence = 0;
 
       if (token.status === 'high_conviction_candidate') {
@@ -142,7 +143,6 @@ export class AlphaScoreEngine {
 
         // Capa 1: Short-term Entropy with decay
         let entropyVal = 0;
-        const nowTime = Date.now();
         if (trades.length > 0) {
           let totalWeight = 0;
           const walletWeights: Record<string, number> = {};
