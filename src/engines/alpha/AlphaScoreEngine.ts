@@ -349,7 +349,6 @@ export class AlphaScoreEngine {
         Hgrowth = Math.max(0, Math.min(1.0, holderDelta / (prev.holders + 1)));
       }
 
-      const totalVol = buyVolSol + sellVolSol;
       const Bnetflow = Math.max(0, Math.min(1.0, totalVol > 0 ? buyVolSol / totalVol : 0.5));
       const Pacc = Math.max(0, Math.min(1.0, Math.tanh(0.3 * (token.momentum || 0))));
 
