@@ -11,6 +11,7 @@ import { closeAlertWorker } from './workers/alertWorker';
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
 import Token from '../models/Token';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
+import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
 
 async function startWorkers() {
   logger.info('Starting SolSwap Pulse AI Workers process...');
@@ -23,6 +24,9 @@ async function startWorkers() {
 
   // Start ROI tracking cron
   roiTrackerCron.start();
+
+  // P4: Start Smart Wallet auto-profiler cron
+  AutoProfiler.start();
 
   // Load recent active tokens and reschedule their reanalysis timers to survive process restarts
   try {
@@ -59,6 +63,7 @@ async function startWorkers() {
     }
 
     MetricsCollector.stopReporting();
+    AutoProfiler.stop();
     await QueueManager.closeAll();
     process.exit(0);
   };

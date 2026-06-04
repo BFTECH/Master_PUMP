@@ -158,8 +158,14 @@ export class MetricsCollector {
       // Single atomic save — eliminates race condition from previous double save()
       await token.save();
 
-      // 9. Enqueue to Risk analysis
-      await riskAnalysisQueue.add('risk-analysis', { mint });
+      // 9. Enqueue to Risk analysis (P3: throttle — max 1 job per token per 30s)
+      const riskThrottleKey = `pulse:risk:throttle:${mint}`;
+      const canEnqueueRisk = await redis.set(riskThrottleKey, '1', 'PX', 30000, 'NX');
+      if (canEnqueueRisk === 'OK') {
+        await riskAnalysisQueue.add('risk-analysis', { mint });
+      } else {
+        logger.debug(`[METRICS_COLLECTOR] Risk analysis throttled for ${mint}`);
+      }
 
       return {
         mint,

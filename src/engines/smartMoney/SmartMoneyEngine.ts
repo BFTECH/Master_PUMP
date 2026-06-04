@@ -65,8 +65,16 @@ export class SmartMoneyEngine {
       // 4. Run coordinated buy detection for this token
       await ClusterDetector.detectCoordinatedBuys(mint);
 
-      // 5. Enqueue token for risk analysis and scoring updates
-      await riskAnalysisQueue.add('risk-analysis', { mint });
+      // 5. Enqueue token for risk analysis and scoring updates (P3: throttle — max 1 per 30s)
+      const { QueueManager } = await import('../../queue/QueueManager');
+      const redis = QueueManager.getRedisConnection();
+      const riskThrottleKey = `pulse:risk:throttle:${mint}`;
+      const canEnqueueRisk = await redis.set(riskThrottleKey, '1', 'PX', 30000, 'NX');
+      if (canEnqueueRisk === 'OK') {
+        await riskAnalysisQueue.add('risk-analysis', { mint });
+      } else {
+        logger.debug(`[SMART_MONEY_ENGINE] Risk analysis throttled for ${mint}`);
+      }
 
     } catch (error: any) {
       logger.error(`[SMART_MONEY_ENGINE] Error handling trade from ${event.wallet}:`, error.message);

@@ -208,9 +208,20 @@ export class AlphaScoreEngine {
       const buyPressure = totalVol > 0 ? buyVolSol / totalVol : 0.5;
       const marketVelocity = 0.7 * buyVelocityNormalized + 0.3 * buyPressure;
 
-      const uniqueGrowth = Math.min(1.0, uniqueBuyers.length / 30);
+      // P2: Log-scale uniqueGrowth — require 80 unique buyers for full score (was 30 linear)
+      const uniqueGrowth = Math.min(1.0, Math.log(1 + uniqueBuyers.length) / Math.log(1 + 80));
 
-      const marketScore = Math.round(100 * (0.4 * marketVelocity + 0.3 * holderDistribution + 0.3 * uniqueGrowth));
+      // P4: Smart money signal — participant quality dimension
+      const smartMoneySignal = smartMoneyCount > 0
+        ? Math.min(1.0, smartMoneyCount / 5) * (walletQuality || 0.5)
+        : 0;
+
+      const marketScore = Math.round(100 * (
+        0.30 * marketVelocity +
+        0.25 * holderDistribution +
+        0.25 * uniqueGrowth +
+        0.20 * smartMoneySignal    // Quality-of-participants dimension
+      ));
       token.marketScore = marketScore;
 
       // ───────────────────────────────────────────────────────────────────────
@@ -251,7 +262,16 @@ export class AlphaScoreEngine {
       // ───────────────────────────────────────────────────────────────────────
       // 🧮 Integration and Softcap Penalty
       // ───────────────────────────────────────────────────────────────────────
-      const combinedPositive = regimeConfidence * marketScore + (1 - regimeConfidence) * (100 - sniperScore);
+      // P2: Deflated anti-sniper baseline for cold start (cap 60 instead of 100)
+      const antiSniperBase = Math.max(0, 60 - sniperScore);
+      const positiveBase = regimeConfidence * marketScore + (1 - regimeConfidence) * antiSniperBase;
+
+      // P1: Quality amplifier — break the P90=P95=75 ceiling for genuinely strong tokens
+      const qualityBoost = (marketScore > 70 && sniperScore < 20)
+        ? 1.0 + 0.25 * ((marketScore - 70) / 30)  // up to 1.25x for marketScore=100
+        : 1.0;
+
+      const combinedPositive = Math.min(100, positiveBase * qualityBoost);
       const penaltyFactor = 1.0 - 0.7 * Math.tanh(sniperScore / 40) * (1 - regimeConfidence);
 
       // ───────────────────────────────────────────────────────────────────────
@@ -282,7 +302,8 @@ export class AlphaScoreEngine {
       // Prior Bayesiano Estructural (Cold Start Adaptativo)
       // ───────────────────────────────────────────────────────────────────────
       const w_empirical = Math.min(1.0, ageMs / (5 * 60 * 1000)); // 1.0 after 5 minutes
-      const R_prior = 0.20 + (0.40 * rho);
+      // P2: Higher prior for unknown tokens — "guilty until proven innocent"
+      const R_prior = 0.35 + (0.30 * rho);
       const R_empirical = rugScore / 100;
       const R_raw = (w_empirical * R_empirical) + ((1 - w_empirical) * R_prior);
 
@@ -337,8 +358,8 @@ export class AlphaScoreEngine {
       await token.save();
 
       logger.info(
-        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V3.6.2 calculated. ` +
-        `Score: ${finalScore} (CombinedPositive=${combinedPositive.toFixed(1)}, PenaltyFactor=${penaltyFactor.toFixed(3)}, R=${regimeConfidence.toFixed(3)}, R_calibrated=${R_calibrated.toFixed(3)}, ρ=${rho.toFixed(2)}, dAlpha/dt=${dAlpha_dt.toFixed(3)})`
+        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V4.0 calculated. ` +
+        `Score: ${finalScore} (Base=${positiveBase.toFixed(1)}, QBoost=${qualityBoost.toFixed(2)}, Combined=${combinedPositive.toFixed(1)}, Penalty=${penaltyFactor.toFixed(3)}, R=${regimeConfidence.toFixed(3)}, R_cal=${R_calibrated.toFixed(3)}, ρ=${rho.toFixed(2)}, SM=${smartMoneyCount}, dα/dt=${dAlpha_dt.toFixed(3)})`
       );
 
       // Update reanalysis interval based on new score

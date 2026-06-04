@@ -23,7 +23,7 @@ export const riskAnalysisWorker = new Worker(
   },
   {
     connection: QueueManager.getRedisConnection() as any,
-    concurrency: 5,
+    concurrency: 15,  // P3: increased from 5 to drain backlog faster
   }
 );
 
