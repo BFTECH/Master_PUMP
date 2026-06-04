@@ -144,7 +144,6 @@ export class TradeReconstructionEngine {
       await this.updateTokenMetrics(mint, reconstructedTrades);
 
       // 6.5 Save last processed signature in DB
-      const latestSig = rawTxs[0]?.signature || rawTxs[0]?.txSignature;
       if (latestSig) {
         await Token.updateOne({ mint }, { lastProcessedSignature: latestSig });
       }
