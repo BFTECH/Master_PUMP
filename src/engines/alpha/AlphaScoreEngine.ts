@@ -353,32 +353,33 @@ export class AlphaScoreEngine {
       const Bnetflow = Math.max(0, Math.min(1.0, totalVol > 0 ? buyVolSol / totalVol : 0.5));
       const Pacc = Math.max(0, Math.min(1.0, Math.tanh(0.3 * (token.momentum || 0))));
 
-      const M = Math.max(0, Math.min(1.0, 0.3 * Vacc + 0.25 * Hgrowth + 0.25 * Bnetflow + 0.2 * Pacc));
+      const M_raw = Math.max(0, Math.min(1.0, 0.3 * Vacc + 0.25 * Hgrowth + 0.25 * Bnetflow + 0.2 * Pacc));
 
       const R_noise = Math.max(0, Math.min(0.8, 1.0 - ((token.holders || 0) / 50)));
       const R_manipulation = Math.min(1.0, sniperScore / 100);
       const prevM = token.momentumScore !== undefined ? token.momentumScore : 0.0;
-      const R_instability = Math.min(0.5, Math.abs(M - prevM) / (prevM + 0.01));
+      const R_instability = Math.min(0.5, Math.abs(M_raw - prevM) / (prevM + 0.01));
 
-      const C = Math.max(0, Math.min(1.0, 1.0 - (R_noise + R_manipulation + R_instability)));
-
-      // ── V5.0 Market Regime Layer Modulation ────────────────────────────────
+      // Structural Blending for C
+      const C_signal = Math.max(0, Math.min(1.0, 1.0 - (R_noise + R_manipulation + R_instability)));
       const regimeParams = await MarketRegimeManager.getActiveParameters();
-      const C_prime = Math.max(0, Math.min(1.0, C * regimeParams.regimeMultiplier));
+      const baseRegimePrior = regimeParams.regime === 'CHOP' ? 0.30 : (regimeParams.regime === 'MANIPULATION' ? 0.15 : 0.40);
+      const C_structural = baseRegimePrior;
 
-      // Non-linear logistic gate with dynamic weights and bias (Layer 1: Decision Score)
-      const P_conviction = 1.0 / (1.0 + Math.exp(-(
-        regimeParams.alpha * M + 
-        regimeParams.beta * C_prime + 
-        regimeParams.gamma * M * C_prime - 
-        2.0 + 
-        regimeParams.lambda_R
-      )));
-      const finalScore = Math.round(P_conviction * 100);
+      const logit = (x: number) => {
+        const clamped = Math.max(0.0001, Math.min(0.9999, x));
+        return Math.log(clamped / (1 - clamped));
+      };
+      const sigmoid = (x: number) => {
+        return 1 / (1 + Math.exp(-x));
+      };
+
+      let C_raw = sigmoid(logit(C_signal) + logit(C_structural));
+      C_raw = Math.max(0.1, C_raw); // Floors at 0.1
 
       // ── Layer 2: Sustainability & Exit Prediction Engine (SEPE) ────────────
       // 1. Momentum Decay Model (MDM)
-      const deltaM = M - prevM;
+      const deltaM = M_raw - prevM;
       const D_norm = Math.max(0, -deltaM / (prevM + 0.01));
 
       // 2. Holder Retention Curve (HRC)
@@ -441,16 +442,120 @@ export class AlphaScoreEngine {
         W = totalWeight > 0 ? (weightedSellSum / totalWeight) : 0.0;
       }
 
-      // 5. Sustainability Score (S)
-      const S = Math.max(0, Math.min(1.0, 0.35 * HRC_norm + 0.35 * VEI + 0.30 * (1.0 - D_norm)));
+      // 5. Sustainability Score (S_raw)
+      const S_raw = Math.max(0, Math.min(1.0, 0.35 * HRC_norm + 0.35 * VEI + 0.30 * (1.0 - D_norm)));
 
-      // 6. Exit Pressure (E)
+      // 6. Exit Pressure (E_raw)
       let prevVolume = totalVol;
       if (token.metrics && token.metrics.length >= 2) {
         prevVolume = token.metrics[token.metrics.length - 2].volume || 0.0;
       }
       const LS = prevVolume > 0 ? Math.min(1.0, Math.abs(totalVol - prevVolume) / prevVolume) : 0.0;
-      const E = Math.max(0.0, Math.min(1.0, 1.0 - S + LS + W));
+      const E_raw = Math.max(0.0, Math.min(1.0, 1.0 - S_raw + LS + W));
+
+      // ── Damping Layer, Coupled Derivatives, and Global State Sync ───────────
+      const prevS = token.sustainabilityScore !== undefined ? token.sustainabilityScore : 1.0;
+      const prevE = token.exitPressure !== undefined ? token.exitPressure : 0.0;
+      const prevC = token.confidenceScore !== undefined ? token.confidenceScore : C_raw;
+
+      let dM = M_raw - prevM;
+      let dS = S_raw - prevS;
+      let dE = E_raw - prevE;
+      let dC = C_raw - prevC;
+
+      let prev_dM = 0;
+      let prev_dS = 0;
+      let prev_dE = 0;
+      if (token.metrics && token.metrics.length >= 2) {
+        const lastM = token.metrics[token.metrics.length - 2];
+        const prevMScore = lastM.momentumScore ?? 0.0;
+        const prevSScore = lastM.sustainabilityScore ?? 1.0;
+        const prevEScore = lastM.exitPressure ?? 0.0;
+        
+        let prev2M = 0.0;
+        let prev2S = 1.0;
+        let prev2E = 0.0;
+        if (token.metrics.length >= 3) {
+          const secondLastM = token.metrics[token.metrics.length - 3];
+          prev2M = secondLastM.momentumScore ?? 0.0;
+          prev2S = secondLastM.sustainabilityScore ?? 1.0;
+          prev2E = secondLastM.exitPressure ?? 0.0;
+        }
+        prev_dM = prevMScore - prev2M;
+        prev_dS = prevSScore - prev2S;
+        prev_dE = prevEScore - prev2E;
+      }
+
+      let d2M = dM - prev_dM;
+      let d2S = dS - prev_dS;
+      let d2E = dE - prev_dE;
+
+      // Apply low observability overlay damping (including cross-derivative couplings and SPC)
+      let lowInfoDamping = 1.0;
+      if (regimeParams.lowInfoOverlay) {
+        lowInfoDamping = 0.75;
+        
+        // Coupled first-order derivatives
+        const dM_coupled = dM * lowInfoDamping + 0.1 * dS * (1 - lowInfoDamping);
+        const dS_coupled = dS * lowInfoDamping + 0.1 * dE * (1 - lowInfoDamping);
+        const dE_coupled = dE * lowInfoDamping + 0.1 * dM * (1 - lowInfoDamping);
+
+        dM = dM_coupled;
+        dS = dS_coupled;
+        dE = dE_coupled;
+
+        // Second-order acceleration terms damping
+        d2M *= lowInfoDamping;
+        d2S *= lowInfoDamping;
+        d2E *= lowInfoDamping;
+        
+        dC *= lowInfoDamping;
+      }
+
+      // Reconstruct state variables
+      let M = Math.max(0, Math.min(1.0, prevM + dM + 0.5 * d2M));
+      let S = Math.max(0, Math.min(1.0, prevS + dS + 0.5 * d2S));
+      let E = Math.max(0, Math.min(1.0, prevE + dE + 0.5 * d2E));
+      let C = Math.max(0.1, Math.min(1.0, prevC + dC));
+
+      // Global State Coherence Validator (GSCV)
+      const gscvDivergence = Math.abs(M - S) + Math.abs(S - (1.0 - E));
+      if (gscvDivergence > 0.35) {
+        logger.warn(`[GSCV] State divergence detected for ${token.symbol} (${mint}): ${gscvDivergence.toFixed(3)}. Resetting inferred state variables to priors.`);
+        C = Math.max(0.1, C_structural);
+        M = 0.5;
+        S = 0.5;
+        E = 0.5;
+      }
+
+      // Global Signal Preservation Constraint (SPC) Log-Space Calculation & Layer Clamps
+      const mrlDamp = Math.max(0.85, Math.min(1.0, regimeParams.regimeMultiplier));
+      const sslDamp = Math.max(0.85, Math.min(1.0, lowInfoDamping));
+      const sepeDamp = 0.95; // local layer clamp
+      const execDamp = 0.98; // local layer clamp
+      const dmpemDamp = 0.99; // local layer clamp
+
+      const sumLogs = Math.log(mrlDamp) + Math.log(sslDamp) + Math.log(sepeDamp) + Math.log(execDamp) + Math.log(dmpemDamp);
+      const cumulativeSPC = Math.exp(sumLogs);
+      
+      let spcCorrection = 1.0;
+      if (cumulativeSPC < 0.70) {
+        spcCorrection = 0.70 / cumulativeSPC;
+        logger.debug(`[SPC] Cumulative damping correction applied: ${spcCorrection.toFixed(3)}`);
+      }
+
+      // Apply lowInfoOverlay overlay damping to final inputs
+      const C_prime = Math.max(0, Math.min(1.0, C * regimeParams.regimeMultiplier * spcCorrection));
+
+      // Non-linear logistic gate with dynamic weights and bias (Layer 1: Decision Score)
+      const P_conviction = 1.0 / (1.0 + Math.exp(-(
+        regimeParams.alpha * M + 
+        regimeParams.beta * C_prime + 
+        regimeParams.gamma * M * C_prime - 
+        2.0 + 
+        regimeParams.lambda_R
+      )));
+      const finalScore = Math.round(P_conviction * 100);
 
       // 7. Time To Peak (TTP)
       let peakAlreadyPassed = false;
@@ -458,10 +563,10 @@ export class AlphaScoreEngine {
         const prevMetric = token.metrics[token.metrics.length - 2];
         const prevMScore = prevMetric.momentumScore || 0.0;
         const prevEScore = prevMetric.exitPressure || 0.0;
-        const dM = M - prevMScore;
-        const dE = E - prevEScore;
+        const dM_val = M - prevMScore;
+        const dE_val = E - prevEScore;
         
-        if (dM < 0 && dE > 0) {
+        if (dM_val < 0 && dE_val > 0) {
           peakAlreadyPassed = true;
         }
       }
@@ -599,12 +704,12 @@ export class AlphaScoreEngine {
         }
       }
 
-      // Save state memory to Token document
+      // Synchronized commit step: Save state memory to Token document
       token.riskVelocity = dR_dt;
       token.alphaVelocity = dAlpha_dt;
       token.alphaScore = finalScore;
       token.momentumScore = M;
-      token.confidenceScore = C_prime;
+      token.confidenceScore = C;
       token.sustainabilityScore = S;
       token.exitPressure = E;
       token.timeToPeak = TTP;

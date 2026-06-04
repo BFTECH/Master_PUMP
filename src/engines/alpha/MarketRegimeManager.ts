@@ -16,9 +16,11 @@ export interface RegimeParameters {
   thresholdHighConviction: number;
   deepFetchDisabled: boolean;
   eventBumpIgnored: boolean;
+  lowInfoOverlay: boolean;
+  infoScoreInferred: number;
 }
 
-const paramsMap: Record<MarketRegime, RegimeParameters> = {
+const paramsMap: Record<MarketRegime, Omit<RegimeParameters, 'lowInfoOverlay' | 'infoScoreInferred'>> = {
   BULL: {
     regime: 'BULL',
     regimeMultiplier: 1.05,
@@ -109,7 +111,11 @@ export class MarketRegimeManager {
     }
 
     // Default Fallback
-    return paramsMap.CHOP;
+    return {
+      ...paramsMap.CHOP,
+      lowInfoOverlay: false,
+      infoScoreInferred: 1.0
+    };
   }
 
   /**
@@ -129,7 +135,7 @@ export class MarketRegimeManager {
       const n = activeTokens.length;
       if (n === 0) {
         logger.info('[REGIME_MANAGER] No active tokens found. Keeping default CHOP regime.');
-        await this.setRegimeDirect('CHOP');
+        await this.setRegimeDirect('CHOP', false, 1.0);
         return 'CHOP';
       }
 
@@ -232,12 +238,97 @@ export class MarketRegimeManager {
         proposedRegime = 'NORMAL';
       }
 
+      // 8.1. Signal Sufficiency Layer (SSL) Calculations
+      const N_T = recentTrades.length;
+      await redis.lpush('pulse:macro:trade_density_history', N_T);
+      await redis.ltrim('pulse:macro:trade_density_history', 0, 99);
+      const densityHistoryRaw = await redis.lrange('pulse:macro:trade_density_history', 0, 99);
+      const densityHistory = densityHistoryRaw.map(v => parseInt(v, 10)).filter(v => !isNaN(v));
+
+      let rollingBaseline = 80;
+      if (densityHistory.length >= 10) {
+        const sorted = [...densityHistory].sort((a, b) => a - b);
+        const idx = Math.floor(sorted.length * 0.95);
+        rollingBaseline = Math.max(10, sorted[idx]);
+      }
+
+      const dualBaseline = 0.6 * 80 + 0.4 * rollingBaseline;
+      const tradeDensityNormalized = Math.min(1.0, Math.log1p(N_T) / Math.log1p(dualBaseline));
+
+      let walletEntropy = 0;
+      if (N_T > 0 && totalUniqueWallets > 0) {
+        let h = 0;
+        const walletCounts = new Map<string, number>();
+        for (const t of recentTrades) {
+          walletCounts.set(t.wallet, (walletCounts.get(t.wallet) || 0) + 1);
+        }
+        for (const count of walletCounts.values()) {
+          const p = count / N_T;
+          h -= p * Math.log2(p);
+        }
+        const maxEntropy = Math.log2(Math.max(2, totalUniqueWallets));
+        walletEntropy = maxEntropy > 0 ? h / maxEntropy : 0;
+      }
+
+      let providerCoverage = 1.0;
+      try {
+        const rawHealth = await redis.get('pulse:health:providers');
+        if (rawHealth) {
+          const parsedHealth = JSON.parse(rawHealth);
+          let workingProviders = 0;
+          let totalCount = 0;
+          for (const key of Object.keys(parsedHealth)) {
+            totalCount++;
+            if (parsedHealth[key].isUp) {
+              workingProviders++;
+            }
+          }
+          if (totalCount > 0) {
+            providerCoverage = workingProviders / totalCount;
+          }
+        }
+      } catch {}
+
+      const InfoScore_observed = 0.35 * tradeDensityNormalized + 0.45 * walletEntropy + 0.20 * providerCoverage;
+
+      let previousInferred = 1.0;
+      const prevParamsRaw = await redis.get('pulse:macro:regime');
+      if (prevParamsRaw) {
+        try {
+          const prevParams = JSON.parse(prevParamsRaw);
+          if (prevParams && prevParams.infoScoreInferred !== undefined) {
+            previousInferred = prevParams.infoScoreInferred;
+          }
+        } catch {}
+      }
+
+      const volatility = Math.abs(InfoScore_observed - previousInferred);
+      const alpha_smooth = Math.max(0.15, Math.min(0.85, 0.3 + 0.5 * volatility));
+      let InfoScore_inferred = alpha_smooth * InfoScore_observed + (1 - alpha_smooth) * previousInferred;
+
+      await redis.lpush('pulse:macro:inferred_history', InfoScore_inferred);
+      await redis.ltrim('pulse:macro:inferred_history', 0, 9);
+      const inferredHistoryRaw = await redis.lrange('pulse:macro:inferred_history', 0, 9);
+      const inferredHistory = inferredHistoryRaw.map(v => parseFloat(v)).filter(v => !isNaN(v));
+
+      if (inferredHistory.length === 10) {
+        const mean = inferredHistory.reduce((a, b) => a + b, 0) / 10;
+        const variance = inferredHistory.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / 10;
+        if (variance < 0.0001) {
+          logger.info(`[REGIME_MANAGER] Anti-Persistence reset triggered. Re-anchoring inferred score to observed: ${InfoScore_observed.toFixed(4)}`);
+          InfoScore_inferred = InfoScore_observed;
+        }
+      }
+
+      const lowInfoOverlay = InfoScore_inferred < 0.60;
+
       logger.info(
         `[REGIME_MANAGER] Proposed classification: ${proposedRegime} | ` +
         `meanM: ${meanM.toFixed(3)} | skewM: ${skewM.toFixed(3)} | kurtM: ${kurtM.toFixed(3)} | ` +
         `volumeTrend: ${volumeTrend.toFixed(2)} SOL | pctSpikes: ${(pctSpikes * 100).toFixed(0)}% | ` +
         `walletOverlap: ${(walletOverlapRatio * 100).toFixed(0)}% | newWalletRatio: ${newWalletRatio.toFixed(2)} | ` +
-        `crossTokenCorr: ${crossTokenCorrelation.toFixed(3)} | lateFpr: ${lateFpr.toFixed(1)}%`
+        `crossTokenCorr: ${crossTokenCorrelation.toFixed(3)} | lateFpr: ${lateFpr.toFixed(1)}% | ` +
+        `InfoScore_obs: ${InfoScore_observed.toFixed(3)} | InfoScore_inf: ${InfoScore_inferred.toFixed(3)} | lowInfoOverlay: ${lowInfoOverlay}`
       );
 
       // 9. Hysteresis (consensus of 3 consecutive identical cycles)
@@ -258,7 +349,7 @@ export class MarketRegimeManager {
       }
 
       logger.info(`[REGIME_MANAGER] Active regime: ${activeRegime} (history: [${history.join(', ')}])`);
-      await this.setRegimeDirect(activeRegime);
+      await this.setRegimeDirect(activeRegime, lowInfoOverlay, InfoScore_inferred);
       return activeRegime;
     } catch (err: any) {
       logger.error('[REGIME_MANAGER] Fatal error during regime update:', err.message);
@@ -269,10 +360,14 @@ export class MarketRegimeManager {
   /**
    * Helper to write regime directly to Redis (e.g. on start or during fallback).
    */
-  private static async setRegimeDirect(regime: MarketRegime) {
+  private static async setRegimeDirect(regime: MarketRegime, lowInfoOverlay = false, infoScoreInferred = 1.0) {
     try {
       const redis = QueueManager.getRedisConnection();
-      const params = paramsMap[regime];
+      const params = {
+        ...paramsMap[regime],
+        lowInfoOverlay,
+        infoScoreInferred
+      };
       await redis.set('pulse:macro:regime', JSON.stringify(params));
       this.cachedParams = params;
       this.cacheTimestamp = Date.now();

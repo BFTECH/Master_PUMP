@@ -30,3 +30,11 @@ export interface NormalizedMigration {
 }
 
 export type NormalizedEvent = NormalizedNewToken | NormalizedTrade | NormalizedMigration;
+
+export enum PumpDevHealthState {
+  ACTIVE = 'ACTIVE',
+  DEGRADED = 'DEGRADED',
+  PASSIVE_SYNC = 'PASSIVE_SYNC',
+  DISCONNECTED = 'DISCONNECTED'
+}
+

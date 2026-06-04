@@ -4,17 +4,26 @@ import { logger } from '../shared/logger';
 import { MetricsCollector } from '../shared/metrics';
 import { config } from '../shared/config';
 import { EventNormalizer } from './EventNormalizer';
+import { PumpDevHealthState } from './types';
+import { HealthMonitor } from '../shared/HealthMonitor';
 
 export class PumpDevClient extends EventEmitter {
   private ws: WebSocket | null = null;
   private reconnectAttempts = 0;
+  private errorCount = 0;
   private maxDelayMs = 30000;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private pingTimeout: NodeJS.Timeout | null = null;
   private isAlive = false;
+  private healthState: PumpDevHealthState = PumpDevHealthState.ACTIVE;
+  private lastDisconnectedTime = 0;
 
   constructor() {
     super();
+  }
+
+  public getHealthState(): PumpDevHealthState {
+    return this.healthState;
   }
 
   public connect() {
@@ -24,15 +33,35 @@ export class PumpDevClient extends EventEmitter {
     }
 
     const wsUrl = config.pumpDevWsUrl;
-    logger.info(`[PUMPDEV_CLIENT] Connecting to PumpDev Socket.IO WS: ${wsUrl}`);
+    logger.info(`[PUMPDEV_CLIENT] Connecting to PumpDev Socket.IO WS: ${wsUrl} (State: ${this.healthState})`);
     
     try {
       this.ws = new WebSocket(wsUrl);
       this.setupEventHandlers();
     } catch (error: any) {
       logger.error('[PUMPDEV_CLIENT] Failed to initiate connection:', error.message);
-      this.scheduleReconnect();
+      this.handleConnectFailure();
     }
+  }
+
+  private handleConnectFailure() {
+    this.errorCount++;
+    HealthMonitor.recordResult('pumpdev', false);
+    
+    // Transition State Machine on failure
+    if (this.healthState === PumpDevHealthState.ACTIVE) {
+      this.healthState = PumpDevHealthState.DEGRADED;
+    } else if (this.reconnectAttempts > 3 && this.healthState === PumpDevHealthState.DEGRADED) {
+      this.healthState = PumpDevHealthState.PASSIVE_SYNC;
+    }
+    
+    if (this.lastDisconnectedTime === 0) {
+      this.lastDisconnectedTime = Date.now();
+    } else if (Date.now() - this.lastDisconnectedTime > 15 * 60 * 1000) {
+      this.healthState = PumpDevHealthState.DISCONNECTED;
+    }
+
+    this.scheduleReconnect();
   }
 
   private setupEventHandlers() {
@@ -41,7 +70,11 @@ export class PumpDevClient extends EventEmitter {
     this.ws.on('open', () => {
       logger.info('[PUMPDEV_CLIENT] Connection established successfully');
       this.reconnectAttempts = 0;
+      this.errorCount = 0;
+      this.healthState = PumpDevHealthState.ACTIVE;
+      this.lastDisconnectedTime = 0;
       this.isAlive = true;
+      HealthMonitor.recordResult('pumpdev', true);
       this.emit('connected');
     });
 
@@ -54,16 +87,37 @@ export class PumpDevClient extends EventEmitter {
     });
 
     this.ws.on('error', (error) => {
-      logger.error('[PUMPDEV_CLIENT] Socket error:', error.message);
+      this.errorCount++;
+      HealthMonitor.recordResult('pumpdev', false);
+
+      const errorMsg = error.message || '';
+      const is530 = errorMsg.includes('530') || errorMsg.includes('Unexpected server response: 530');
+      if (is530) {
+        logger.warn(`[PUMPDEV_CLIENT] Cloudflare 530 / Handshake issue encountered (State: ${this.healthState}). Soft logging.`);
+      } else {
+        logger.error('[PUMPDEV_CLIENT] Socket error:', error.message);
+      }
       MetricsCollector.incrementError('PUMPDEV_WEBSOCKET');
-      // Intentionally not emitting 'error' to avoid Uncaught Exception
-      // The socket will eventually close and trigger the 'close' event handler which schedules a reconnect.
     });
 
     this.ws.on('close', (code, reason) => {
       logger.warn(`[PUMPDEV_CLIENT] Connection closed. Code: ${code}, Reason: ${reason.toString()}`);
       this.emit('disconnected', code, reason);
       this.cleanup();
+      
+      // Transition state machine on close
+      if (this.healthState === PumpDevHealthState.ACTIVE) {
+        this.healthState = PumpDevHealthState.DEGRADED;
+      } else if (this.reconnectAttempts > 3 && this.healthState === PumpDevHealthState.DEGRADED) {
+        this.healthState = PumpDevHealthState.PASSIVE_SYNC;
+      }
+
+      if (this.lastDisconnectedTime === 0) {
+        this.lastDisconnectedTime = Date.now();
+      } else if (Date.now() - this.lastDisconnectedTime > 15 * 60 * 1000) {
+        this.healthState = PumpDevHealthState.DISCONNECTED;
+      }
+
       this.scheduleReconnect();
     });
   }
@@ -177,11 +231,18 @@ export class PumpDevClient extends EventEmitter {
   private scheduleReconnect() {
     this.reconnectAttempts++;
     const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts - 1), this.maxDelayMs);
-    logger.info(`[PUMPDEV_CLIENT] Scheduling reconnection in ${delay / 1000}s (Attempt #${this.reconnectAttempts})`);
+    
+    // Scale reconnection delay up to 5 minutes (300000ms) if in PASSIVE_SYNC or DISCONNECTED
+    let finalDelay = delay;
+    if (this.healthState === PumpDevHealthState.PASSIVE_SYNC || this.healthState === PumpDevHealthState.DISCONNECTED) {
+      finalDelay = Math.max(delay, 300000);
+    }
+
+    logger.info(`[PUMPDEV_CLIENT] Scheduling reconnection in ${finalDelay / 1000}s (Attempt #${this.reconnectAttempts}, State: ${this.healthState})`);
 
     setTimeout(() => {
       this.connect();
-    }, delay);
+    }, finalDelay);
   }
 
   private sendRaw(data: string) {
