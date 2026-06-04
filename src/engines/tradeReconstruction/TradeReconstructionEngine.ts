@@ -8,6 +8,8 @@ import { CacheManager } from '../../shared/cache';
 import Trade from '../../models/Trade';
 import Token from '../../models/Token';
 import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
+import { MetricsCollector } from '../../shared/metrics';
+
 
 export class TradeReconstructionEngine {
   /**
@@ -22,7 +24,21 @@ export class TradeReconstructionEngine {
       return cached;
     }
 
-    logger.info(`[TRADE_RECON_ENGINE] Reconstructing trades for token: ${mint}`);
+    let tokenDocStatus = 'candidate';
+    try {
+      const tokenDoc = await Token.findOne({ mint }, { status: 1 }).lean();
+      if (tokenDoc && tokenDoc.status) {
+        tokenDocStatus = tokenDoc.status;
+      }
+    } catch (err: any) {
+      logger.error(`[TRADE_RECON_ENGINE] Error loading token status for ${mint}:`, err.message);
+    }
+
+    if (tokenDocStatus === 'candidate' || tokenDocStatus === 'promising') {
+      limit = 10;
+    }
+
+    logger.info(`[TRADE_RECON_ENGINE] Reconstructing trades for token: ${mint} (Limit: ${limit})`);
 
     try {
       // 2. Fetch transactions via rotation
@@ -48,6 +64,7 @@ export class TradeReconstructionEngine {
         const tokenDoc = await Token.findOne({ mint }, { lastProcessedSignature: 1, symbol: 1 }).lean();
         if (tokenDoc && tokenDoc.lastProcessedSignature === latestSig) {
           logger.info(`[TRADE_RECON_ENGINE] Early exit for ${tokenDoc.symbol || mint}: latest signature matches last processed (${latestSig})`);
+          await MetricsCollector.incrementRpcAvoidedSigCheck();
           const existingTrades = await Trade.find({ mint }).sort({ timestamp: 1 });
           CacheManager.tradeReconstructionCache.set(mint, existingTrades);
           return existingTrades;

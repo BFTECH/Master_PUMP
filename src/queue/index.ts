@@ -32,13 +32,13 @@ async function startWorkers() {
   try {
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
     const activeTokens = await Token.find({
-      status: 'new',
+      status: { $in: ['candidate', 'promising', 'high_conviction_candidate'] },
       firstSeenAt: { $gte: twoHoursAgo }
     });
     if (activeTokens.length > 0) {
       logger.info(`[WORKERS_STARTUP] Rescheduling reanalysis for ${activeTokens.length} active tokens found in DB.`);
       for (const t of activeTokens) {
-        PollingScheduler.scheduleReanalysis(t.mint, t.alphaScore);
+        PollingScheduler.scheduleReanalysis(t.mint, t.alphaScore, t.status);
       }
     }
   } catch (err: any) {

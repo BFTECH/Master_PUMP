@@ -14,15 +14,29 @@ class PollingSchedulerService {
   /**
    * Schedules or updates reanalysis interval for a token based on its alpha score.
    */
-  public scheduleReanalysis(mint: string, alphaScore: number) {
-    // 1. Calculate adaptive interval based on alpha score
-    let intervalMs = 15 * 60 * 1000; // Alpha = 0 (15 min)
-    if (alphaScore > 40) {
-      intervalMs = 60 * 1000; // Alpha > 40 (1 min)
-    } else if (alphaScore >= 20) {
-      intervalMs = 5 * 60 * 1000; // Alpha 20-40 (5 min)
-    } else if (alphaScore > 0) {
-      intervalMs = 10 * 60 * 1000; // Alpha 1-20 (10 min)
+  public scheduleReanalysis(mint: string, alphaScore: number, status?: string) {
+    // 0. Check eligibility:
+    // If status is provided and is not eligible, cancel reanalysis.
+    if (status && !['candidate', 'promising', 'high_conviction_candidate'].includes(status)) {
+      this.cancelReanalysis(mint);
+      return;
+    }
+
+    // 1. Calculate adaptive interval based on status and alpha score
+    let intervalMs = 15 * 60 * 1000; // Default: 15 min (Alpha = 0)
+    if (status === 'high_conviction_candidate') {
+      intervalMs = 60 * 1000; // 1 min
+    } else if (status === 'promising') {
+      intervalMs = 5 * 60 * 1000; // 5 min
+    } else {
+      // candidate status or unknown status (first run/bootstrap)
+      if (alphaScore > 40) {
+        intervalMs = 60 * 1000; // 1 min
+      } else if (alphaScore >= 20) {
+        intervalMs = 5 * 60 * 1000; // 5 min
+      } else if (alphaScore > 0) {
+        intervalMs = 10 * 60 * 1000; // 10 min
+      }
     }
 
     // 2. Check if there's already a timer with the exact same interval
@@ -35,34 +49,42 @@ class PollingSchedulerService {
     // 3. Cancel existing timer if it exists
     this.cancelReanalysis(mint);
 
-    logger.info(`[POLLING_SCHEDULER] Scheduling reanalysis for token ${mint} every ${intervalMs / 1000}s (Alpha: ${alphaScore})`);
+    logger.info(`[POLLING_SCHEDULER] Scheduling reanalysis for token ${mint} every ${intervalMs / 1000}s (Alpha: ${alphaScore}, Status: ${status || 'unknown'})`);
     
     // 4. Create recurring timer
     const timer = setInterval(async () => {
       try {
-        // Double-check if token is still active (not graduated/rugged/dead)
+        // Double-check if token is still active (only candidate, promising, high_conviction_candidate)
         const token = await Token.findOne({ mint }).lean();
-        if (!token || token.status === 'graduated' || token.status === 'dead' || token.status === 'rugged') {
+        if (!token || !['candidate', 'promising', 'high_conviction_candidate'].includes(token.status)) {
           logger.info(`[POLLING_SCHEDULER] Token ${mint} is no longer active (status: ${token?.status || 'deleted'}). Cancelling polling.`);
           this.cancelReanalysis(mint);
           return;
         }
 
-        // Adaptive Max Polling Age based on Alpha Score
-        const score = token.alphaScore || 0;
-        let maxAgeMs = 120 * 60 * 1000; // default 120 min (alpha > 40)
-        if (score === 0) {
-          maxAgeMs = 15 * 60 * 1000; // 15 min
-        } else if (score <= 20) {
-          maxAgeMs = 30 * 60 * 1000; // 30 min
-        } else if (score <= 40) {
-          maxAgeMs = 60 * 60 * 1000; // 60 min
+        // Adaptive Max Polling Age based on Status
+        let maxAgeMs = 120 * 60 * 1000; // default 120 min
+        if (token.status === 'candidate') {
+          maxAgeMs = 15 * 60 * 1000; // Phase 1 limit: 15 min
+        } else if (token.status === 'promising') {
+          maxAgeMs = 30 * 60 * 1000; // Phase 2 limit: 30 min
+        } else if (token.status === 'high_conviction_candidate') {
+          maxAgeMs = 120 * 60 * 1000; // Phase 3 limit: 120 min
         }
 
         if (token.firstSeenAt && (Date.now() - new Date(token.firstSeenAt).getTime() > maxAgeMs)) {
-          logger.info(`[POLLING_SCHEDULER] Token ${mint} reached max polling age (${maxAgeMs / 1000 / 60} mins) for Alpha: ${score}. Marking as dead and cancelling polling.`);
+          logger.info(`[POLLING_SCHEDULER] Token ${mint} reached max polling age (${maxAgeMs / 1000 / 60} mins) for status ${token.status}. Marking as dead and cancelling polling.`);
           await Token.updateOne({ mint }, { status: 'dead' });
           this.cancelReanalysis(mint);
+          return;
+        }
+
+        // Deduplication: check if active or waiting job already exists in BullMQ
+        const existingJob = await riskAnalysisQueue.getJob(`risk-analysis:${mint}`);
+        if (existingJob) {
+          const { MetricsCollector } = await import('../../shared/metrics');
+          await MetricsCollector.incrementRpcAvoidedDedup();
+          logger.debug(`[POLLING_SCHEDULER] Job risk-analysis:${mint} already exists in queue. Skipping duplicate enqueue.`);
           return;
         }
 
@@ -93,8 +115,8 @@ class PollingSchedulerService {
   /**
    * Reschedules a token if the score changed enough to warrant a different polling interval.
    */
-  public reschedule(mint: string, newScore: number) {
-    this.scheduleReanalysis(mint, newScore);
+  public reschedule(mint: string, newScore: number, status?: string) {
+    this.scheduleReanalysis(mint, newScore, status);
   }
 
   /**

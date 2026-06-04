@@ -37,7 +37,7 @@ export interface IToken extends Document {
   riskScore: number;
   buyVelocity: number;
   momentum: number;
-  status: 'new' | 'watching' | 'graduated' | 'dead' | 'rugged';
+  status: 'new' | 'candidate' | 'promising' | 'high_conviction_candidate' | 'watching' | 'graduated' | 'dead' | 'dead_early' | 'rugged';
   source: 'pumpportal' | 'pumpdev' | 'manual';
   metrics: ITokenMetric[];
   firstSeenAt: Date;
@@ -75,6 +75,7 @@ export interface IToken extends Document {
   marketScore?: number;      // S_market (0 - 100)
   sniperScore?: number;      // S_sniper (0 - 100)
   lastProcessedSignature?: string;
+  screeningCycles?: number;
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -101,13 +102,14 @@ const TokenSchema = new Schema<IToken>({
   riskScore: { type: Number, default: 0, index: true },
   buyVelocity: { type: Number, default: 0 },
   momentum: { type: Number, default: 0 },
-  status: { type: String, enum: ['new', 'watching', 'graduated', 'dead', 'rugged'], default: 'new', index: true },
+  status: { type: String, enum: ['new', 'candidate', 'promising', 'high_conviction_candidate', 'watching', 'graduated', 'dead', 'dead_early', 'rugged'], default: 'candidate', index: true },
   source: { type: String, enum: ['pumpportal', 'pumpdev', 'manual'], default: 'pumpportal' },
   metrics: { type: [TokenMetricSchema], default: [] },
   firstSeenAt: { type: Date, default: Date.now, index: true },
   lastUpdatedAt: { type: Date, default: Date.now },
   graduatedAt: { type: Date },
   lastProcessedSignature: { type: String },
+  screeningCycles: { type: Number, default: 0 },
 
   // V3 fields
   riskBreakdown: {

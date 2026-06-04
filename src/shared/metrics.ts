@@ -74,6 +74,18 @@ export class MetricsCollector {
     return this.incrementKey('pulse:metrics:signals_no_channel');
   }
 
+  public static incrementRpcAvoidedSigCheck() {
+    return this.incrementKey('pulse:metrics:rpc_avoided_sig_check');
+  }
+
+  public static incrementRpcAvoidedDedup() {
+    return this.incrementKey('pulse:metrics:rpc_avoided_dedup');
+  }
+
+  public static incrementTokensDeadEarly() {
+    return this.incrementKey('pulse:metrics:tokens_dead_early');
+  }
+
   public static recordLatency(ms: number) {
     try {
       const redis = QueueManager.getRedisConnection();
@@ -126,6 +138,18 @@ export class MetricsCollector {
     const signalsCooldown = await redis.get('pulse:metrics:signals_cooldown').catch(() => '0');
     const signalsNoChannel = await redis.get('pulse:metrics:signals_no_channel').catch(() => '0');
 
+    // New RPC metrics
+    const rpcAvoidedDedup = await redis.get('pulse:metrics:rpc_avoided_dedup').catch(() => '0');
+    const rpcAvoidedSigCheck = await redis.get('pulse:metrics:rpc_avoided_sig_check').catch(() => '0');
+    const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
+
+    const Token = require('../models/Token').default;
+    const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
+      Token.countDocuments({ status: 'candidate' }),
+      Token.countDocuments({ status: 'promising' }),
+      Token.countDocuments({ status: 'high_conviction_candidate' })
+    ]).catch(() => [0, 0, 0]);
+
     const requestCountsRaw = await redis.get('pulse:health:request_counts').catch(() => null);
     let totalRpcRequests = 0;
     if (requestCountsRaw) {
@@ -144,6 +168,9 @@ export class MetricsCollector {
       avgPipelineLatencyMs: avgLatency.toFixed(2),
       totalRpcRequests,
       rpcPerSignal,
+      rpcAvoidedDedup: parseInt(rpcAvoidedDedup || '0', 10),
+      rpcAvoidedSigCheck: parseInt(rpcAvoidedSigCheck || '0', 10),
+      tokensDeadEarly: parseInt(tokensDeadEarly || '0', 10),
       errorsByModule,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
@@ -155,6 +182,9 @@ export class MetricsCollector {
         signalsSent: parseInt(signalsSent || '0', 10),
         signalsCooldown: parseInt(signalsCooldown || '0', 10),
         signalsNoChannel: parseInt(signalsNoChannel || '0', 10),
+        candidatesCount,
+        promisingCount,
+        highConvictionCandidatesCount
       }
     });
 
@@ -184,6 +214,18 @@ export class MetricsCollector {
     const signalsCooldown = await redis.get('pulse:metrics:signals_cooldown').catch(() => '0');
     const signalsNoChannel = await redis.get('pulse:metrics:signals_no_channel').catch(() => '0');
 
+    // New RPC metrics
+    const rpcAvoidedDedup = await redis.get('pulse:metrics:rpc_avoided_dedup').catch(() => '0');
+    const rpcAvoidedSigCheck = await redis.get('pulse:metrics:rpc_avoided_sig_check').catch(() => '0');
+    const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
+
+    const Token = require('../models/Token').default;
+    const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
+      Token.countDocuments({ status: 'candidate' }),
+      Token.countDocuments({ status: 'promising' }),
+      Token.countDocuments({ status: 'high_conviction_candidate' })
+    ]).catch(() => [0, 0, 0]);
+
     const requestCountsRaw = await redis.get('pulse:health:request_counts').catch(() => null);
     let totalRpcRequests = 0;
     if (requestCountsRaw) {
@@ -194,6 +236,7 @@ export class MetricsCollector {
     }
     const sigGen = parseInt(signalsGenerated || '0', 10);
     const rpcPerSignal = sigGen > 0 ? totalRpcRequests / sigGen : 0;
+    const rpcPerHighConviction = highConvictionCandidatesCount > 0 ? totalRpcRequests / highConvictionCandidatesCount : 0;
 
     // Convert object values to numbers
     const formattedErrors: Record<string, number> = {};
@@ -207,6 +250,10 @@ export class MetricsCollector {
       avgPipelineLatencyMs: avgLatency,
       totalRpcRequests,
       rpcPerSignal,
+      rpcPerHighConviction,
+      rpcAvoidedDedup: parseInt(rpcAvoidedDedup || '0', 10),
+      rpcAvoidedSigCheck: parseInt(rpcAvoidedSigCheck || '0', 10),
+      tokensDeadEarly: parseInt(tokensDeadEarly || '0', 10),
       errorsByModule: formattedErrors,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
@@ -218,6 +265,9 @@ export class MetricsCollector {
         signalsSent: parseInt(signalsSent || '0', 10),
         signalsCooldown: parseInt(signalsCooldown || '0', 10),
         signalsNoChannel: parseInt(signalsNoChannel || '0', 10),
+        candidatesCount,
+        promisingCount,
+        highConvictionCandidatesCount
       }
     };
   }

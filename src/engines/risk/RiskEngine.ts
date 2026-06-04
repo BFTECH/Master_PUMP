@@ -38,30 +38,65 @@ export class RiskEngine {
       // Reconstruct trades to ensure fresh data in MongoDB for detectors
       await TradeReconstructionEngine.reconstructTrades(mint);
 
-      // Run detectors in parallel
-      const [
-        bundledSupply,
-        fakeLiquidity,
-        creatorConcentration,
-        recycledDeployer,
-        washTrading,
-        sniperOnlyActivity,
-        fakeMomentum,
-        instantDumps,
-        suspiciousHolderDist,
-        sameFundingWallets,
-      ] = await Promise.all([
-        RugDetectors.bundledSupply(mint),
-        RugDetectors.fakeLiquidity(mint),
-        RugDetectors.creatorConcentration(mint, token.creator),
-        RugDetectors.recycledDeployer(token.creator),
-        RugDetectors.washTrading(mint),
-        RugDetectors.sniperOnlyActivity(mint),
-        RugDetectors.fakeMomentum(mint),
-        RugDetectors.instantDumps(mint),
-        RugDetectors.suspiciousHolderDist(mint),
-        RugDetectors.sameFundingWallets(mint),
-      ]);
+      let bundledSupply = 0;
+      let fakeLiquidity = 0;
+      let creatorConcentration = 0;
+      let recycledDeployer = 0;
+      let washTrading = 0;
+      let sniperOnlyActivity = 0;
+      let fakeMomentum = 0;
+      let instantDumps = 0;
+      let suspiciousHolderDist = 0;
+      let sameFundingWallets = 0;
+
+      if (token.status === 'candidate' || token.status === 'promising') {
+        logger.info(`[RISK_ENGINE] Running Lightweight Screening Risk Pack for ${token.symbol || mint}`);
+        const [bs, cc, rd, fm] = await Promise.all([
+          RugDetectors.bundledSupply(mint),
+          RugDetectors.creatorConcentration(mint, token.creator),
+          RugDetectors.recycledDeployer(token.creator),
+          RugDetectors.fakeMomentum(mint),
+        ]);
+        bundledSupply = bs;
+        creatorConcentration = cc;
+        recycledDeployer = rd;
+        fakeMomentum = fm;
+      } else {
+        logger.info(`[RISK_ENGINE] Running Full Risk Pack for ${token.symbol || mint}`);
+        const [
+          bs,
+          fl,
+          cc,
+          rd,
+          wt,
+          so,
+          fm,
+          id,
+          sh,
+          sf,
+        ] = await Promise.all([
+          RugDetectors.bundledSupply(mint),
+          RugDetectors.fakeLiquidity(mint),
+          RugDetectors.creatorConcentration(mint, token.creator),
+          RugDetectors.recycledDeployer(token.creator),
+          RugDetectors.washTrading(mint),
+          RugDetectors.sniperOnlyActivity(mint),
+          RugDetectors.fakeMomentum(mint),
+          RugDetectors.instantDumps(mint),
+          RugDetectors.suspiciousHolderDist(mint),
+          RugDetectors.sameFundingWallets(mint),
+        ]);
+        bundledSupply = bs;
+        fakeLiquidity = fl;
+        creatorConcentration = cc;
+        recycledDeployer = rd;
+        washTrading = wt;
+        sniperOnlyActivity = so;
+        fakeMomentum = fm;
+        instantDumps = id;
+        suspiciousHolderDist = sh;
+        sameFundingWallets = sf;
+      }
 
       // Calculate weighted score
       const weightedScore = 
