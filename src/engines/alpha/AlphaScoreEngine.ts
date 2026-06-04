@@ -390,7 +390,6 @@ export class AlphaScoreEngine {
       const HRC_norm = Math.max(0, Math.min(1.0, 1.0 / (1.0 + Math.exp(-(HRC - 0.97) * 25.0))));
 
       // 3. Volume Exhaustion Index (VEI)
-      const sellVolSol = totalVol - buyVolSol;
       const VEI = Math.max(0, Math.min(1.0, (buyVolSol - sellVolSol) / (totalVol + 1.0)));
 
       // 4. Entropy-Weighted Whale Exit Signal (W)
