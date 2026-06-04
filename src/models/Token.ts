@@ -140,4 +140,7 @@ TokenSchema.index({ status: 1, firstSeenAt: -1 });
 TokenSchema.index({ buyVelocity: -1, momentum: -1 });
 TokenSchema.index({ status: 1, marketcap: -1 });
 
+// Covered index for alpha distribution query
+TokenSchema.index({ firstSeenAt: 1, alphaScore: 1 });
+
 export default mongoose.model<IToken>('Token', TokenSchema);

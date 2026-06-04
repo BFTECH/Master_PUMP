@@ -201,32 +201,49 @@ export class MetricsCollector {
       const Token = require('../models/Token').default;
       const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
       
-      const tokens = await Token.find({
-        firstSeenAt: { $gte: cutoff }
-      }, { alphaScore: 1 }).lean();
+      const startAgg = Date.now();
+      const results = await Token.aggregate([
+        { $match: { firstSeenAt: { $gte: cutoff } } },
+        {
+          $group: {
+            _id: null,
+            totalEvaluated: { $sum: 1 },
+            countGte40: { $sum: { $cond: [ { $gte: ["$alphaScore", 40] }, 1, 0 ] } },
+            countGte48: { $sum: { $cond: [ { $gte: ["$alphaScore", 48] }, 1, 0 ] } },
+            countGte55: { $sum: { $cond: [ { $gte: ["$alphaScore", 55] }, 1, 0 ] } },
+            countGteThreshold: { $sum: { $cond: [ { $gte: ["$alphaScore", threshold] }, 1, 0 ] } },
+            significantScores: {
+              $push: {
+                $cond: [ { $gte: ["$alphaScore", 10] }, "$alphaScore", "$$REMOVE" ]
+              }
+            }
+          }
+        }
+      ]);
+      const aggDuration = Date.now() - startAgg;
 
-      const totalEvaluated = tokens.length;
-
-      // Filter significant scores (Alpha >= 10) for mathematical distribution stats
-      const significantScores = tokens
-        .map((t: any) => (t.alphaScore || 0) as number)
-        .filter((score: number) => score >= 10)
-        .sort((a: number, b: number) => a - b);
-
-      let countGte40 = 0;
-      let countGte48 = 0;
-      let countGte55 = 0;
-      let countGteThreshold = 0;
-
-      for (const t of tokens) {
-        const score = t.alphaScore || 0;
-        if (score >= 40) countGte40++;
-        if (score >= 48) countGte48++;
-        if (score >= 55) countGte55++;
-        if (score >= threshold) countGteThreshold++;
+      if (!results || results.length === 0) {
+        logger.info(`[ALPHA_DISTRIBUTION] documentsMatched=0 | aggregationMs=${aggDuration} | scoresReturned=0`);
+        return {
+          totalEvaluated: 0,
+          significantCount: 0,
+          avg: 0,
+          median: 0,
+          p90: 0,
+          p95: 0,
+          max: 0,
+          countGte40: 0,
+          countGte48: 0,
+          countGte55: 0,
+          countGteThreshold: 0
+        };
       }
 
-      if (significantScores.length === 0) {
+      const { totalEvaluated, countGte40, countGte48, countGte55, countGteThreshold, significantScores } = results[0];
+      
+      logger.info(`[ALPHA_DISTRIBUTION] documentsMatched=${totalEvaluated} | aggregationMs=${aggDuration} | scoresReturned=${significantScores ? significantScores.length : 0}`);
+
+      if (!significantScores || significantScores.length === 0) {
         return {
           totalEvaluated,
           significantCount: 0,
@@ -242,14 +259,16 @@ export class MetricsCollector {
         };
       }
 
-      const count = significantScores.length;
-      const sum = significantScores.reduce((a: number, b: number) => a + b, 0);
+      // Sort in memory to compute median and percentiles
+      const sorted = [...significantScores].sort((a: number, b: number) => a - b);
+      const count = sorted.length;
+      const sum = sorted.reduce((a: number, b: number) => a + b, 0);
       const avg = Math.round(sum / count);
       
-      const median = significantScores[Math.floor(count * 0.5)];
-      const p90 = significantScores[Math.floor(count * 0.9)] ?? significantScores[count - 1];
-      const p95 = significantScores[Math.floor(count * 0.95)] ?? significantScores[count - 1];
-      const max = significantScores[count - 1];
+      const median = sorted[Math.floor(count * 0.5)];
+      const p90 = sorted[Math.floor(count * 0.9)] ?? sorted[count - 1];
+      const p95 = sorted[Math.floor(count * 0.95)] ?? sorted[count - 1];
+      const max = sorted[count - 1];
 
       return {
         totalEvaluated,
