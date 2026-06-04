@@ -27,6 +27,17 @@ if (!config.telegramToken) {
 
 const bot = new Telegraf(config.telegramToken);
 
+// Diagnostic logger middleware
+bot.use(async (ctx, next) => {
+  logger.info(`[TG_UPDATE] Type: ${ctx.updateType} | User: ${ctx.from?.id} | Data: ${ctx.callbackQuery && 'data' in ctx.callbackQuery ? ctx.callbackQuery.data : 'N/A'}`);
+  try {
+    return await next();
+  } catch (err: any) {
+    logger.error(`[TG_ERROR] Error handling update: ${err.message}`, err);
+    throw err;
+  }
+});
+
 // Apply authorization middleware
 bot.use(authMiddleware);
 
