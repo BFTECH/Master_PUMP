@@ -95,6 +95,14 @@ export interface IToken extends Document {
   timeToPeak?: number;
   decayRate?: number;
 
+  // ── V6.0: 3-Layer Architecture scores ──────────────────────────────────────
+  /** Capa 1 output: raw market energy score ∈ [0,1] */
+  layer1MomentumScore?: number;
+  /** Capa 2 output: structural risk penalty ∈ [0,1] */
+  layer2RiskScore?: number;
+  /** Capa 3 output: final conviction score pre-throttle ∈ [0,1] */
+  layer3FinalScore?: number;
+
   // ── Latency tracking & Canonical tagging
   firstSeenPumpPortal?: Date;
   firstSeenPumpDev?: Date;
@@ -168,6 +176,10 @@ const TokenSchema = new Schema<IToken>({
   exitPressure: { type: Number, default: 0 },
   timeToPeak: { type: Number, default: 0 },
   decayRate: { type: Number, default: 0 },
+  // V6.0: 3-layer architecture
+  layer1MomentumScore: { type: Number, default: 0 },
+  layer2RiskScore: { type: Number, default: 0 },
+  layer3FinalScore: { type: Number, default: 0 },
 
   // Latency tracking & Canonical tagging
   firstSeenPumpPortal: { type: Date },
