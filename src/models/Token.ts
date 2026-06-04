@@ -136,4 +136,8 @@ const TokenSchema = new Schema<IToken>({
 // mongoose allows creating TTL index by setting expires on a date field
 TokenSchema.index({ status: 1, firstSeenAt: -1 });
 
+// Indexes for Top Movers menu
+TokenSchema.index({ buyVelocity: -1, momentum: -1 });
+TokenSchema.index({ status: 1, marketcap: -1 });
+
 export default mongoose.model<IToken>('Token', TokenSchema);

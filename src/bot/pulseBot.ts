@@ -1,5 +1,6 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import { exec } from 'child_process';
+import * as fs from 'fs';
 import { connectDB } from '../utils/db';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
@@ -191,19 +192,57 @@ bot.action(/^menu:alpha:(\d+)$/, async (ctx) => {
 });
 
 bot.action(/^menu:top_movers:(\d+):(velocity|growth)$/, async (ctx) => {
+  const startTotal = Date.now();
   await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
   const mode = ctx.match[2] as 'velocity' | 'growth';
-  const { text, keyboard } = await renderTopMoversMenu(page, mode);
-  await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+  try {
+    const perf: { mongoQueryTime?: number; formattingTime?: number } = {};
+    const { text, keyboard } = await renderTopMoversMenu(page, mode, perf);
+
+    const perfText = `\n\n⏱️ <code>Perf: PM2 check: N/A | DB: ${perf.mongoQueryTime ?? 0}ms | Format: ${perf.formattingTime ?? 0}ms</code>`;
+
+    const startTelegram = Date.now();
+    await ctx.editMessageText(text + perfText, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+    const telegramTime = Date.now() - startTelegram;
+
+    logger.info(
+      `[PERF] [menu:top_movers] PM2 check: N/A | Mongo query: ${perf.mongoQueryTime ?? 0}ms | Formatting: ${perf.formattingTime ?? 0}ms | Telegram editMessage: ${telegramTime}ms | Total: ${Date.now() - startTotal}ms`
+    );
+  } catch (err: any) {
+    if (err.message && err.message.includes('message is not modified')) {
+      // Ignored
+    } else {
+      logger.error('[PULSE_BOT] Error rendering Top Movers panel:', err.message);
+    }
+  }
 });
 
 // Fallback: top_movers without mode defaults to velocity
 bot.action(/^menu:top_movers:(\d+)$/, async (ctx) => {
+  const startTotal = Date.now();
   await ctx.answerCbQuery().catch(() => {});
   const page = parseInt(ctx.match[1], 10);
-  const { text, keyboard } = await renderTopMoversMenu(page, 'velocity');
-  await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+  try {
+    const perf: { mongoQueryTime?: number; formattingTime?: number } = {};
+    const { text, keyboard } = await renderTopMoversMenu(page, 'velocity', perf);
+
+    const perfText = `\n\n⏱️ <code>Perf: PM2 check: N/A | DB: ${perf.mongoQueryTime ?? 0}ms | Format: ${perf.formattingTime ?? 0}ms</code>`;
+
+    const startTelegram = Date.now();
+    await ctx.editMessageText(text + perfText, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+    const telegramTime = Date.now() - startTelegram;
+
+    logger.info(
+      `[PERF] [menu:top_movers_fallback] PM2 check: N/A | Mongo query: ${perf.mongoQueryTime ?? 0}ms | Formatting: ${perf.formattingTime ?? 0}ms | Telegram editMessage: ${telegramTime}ms | Total: ${Date.now() - startTotal}ms`
+    );
+  } catch (err: any) {
+    if (err.message && err.message.includes('message is not modified')) {
+      // Ignored
+    } else {
+      logger.error('[PULSE_BOT] Error rendering Top Movers panel:', err.message);
+    }
+  }
 });
 
 bot.action(/^menu:smart_money:(\d+)$/, async (ctx) => {
@@ -235,10 +274,21 @@ bot.action(/^menu:watchlist:(\d+)$/, async (ctx) => {
 });
 
 bot.action('menu:rendimiento', async (ctx) => {
+  const startTotal = Date.now();
   await ctx.answerCbQuery().catch(() => {});
   try {
-    const { text, keyboard } = await renderRendimientoMenu();
-    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+    const perf: { mongoQueryTime?: number; formattingTime?: number } = {};
+    const { text, keyboard } = await renderRendimientoMenu(perf);
+
+    const perfText = `\n\n⏱️ <code>Perf: PM2 check: N/A | DB: ${perf.mongoQueryTime ?? 0}ms | Format: ${perf.formattingTime ?? 0}ms</code>`;
+
+    const startTelegram = Date.now();
+    await ctx.editMessageText(text + perfText, { parse_mode: 'HTML', reply_markup: keyboard.reply_markup });
+    const telegramTime = Date.now() - startTelegram;
+
+    logger.info(
+      `[PERF] [menu:rendimiento] PM2 check: N/A | Mongo query: ${perf.mongoQueryTime ?? 0}ms | Formatting: ${perf.formattingTime ?? 0}ms | Telegram editMessage: ${telegramTime}ms | Total: ${Date.now() - startTotal}ms`
+    );
   } catch (err: any) {
     if (err.message && err.message.includes('message is not modified')) {
       // Ignored
@@ -328,23 +378,89 @@ function pm2Exec(cmd: string): Promise<string> {
 
 /** Checks if the pulse-ingestion or pulse-workers processes are currently running */
 async function getProcessesRunning(): Promise<boolean> {
+  const pidsDir = '/root/.pm2/pids';
+  const targets = [
+    { name: 'pulse-ingestion', file: `${pidsDir}/pulse-ingestion-0.pid` },
+    { name: 'pulse-workers', file: `${pidsDir}/pulse-workers-1.pid` }
+  ];
+
+  let checkSucceeded = false;
+  let running = false;
+
+  for (const target of targets) {
+    try {
+      if (fs.existsSync(target.file)) {
+        const pidStr = fs.readFileSync(target.file, 'utf8').trim();
+        const pid = parseInt(pidStr, 10);
+        if (!isNaN(pid)) {
+          // Check if process exists by sending signal 0 (does not kill process)
+          process.kill(pid, 0);
+          running = true; // If at least one target is running
+          checkSucceeded = true;
+        }
+      }
+    } catch (err: any) {
+      if (err.code === 'EPERM') {
+        running = true;
+        checkSucceeded = true;
+      } else if (err.code === 'ESRCH') {
+        checkSucceeded = true;
+      }
+    }
+  }
+
+  if (checkSucceeded) {
+    return running;
+  }
+
   try {
     const out = await pm2Exec('pm2 jlist');
     const list: any[] = JSON.parse(out);
-    const targets = list.filter(p =>
+    const pm2Targets = list.filter(p =>
       ['pulse-ingestion', 'pulse-workers'].includes(p.name)
     );
-    // Consider running if at least one target process is online
-    return targets.some(p => p.pm2_env?.status === 'online');
+    return pm2Targets.some(p => p.pm2_env?.status === 'online');
   } catch {
     return false;
   }
 }
 
+interface SistemaPanelResult {
+  healthText: string;
+  keyboard: any;
+  perf: {
+    pm2CheckTime: number;
+    mongoQueryTime: number;
+    formattingTime: number;
+  };
+  timestamp: number;
+}
+
+let cachedSistemaPanel: SistemaPanelResult | null = null;
+const SISTEMA_CACHE_TTL_MS = 30000; // 30 seconds
+
 /** Build the Sistema panel text + keyboard */
-async function buildSistemaPanel() {
+async function buildSistemaPanel(perf?: { pm2CheckTime?: number; mongoQueryTime?: number; formattingTime?: number; cached?: boolean }) {
+  const now = Date.now();
+  if (cachedSistemaPanel && (now - cachedSistemaPanel.timestamp) < SISTEMA_CACHE_TTL_MS) {
+    if (perf) {
+      perf.pm2CheckTime = cachedSistemaPanel.perf.pm2CheckTime;
+      perf.mongoQueryTime = cachedSistemaPanel.perf.mongoQueryTime;
+      perf.formattingTime = cachedSistemaPanel.perf.formattingTime;
+      perf.cached = true;
+    }
+    return {
+      healthText: cachedSistemaPanel.healthText,
+      keyboard: cachedSistemaPanel.keyboard
+    };
+  }
+
+  const startQueries = Date.now();
   const snapshot = await MetricsCollector.getSnapshot();
+  
+  const startPm2 = Date.now();
   const isRunning = await getProcessesRunning();
+  if (perf) perf.pm2CheckTime = Date.now() - startPm2;
 
   // ── RPC Health ──────────────────────────────────────────────────────────
   const pubRpc = getPublicRpcStatus();
@@ -421,7 +537,9 @@ async function buildSistemaPanel() {
   const sysConfig = await getSystemConfig();
   const thresholdVal = sysConfig.minAlphaScoreForAlert || 40;
   const dist = await MetricsCollector.getAlphaDistributionSnapshot(24, thresholdVal);
+  if (perf) perf.mongoQueryTime = Date.now() - startQueries - (perf.pm2CheckTime || 0);
 
+  const startFormatting = Date.now();
   const distText = dist
     ? [
         `• Evaluados (total): <b>${dist.totalEvaluated}</b>`,
@@ -494,18 +612,43 @@ async function buildSistemaPanel() {
     [Markup.button.callback('🏠 Menú Principal', 'menu:main')],
   ]);
 
+  if (perf) perf.formattingTime = Date.now() - startFormatting;
+
+  cachedSistemaPanel = {
+    healthText,
+    keyboard,
+    perf: {
+      pm2CheckTime: perf?.pm2CheckTime ?? 0,
+      mongoQueryTime: perf?.mongoQueryTime ?? 0,
+      formattingTime: perf?.formattingTime ?? 0
+    },
+    timestamp: now
+  };
+
   return { healthText, keyboard };
 }
 
 // Callback route: System Health status page
 bot.action('menu:system', async (ctx) => {
+  const startTotal = Date.now();
   await ctx.answerCbQuery().catch(() => {});
   try {
-    const { healthText, keyboard } = await buildSistemaPanel();
-    await ctx.editMessageText(healthText.trim(), {
+    const perf: { pm2CheckTime?: number; mongoQueryTime?: number; formattingTime?: number; cached?: boolean } = {};
+    const { healthText, keyboard } = await buildSistemaPanel(perf);
+
+    const cacheIndicator = perf.cached ? ' (cache)' : '';
+    const perfText = `\n\n⏱️ <code>Perf: PM2 check: ${perf.pm2CheckTime ?? 0}ms${cacheIndicator} | DB: ${perf.mongoQueryTime ?? 0}ms${cacheIndicator} | Format: ${perf.formattingTime ?? 0}ms${cacheIndicator}</code>`;
+
+    const startTelegram = Date.now();
+    await ctx.editMessageText(healthText.trim() + perfText, {
       parse_mode: 'HTML',
       reply_markup: keyboard.reply_markup
     });
+    const telegramTime = Date.now() - startTelegram;
+
+    logger.info(
+      `[PERF] [menu:system] PM2 check: ${perf.pm2CheckTime ?? 0}ms | Mongo query: ${perf.mongoQueryTime ?? 0}ms | Formatting: ${perf.formattingTime ?? 0}ms | Telegram editMessage: ${telegramTime}ms | Total: ${Date.now() - startTotal}ms | Cache: ${!!perf.cached}`
+    );
   } catch (err: any) {
     if (err.message && err.message.includes('message is not modified')) {
       // Ignored
@@ -521,6 +664,7 @@ bot.action('sistema:pause', async (ctx) => {
   try {
     await pm2Exec('pm2 stop pulse-ingestion pulse-workers');
     logger.info('[PULSE_BOT] [ADMIN] pulse-ingestion and pulse-workers STOPPED by admin.');
+    cachedSistemaPanel = null; // Invalidate cache to show new status immediately
     const { healthText, keyboard } = await buildSistemaPanel();
     await ctx.editMessageText(healthText.trim(), {
       parse_mode: 'HTML',
@@ -538,6 +682,7 @@ bot.action('sistema:resume', async (ctx) => {
   try {
     await pm2Exec('pm2 start pulse-ingestion pulse-workers');
     logger.info('[PULSE_BOT] [ADMIN] pulse-ingestion and pulse-workers STARTED by admin.');
+    cachedSistemaPanel = null; // Invalidate cache to show new status immediately
     const { healthText, keyboard } = await buildSistemaPanel();
     await ctx.editMessageText(healthText.trim(), {
       parse_mode: 'HTML',

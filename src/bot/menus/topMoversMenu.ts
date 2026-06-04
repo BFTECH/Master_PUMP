@@ -7,7 +7,11 @@ import { Markup } from 'telegraf';
  *   - 'velocity' → tokens sorted by buy velocity (was Momentum)
  *   - 'growth'   → tokens sorted by marketcap growth % (was Trending)
  */
-export async function renderTopMoversMenu(page: number, mode: 'velocity' | 'growth' = 'velocity') {
+export async function renderTopMoversMenu(
+  page: number,
+  mode: 'velocity' | 'growth' = 'velocity',
+  perf?: { mongoQueryTime?: number; formattingTime?: number }
+) {
   const pageSize = 5;
   const skip = page * pageSize;
 
@@ -15,6 +19,7 @@ export async function renderTopMoversMenu(page: number, mode: 'velocity' | 'grow
   let total: number;
   let modeLabel: string;
 
+  const startQueries = Date.now();
   if (mode === 'velocity') {
     // ── Buy-Velocity view (was Momentum) ──────────────────────────────────
     modeLabel = '🔥 Velocidad de Compra';
@@ -45,7 +50,9 @@ export async function renderTopMoversMenu(page: number, mode: 'velocity' | 'grow
       _growth: item.growth,
     }));
   }
+  if (perf) perf.mongoQueryTime = Date.now() - startQueries;
 
+  const startFormatting = Date.now();
   // ── Build button rows ──────────────────────────────────────────────────────
   const buttons = tokens.map(t => {
     let label: string;
@@ -81,6 +88,8 @@ export async function renderTopMoversMenu(page: number, mode: 'velocity' | 'grow
     `${headerEmoji} <b>TOP MOVERS — ${modeLabel.toUpperCase()}</b>\n\n` +
     `Listando los tokens con mayor actividad en este momento.\n` +
     `Total: ${total}`;
+
+  if (perf) perf.formattingTime = Date.now() - startFormatting;
 
   return {
     text,

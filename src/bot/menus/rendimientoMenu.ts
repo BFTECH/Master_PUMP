@@ -115,34 +115,40 @@ function roiEmoji(val: number | null): string {
  * Builds the Performance Dashboard by aggregating Alert documents from MongoDB.
  * All ROI data is already populated by RoiTrackerCron (every 15 min).
  */
-export async function renderRendimientoMenu() {
+export async function renderRendimientoMenu(perf?: { mongoQueryTime?: number; formattingTime?: number }) {
   const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
-  // ── 1. Count alerts sent today by type ───────────────────────────────────
-  const [radarHoy, earlyHoy, convictionHoy, totalHoy] = await Promise.all([
-    Alert.countDocuments({ alertType: 'radar', telegramSent: true, createdAt: { $gte: oneDayAgo } }),
-    Alert.countDocuments({ alertType: 'early_alpha', telegramSent: true, createdAt: { $gte: oneDayAgo } }),
-    Alert.countDocuments({ alertType: 'high_conviction', telegramSent: true, createdAt: { $gte: oneDayAgo } }),
-    Alert.countDocuments({ telegramSent: true, createdAt: { $gte: oneDayAgo } }),
-  ]);
+  const startQueries = Date.now();
+  // ── 1. Load alerts sent today ───────────────────────────────────
+  const alertsToday = await Alert.find({
+    telegramSent: true,
+    createdAt: { $gte: oneDayAgo }
+  }).select('alertType').lean();
+
+  const radarHoy = alertsToday.filter(a => a.alertType === 'radar').length;
+  const earlyHoy = alertsToday.filter(a => a.alertType === 'early_alpha').length;
+  const convictionHoy = alertsToday.filter(a => a.alertType === 'high_conviction').length;
+  const totalHoy = alertsToday.length;
 
   // ── 2. Load alerts from last 7 days ──────────────────────────────────────
-  const raw1h = await Alert.find({
-    createdAt: { $gte: sevenDaysAgo },
-    'roiSnapshots.roi1h': { $exists: true },
+  const rawAlerts = await Alert.find({
+    createdAt: { $gte: sevenDaysAgo }
   }).select('alertType roiSnapshots scoreSnapshot marketcapAtAlert').lean();
 
-  const raw6h = await Alert.find({
-    createdAt: { $gte: sevenDaysAgo },
-    'roiSnapshots.roi6h': { $exists: true },
-  }).select('alertType roiSnapshots scoreSnapshot marketcapAtAlert').lean();
+  const raw1h = rawAlerts.filter(a => a.roiSnapshots?.roi1h !== undefined && a.roiSnapshots?.roi1h !== null);
+  const raw6h = rawAlerts.filter(a => a.roiSnapshots?.roi6h !== undefined && a.roiSnapshots?.roi6h !== null);
+  const raw24h = rawAlerts.filter(a => a.roiSnapshots?.roi24h !== undefined && a.roiSnapshots?.roi24h !== null);
 
-  const raw24h = await Alert.find({
-    createdAt: { $gte: sevenDaysAgo },
-    'roiSnapshots.roi24h': { $exists: true },
-  }).select('alertType roiSnapshots scoreSnapshot marketcapAtAlert').lean();
+  // ── 8. Pending ROI snapshots (data debt) ─────────────────────────────────
+  const pendingHoy = await Alert.countDocuments({
+    telegramSent: true,
+    createdAt: { $lte: new Date(Date.now() - 60 * 60 * 1000) }, // older than 1h
+    'roiSnapshots.roi1h': { $exists: false },
+  });
+  if (perf) perf.mongoQueryTime = Date.now() - startQueries;
 
+  const startFormatting = Date.now();
   const preprocessAlerts = (alerts: any[]) => {
     return alerts
       .filter(a => a.marketcapAtAlert === undefined || a.marketcapAtAlert === null || a.marketcapAtAlert >= 500)
@@ -200,13 +206,6 @@ export async function renderRendimientoMenu() {
       bestSignalLine = `  Score ${best.scoreSnapshot.alphaScore} → ${fmtRoi(bestRoi)} en 24h`;
     }
   }
-
-  // ── 8. Pending ROI snapshots (data debt) ─────────────────────────────────
-  const pendingHoy = await Alert.countDocuments({
-    telegramSent: true,
-    createdAt: { $lte: new Date(Date.now() - 60 * 60 * 1000) }, // older than 1h
-    'roiSnapshots.roi1h': { $exists: false },
-  });
 
   // ── 9. Build telegram message ─────────────────────────────────────────────
   const lines = [
@@ -267,6 +266,8 @@ export async function renderRendimientoMenu() {
     [Markup.button.callback('🔄 Actualizar', 'menu:rendimiento')],
     [Markup.button.callback('🏠 Menú Principal', 'menu:main')],
   ]);
+
+  if (perf) perf.formattingTime = Date.now() - startFormatting;
 
   return {
     text: lines.join('\n'),
