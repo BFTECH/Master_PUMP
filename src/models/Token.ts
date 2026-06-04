@@ -28,6 +28,15 @@ export interface IRiskBreakdown {
   sameFundingWallets?: number;
 }
 
+export interface IRejectionDetails {
+  stage: 'candidate_to_promising' | 'promising_to_high_conviction' | 'high_conviction_alert' | 'early_alpha_alert';
+  primaryReason: string;
+  value: number;
+  threshold: number;
+  deficit: number;
+  timestamp: Date;
+}
+
 export interface IToken extends Document {
   mint: string;
   name: string;
@@ -91,6 +100,7 @@ export interface IToken extends Document {
   firstSeenPumpDev?: Date;
   latencyDeltaMs?: number;
   isCanonical?: boolean;
+  lastRejection?: IRejectionDetails;
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -163,7 +173,15 @@ const TokenSchema = new Schema<IToken>({
   firstSeenPumpPortal: { type: Date },
   firstSeenPumpDev: { type: Date },
   latencyDeltaMs: { type: Number },
-  isCanonical: { type: Boolean, default: false }
+  isCanonical: { type: Boolean, default: false },
+  lastRejection: {
+    stage: { type: String, enum: ['candidate_to_promising', 'promising_to_high_conviction', 'high_conviction_alert', 'early_alpha_alert'] },
+    primaryReason: { type: String },
+    value: { type: Number },
+    threshold: { type: Number },
+    deficit: { type: Number },
+    timestamp: { type: Date }
+  }
 });
 
 // TTL index to automatically purge dead or rugged tokens after 7 days

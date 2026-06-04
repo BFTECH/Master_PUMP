@@ -642,19 +642,82 @@ export class AlphaScoreEngine {
 
       // 2. Transition from Candidate -> Promising (Fase 2)
       if (token.status === 'candidate') {
-        if (P_conviction > regimeParams.thresholdPromising && P_prev > 0.5 && C_prime > 0.4) {
+        const conds = [
+          { name: 'p_conviction', value: P_conviction, threshold: regimeParams.thresholdPromising, operator: 'gt' },
+          { name: 'p_prev', value: P_prev, threshold: 0.5, operator: 'gt' },
+          { name: 'c_prime', value: C_prime, threshold: 0.4, operator: 'gt' }
+        ];
+
+        const failures = conds
+          .map(c => {
+            const deficit = c.operator === 'gt' ? c.threshold - c.value : c.value - c.threshold;
+            return { ...c, deficit };
+          })
+          .filter(f => f.deficit > 0);
+
+        if (failures.length === 0) {
           logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted candidate -> promising (P: ${P_conviction.toFixed(2)}, P_prev: ${P_prev.toFixed(2)}, C': ${C_prime.toFixed(2)})`);
           token.status = 'promising';
           await MetricsCollector.incrementProgressionsEarlyTotal();
+        } else {
+          const primary = failures.reduce((max, f) => f.deficit > max.deficit ? f : max, failures[0]);
+          token.lastRejection = {
+            stage: 'candidate_to_promising',
+            primaryReason: primary.name,
+            value: primary.value,
+            threshold: primary.threshold,
+            deficit: primary.deficit,
+            timestamp: new Date()
+          };
+
+          for (const f of failures) {
+            await MetricsCollector.incrementRejection('candidate_to_promising', f.name);
+            if (f.deficit <= 0.05) {
+              await MetricsCollector.incrementNearMiss('candidate_to_promising', f.name);
+            }
+          }
         }
       }
 
       // 3. Transition to High Conviction Candidate (Fase 3)
       if (token.status === 'promising') {
-        if (P_conviction > regimeParams.thresholdHighConviction && S > 0.65 && E < 0.4 && M > 0.7 && C_prime > 0.6 && (M - prevM > 0)) {
+        const conds = [
+          { name: 'p_conviction', value: P_conviction, threshold: regimeParams.thresholdHighConviction, operator: 'gt' },
+          { name: 'sustainability', value: S, threshold: 0.65, operator: 'gt' },
+          { name: 'exit_pressure', value: E, threshold: 0.4, operator: 'lt' },
+          { name: 'momentum', value: M, threshold: 0.7, operator: 'gt' },
+          { name: 'c_prime', value: C_prime, threshold: 0.6, operator: 'gt' },
+          { name: 'momentum_growth', value: M - prevM, threshold: 0, operator: 'gt' }
+        ];
+
+        const failures = conds
+          .map(c => {
+            const deficit = c.operator === 'gt' ? c.threshold - c.value : c.value - c.threshold;
+            return { ...c, deficit };
+          })
+          .filter(f => f.deficit > 0);
+
+        if (failures.length === 0) {
           logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted promising -> high_conviction_candidate (P: ${P_conviction.toFixed(2)}, M: ${M.toFixed(2)}, C': ${C_prime.toFixed(2)}, S: ${S.toFixed(2)}, E: ${E.toFixed(2)})`);
           token.status = 'high_conviction_candidate';
           await MetricsCollector.incrementProgressionsLateTotal();
+        } else {
+          const primary = failures.reduce((max, f) => f.deficit > max.deficit ? f : max, failures[0]);
+          token.lastRejection = {
+            stage: 'promising_to_high_conviction',
+            primaryReason: primary.name,
+            value: primary.value,
+            threshold: primary.threshold,
+            deficit: primary.deficit,
+            timestamp: new Date()
+          };
+
+          for (const f of failures) {
+            await MetricsCollector.incrementRejection('promising_to_high_conviction', f.name);
+            if (f.deficit <= 0.05) {
+              await MetricsCollector.incrementNearMiss('promising_to_high_conviction', f.name);
+            }
+          }
         }
       }
 
@@ -795,6 +858,87 @@ export class AlphaScoreEngine {
         alertType = 'high_conviction';
       } else if (meetsEarlyConviction) {
         alertType = 'early_alpha';
+      } else {
+        // Evaluate rejection details
+        if (token.status === 'high_conviction_candidate') {
+          const hcConds = [
+            { name: 'regime_confidence', value: regimeConfidence, threshold: 0.5, operator: 'gt' },
+            { name: 'market_score', value: marketScore, threshold: 60, operator: 'gt' },
+            { name: 'sniper_score', value: sniperScore, threshold: 35, operator: 'lt' }
+          ];
+
+          const hcFailures = hcConds
+            .map(c => {
+              const deficit = c.operator === 'gt' ? c.threshold - c.value : c.value - c.threshold;
+              return { ...c, deficit };
+            })
+            .filter(f => f.deficit > 0);
+
+          if (hcFailures.length > 0) {
+            const primary = hcFailures.reduce((max, f) => f.deficit > max.deficit ? f : max, hcFailures[0]);
+            token.lastRejection = {
+              stage: 'high_conviction_alert',
+              primaryReason: primary.name,
+              value: primary.value,
+              threshold: primary.threshold,
+              deficit: primary.deficit,
+              timestamp: new Date()
+            };
+
+            for (const f of hcFailures) {
+              await MetricsCollector.incrementRejection('high_conviction_alert', f.name);
+              if (f.deficit <= 0.05) {
+                await MetricsCollector.incrementNearMiss('high_conviction_alert', f.name);
+              }
+            }
+          }
+        } else if (token.status === 'candidate' || token.status === 'promising') {
+          const eaConds = [
+            { name: 'regime_confidence', value: regimeConfidence, threshold: 0.5, operator: 'lt' },
+            { name: 'market_score', value: marketScore, threshold: 50, operator: 'gt' },
+            { name: 'sniper_score', value: sniperScore, threshold: 45, operator: 'lt' },
+            { name: 'instant_reversals', value: instantReversalCount, threshold: 0, operator: 'eq' },
+            { name: 'wallet_dispersion', value: walletDispersionSlope, threshold: 0, operator: 'gt' }
+          ];
+
+          const eaFailures = eaConds
+            .map(c => {
+              let deficit = 0;
+              if (c.operator === 'gt') {
+                deficit = c.threshold - c.value;
+              } else if (c.operator === 'lt') {
+                deficit = c.value - c.threshold;
+              } else if (c.operator === 'eq') {
+                deficit = c.value !== c.threshold ? Math.abs(c.value - c.threshold) : 0;
+              }
+              return { ...c, deficit };
+            })
+            .filter(f => f.deficit > 0);
+
+          if (eaFailures.length > 0) {
+            const wasTransitionRejected = token.lastRejection && 
+              (token.lastRejection.stage === 'candidate_to_promising' || token.lastRejection.stage === 'promising_to_high_conviction');
+            
+            if (!wasTransitionRejected) {
+              const primary = eaFailures.reduce((max, f) => f.deficit > max.deficit ? f : max, eaFailures[0]);
+              token.lastRejection = {
+                stage: 'early_alpha_alert',
+                primaryReason: primary.name,
+                value: primary.value,
+                threshold: primary.threshold,
+                deficit: primary.deficit,
+                timestamp: new Date()
+              };
+            }
+
+            for (const f of eaFailures) {
+              await MetricsCollector.incrementRejection('early_alpha_alert', f.name);
+              if (f.deficit <= 0.05) {
+                await MetricsCollector.incrementNearMiss('early_alpha_alert', f.name);
+              }
+            }
+          }
+        }
       }
 
       if (alertType) {

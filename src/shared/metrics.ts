@@ -102,6 +102,14 @@ export class MetricsCollector {
     return this.incrementKey('pulse:metrics:false_progressions_late');
   }
 
+  public static incrementRejection(stage: string, field: string) {
+    return this.incrementKey(`pulse:metrics:rejections:${stage}:${field}`);
+  }
+
+  public static incrementNearMiss(stage: string, field: string) {
+    return this.incrementKey(`pulse:metrics:rejections:near_miss:${stage}:${field}`);
+  }
+
   public static recordLatency(ms: number) {
     try {
       const redis = QueueManager.getRedisConnection();
@@ -351,6 +359,52 @@ export class MetricsCollector {
 
   private static async report() {
     const redis = QueueManager.getRedisConnection();
+
+    const rejectionKeys = [
+      'candidate_to_promising:p_conviction',
+      'candidate_to_promising:p_prev',
+      'candidate_to_promising:c_prime',
+      'promising_to_high_conviction:p_conviction',
+      'promising_to_high_conviction:sustainability',
+      'promising_to_high_conviction:exit_pressure',
+      'promising_to_high_conviction:momentum',
+      'promising_to_high_conviction:c_prime',
+      'promising_to_high_conviction:momentum_growth',
+      'high_conviction_alert:regime_confidence',
+      'high_conviction_alert:market_score',
+      'high_conviction_alert:sniper_score',
+      'early_alpha_alert:regime_confidence',
+      'early_alpha_alert:market_score',
+      'early_alpha_alert:sniper_score',
+      'early_alpha_alert:instant_reversals',
+      'early_alpha_alert:wallet_dispersion'
+    ];
+
+    const rejectionPromises = rejectionKeys.map(async (k) => {
+      const rejVal = await redis.get(`pulse:metrics:rejections:${k}`).catch(() => '0');
+      const nmVal = await redis.get(`pulse:metrics:rejections:near_miss:${k}`).catch(() => '0');
+      return {
+        key: k,
+        rejections: parseInt(rejVal || '0', 10),
+        nearMisses: parseInt(nmVal || '0', 10)
+      };
+    });
+
+    const rejectionStats = await Promise.all(rejectionPromises);
+    const totalRejections = rejectionStats.reduce((sum, item) => sum + item.rejections, 0);
+
+    const rankingList = rejectionStats
+      .filter(item => item.rejections > 0)
+      .sort((a, b) => b.rejections - a.rejections)
+      .map(item => {
+        const pct = totalRejections > 0 ? ((item.rejections / totalRejections) * 100).toFixed(1) + '%' : '0%';
+        return `${item.key}: ${item.rejections} (${pct})`;
+      });
+
+    const nearMissesList = rejectionStats
+      .filter(item => item.nearMisses > 0)
+      .map(item => `${item.key}: ${item.nearMisses}`);
+
     const latenciesRaw = await redis.lrange('pulse:metrics:latencies', 0, 99).catch(() => []);
     const latencies = latenciesRaw.map(v => parseFloat(v)).filter(v => !isNaN(v));
     const avgLatency = latencies.length > 0
@@ -499,6 +553,11 @@ export class MetricsCollector {
         prs
       },
       errorsByModule,
+      rejections: {
+        total: totalRejections,
+        ranking: rankingList,
+        nearMisses: nearMissesList
+      },
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
         alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),
@@ -520,6 +579,52 @@ export class MetricsCollector {
 
   public static async getSnapshot() {
     const redis = QueueManager.getRedisConnection();
+
+    const rejectionKeys = [
+      'candidate_to_promising:p_conviction',
+      'candidate_to_promising:p_prev',
+      'candidate_to_promising:c_prime',
+      'promising_to_high_conviction:p_conviction',
+      'promising_to_high_conviction:sustainability',
+      'promising_to_high_conviction:exit_pressure',
+      'promising_to_high_conviction:momentum',
+      'promising_to_high_conviction:c_prime',
+      'promising_to_high_conviction:momentum_growth',
+      'high_conviction_alert:regime_confidence',
+      'high_conviction_alert:market_score',
+      'high_conviction_alert:sniper_score',
+      'early_alpha_alert:regime_confidence',
+      'early_alpha_alert:market_score',
+      'early_alpha_alert:sniper_score',
+      'early_alpha_alert:instant_reversals',
+      'early_alpha_alert:wallet_dispersion'
+    ];
+
+    const rejectionPromises = rejectionKeys.map(async (k) => {
+      const rejVal = await redis.get(`pulse:metrics:rejections:${k}`).catch(() => '0');
+      const nmVal = await redis.get(`pulse:metrics:rejections:near_miss:${k}`).catch(() => '0');
+      return {
+        key: k,
+        rejections: parseInt(rejVal || '0', 10),
+        nearMisses: parseInt(nmVal || '0', 10)
+      };
+    });
+
+    const rejectionStats = await Promise.all(rejectionPromises);
+    const totalRejections = rejectionStats.reduce((sum, item) => sum + item.rejections, 0);
+
+    const rankingList = rejectionStats
+      .filter(item => item.rejections > 0)
+      .sort((a, b) => b.rejections - a.rejections)
+      .map(item => {
+        const pct = totalRejections > 0 ? ((item.rejections / totalRejections) * 100).toFixed(1) + '%' : '0%';
+        return `${item.key}: ${item.rejections} (${pct})`;
+      });
+
+    const nearMissesList = rejectionStats
+      .filter(item => item.nearMisses > 0)
+      .map(item => `${item.key}: ${item.nearMisses}`);
+
     const latenciesRaw = await redis.lrange('pulse:metrics:latencies', 0, 99).catch(() => []);
     const latencies = latenciesRaw.map(v => parseFloat(v)).filter(v => !isNaN(v));
     const avgLatency = latencies.length > 0
@@ -652,6 +757,11 @@ export class MetricsCollector {
       rpcAvoidedSigCheck: parseInt(rpcAvoidedSigCheck || '0', 10),
       tokensDeadEarly: parseInt(tokensDeadEarly || '0', 10),
       errorsByModule: formattedErrors,
+      rejections: {
+        total: totalRejections,
+        ranking: rankingList,
+        nearMisses: nearMissesList
+      },
       progressionsEarlyTotal: pEarly,
       progressionsLateTotal: pLate,
       falseProgressionsEarly: fEarly,
