@@ -629,7 +629,8 @@ export class AlphaScoreEngine {
         token.screeningCycles = (token.screeningCycles || 0) + 1;
       }
 
-      const P_prev = prevAlphaScore / 100;
+      // Cold-start bypass: if screeningCycles <= 1 (first run), P_prev defaults to 0.55 to pass the threshold of 0.50.
+      const P_prev = (token.screeningCycles || 1) <= 1 ? 0.55 : prevAlphaScore / 100;
 
       // 1. Dead Early Rule (only for candidate, requires 2 cycles)
       if (token.status === 'candidate' && (token.screeningCycles || 0) >= 2) {
@@ -640,10 +641,14 @@ export class AlphaScoreEngine {
         }
       }
 
+      // Dynamic CHOP threshold adjustment
+      const chopPressureFactor = (regimeParams.regime === 'CHOP' || regimeParams.regime === 'MANIPULATION_CHOP') ? 0.05 : 0;
+      const dynamicThresholdPromising = regimeParams.thresholdPromising - chopPressureFactor;
+
       // 2. Transition from Candidate -> Promising (Fase 2)
       if (token.status === 'candidate') {
         const conds = [
-          { name: 'p_conviction', value: P_conviction, threshold: regimeParams.thresholdPromising, operator: 'gt' },
+          { name: 'p_conviction', value: P_conviction, threshold: dynamicThresholdPromising, operator: 'gt' },
           { name: 'p_prev', value: P_prev, threshold: 0.5, operator: 'gt' },
           { name: 'c_prime', value: C_prime, threshold: 0.4, operator: 'gt' }
         ];
