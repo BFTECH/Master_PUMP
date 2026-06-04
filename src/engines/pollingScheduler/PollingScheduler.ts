@@ -74,6 +74,14 @@ class PollingSchedulerService {
 
         if (token.firstSeenAt && (Date.now() - new Date(token.firstSeenAt).getTime() > maxAgeMs)) {
           logger.info(`[POLLING_SCHEDULER] Token ${mint} reached max polling age (${maxAgeMs / 1000 / 60} mins) for status ${token.status}. Marking as dead and cancelling polling.`);
+          
+          const { MetricsCollector } = await import('../../shared/metrics');
+          if (token.status === 'promising') {
+            await MetricsCollector.incrementFalseProgressionsEarly();
+          } else if (token.status === 'high_conviction_candidate') {
+            await MetricsCollector.incrementFalseProgressionsLate();
+          }
+
           await Token.updateOne({ mint }, { status: 'dead' });
           this.cancelReanalysis(mint);
           return;

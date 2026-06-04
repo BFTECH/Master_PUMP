@@ -337,8 +337,34 @@ export class AlphaScoreEngine {
       const rawGamma = baseGamma * (0.75 + rho);
       const dynamicGamma = Math.max(0.8, Math.min(4.5, rawGamma));
 
-      // Compute final score
-      const finalScore = Math.max(0, Math.min(100, Math.round(combinedPositive * penaltyFactor * Math.pow(1 - R_calibrated, dynamicGamma))));
+      // 🧮 V4.5 Confidence + Momentum Dual-Score Model
+      let Vacc = 0;
+      let Hgrowth = 0;
+      if (token.metrics && token.metrics.length >= 2) {
+        const curr = token.metrics[token.metrics.length - 1];
+        const prev = token.metrics[token.metrics.length - 2];
+        const volDelta = curr.volume - prev.volume;
+        Vacc = Math.max(0, Math.min(1.0, volDelta / (prev.volume + 0.1)));
+        const holderDelta = curr.holders - prev.holders;
+        Hgrowth = Math.max(0, Math.min(1.0, holderDelta / (prev.holders + 1)));
+      }
+
+      const totalVol = buyVolSol + sellVolSol;
+      const Bnetflow = Math.max(0, Math.min(1.0, totalVol > 0 ? buyVolSol / totalVol : 0.5));
+      const Pacc = Math.max(0, Math.min(1.0, Math.tanh(0.3 * (token.momentum || 0))));
+
+      const M = Math.max(0, Math.min(1.0, 0.3 * Vacc + 0.25 * Hgrowth + 0.25 * Bnetflow + 0.2 * Pacc));
+
+      const R_noise = Math.max(0, Math.min(0.8, 1.0 - ((token.holders || 0) / 50)));
+      const R_manipulation = Math.min(1.0, sniperScore / 100);
+      const prevM = token.momentumScore !== undefined ? token.momentumScore : 0.0;
+      const R_instability = Math.min(0.5, Math.abs(M - prevM) / (prevM + 0.01));
+
+      const C = Math.max(0, Math.min(1.0, 1.0 - (R_noise + R_manipulation + R_instability)));
+
+      // Non-linear logistic gate for conviction probability
+      const P_conviction = 1.0 / (1.0 + Math.exp(-(2.2 * M + 1.8 * C + 3.5 * M * C - 2.0)));
+      const finalScore = Math.round(P_conviction * 100);
 
       // ───────────────────────────────────────────────────────────────────────
       // Memoria de Estado y Cálculo de Velocidades de Primer Orden
@@ -374,47 +400,32 @@ export class AlphaScoreEngine {
         token.screeningCycles = (token.screeningCycles || 0) + 1;
       }
 
-      let hasVolumeGrowth = false;
-      let hasHoldersGrowth = false;
-      let netBuysPositive = false;
-
-      if (token.metrics && token.metrics.length >= 2) {
-        const currentMetric = token.metrics[token.metrics.length - 1];
-        const prevMetric = token.metrics[token.metrics.length - 2];
-        hasVolumeGrowth = currentMetric.volume > prevMetric.volume;
-        hasHoldersGrowth = currentMetric.holders > prevMetric.holders;
-      } else {
-        hasVolumeGrowth = true;
-        hasHoldersGrowth = true;
-      }
-
-      const buysCount = trades.filter(t => t.side === 'buy').length;
-      const sellsCount = trades.filter(t => t.side === 'sell').length;
-      netBuysPositive = buysCount > sellsCount;
+      const P_prev = prevAlphaScore / 100;
 
       // 1. Dead Early Rule (only for candidate, requires 2 cycles)
       if (token.status === 'candidate' && (token.screeningCycles || 0) >= 2) {
-        if (finalScore < 20 || !hasVolumeGrowth || !hasHoldersGrowth) {
-          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) marked as dead_early (Cycles: ${token.screeningCycles}, Score: ${finalScore}, Vol Growth: ${hasVolumeGrowth}, Holders Growth: ${hasHoldersGrowth})`);
+        if (C < 0.25 && M < 0.3) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) marked as dead_early (Cycles: ${token.screeningCycles}, M: ${M.toFixed(2)}, C: ${C.toFixed(2)})`);
           token.status = 'dead_early';
-          const { MetricsCollector } = await import('../../shared/metrics');
           await MetricsCollector.incrementTokensDeadEarly();
         }
       }
 
       // 2. Transition from Candidate -> Promising (Fase 2)
       if (token.status === 'candidate') {
-        if (finalScore >= 20 && hasVolumeGrowth && netBuysPositive && token.holders >= 2) {
-          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted candidate -> promising`);
+        if (P_conviction > 0.55 && P_prev > 0.5 && C > 0.4) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted candidate -> promising (P: ${P_conviction.toFixed(2)}, P_prev: ${P_prev.toFixed(2)}, C: ${C.toFixed(2)})`);
           token.status = 'promising';
+          await MetricsCollector.incrementProgressionsEarlyTotal();
         }
       }
 
       // 3. Transition to High Conviction Candidate (Fase 3)
-      if (['candidate', 'promising'].includes(token.status)) {
-        if (finalScore >= 40 && token.momentum > 0 && hasVolumeGrowth && sniperScore < 50) {
-          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted to high_conviction_candidate`);
+      if (token.status === 'promising') {
+        if (P_conviction > 0.75 && M > 0.7 && C > 0.6 && (M - prevM > 0)) {
+          logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) promoted promising -> high_conviction_candidate (P: ${P_conviction.toFixed(2)}, M: ${M.toFixed(2)}, C: ${C.toFixed(2)}, M_slope: ${(M - prevM).toFixed(2)})`);
           token.status = 'high_conviction_candidate';
+          await MetricsCollector.incrementProgressionsLateTotal();
         }
       }
 
@@ -424,6 +435,7 @@ export class AlphaScoreEngine {
         if (ageMs > 30 * 60 * 1000) {
           logger.info(`[STATE_TRANSITION] Token ${token.symbol} (${mint}) failed to improve in 30 mins. Marking as dead.`);
           token.status = 'dead';
+          await MetricsCollector.incrementFalseProgressionsEarly();
         }
       }
 
@@ -431,6 +443,8 @@ export class AlphaScoreEngine {
       token.riskVelocity = dR_dt;
       token.alphaVelocity = dAlpha_dt;
       token.alphaScore = finalScore;
+      token.momentumScore = M;
+      token.confidenceScore = C;
       
       // Update the current metrics snapshot if one exists
       if (token.metrics && token.metrics.length > 0) {
@@ -442,8 +456,8 @@ export class AlphaScoreEngine {
       await token.save();
 
       logger.info(
-        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V4.0 calculated. ` +
-        `Score: ${finalScore} (Base=${positiveBase.toFixed(1)}, QBoost=${qualityBoost.toFixed(2)}, Combined=${combinedPositive.toFixed(1)}, Penalty=${penaltyFactor.toFixed(3)}, R=${regimeConfidence.toFixed(3)}, R_cal=${R_calibrated.toFixed(3)}, ρ=${rho.toFixed(2)}, SM=${smartMoneyCount}, dα/dt=${dAlpha_dt.toFixed(3)})`
+        `[ALPHA_SCORE_ENGINE] Token ${token.symbol} V4.5 calculated. ` +
+        `Score: ${finalScore} (M=${M.toFixed(3)}, C=${C.toFixed(3)}, P_conv=${P_conviction.toFixed(3)}, prevM=${prevM.toFixed(3)}, SM=${smartMoneyCount}, dα/dt=${dAlpha_dt.toFixed(3)})`
       );
 
       // Update reanalysis interval based on new score

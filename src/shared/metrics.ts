@@ -86,6 +86,22 @@ export class MetricsCollector {
     return this.incrementKey('pulse:metrics:tokens_dead_early');
   }
 
+  public static incrementProgressionsEarlyTotal() {
+    return this.incrementKey('pulse:metrics:progressions_early_total');
+  }
+
+  public static incrementProgressionsLateTotal() {
+    return this.incrementKey('pulse:metrics:progressions_late_total');
+  }
+
+  public static incrementFalseProgressionsEarly() {
+    return this.incrementKey('pulse:metrics:false_progressions_early');
+  }
+
+  public static incrementFalseProgressionsLate() {
+    return this.incrementKey('pulse:metrics:false_progressions_late');
+  }
+
   public static recordLatency(ms: number) {
     try {
       const redis = QueueManager.getRedisConnection();
@@ -143,6 +159,20 @@ export class MetricsCollector {
     const rpcAvoidedSigCheck = await redis.get('pulse:metrics:rpc_avoided_sig_check').catch(() => '0');
     const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
 
+    // Split FPR metrics
+    const progressionsEarlyTotal = await redis.get('pulse:metrics:progressions_early_total').catch(() => '0');
+    const progressionsLateTotal = await redis.get('pulse:metrics:progressions_late_total').catch(() => '0');
+    const falseProgressionsEarly = await redis.get('pulse:metrics:false_progressions_early').catch(() => '0');
+    const falseProgressionsLate = await redis.get('pulse:metrics:false_progressions_late').catch(() => '0');
+
+    const pEarly = parseInt(progressionsEarlyTotal || '0', 10);
+    const pLate = parseInt(progressionsLateTotal || '0', 10);
+    const fEarly = parseInt(falseProgressionsEarly || '0', 10);
+    const fLate = parseInt(falseProgressionsLate || '0', 10);
+
+    const earlyFpr = pEarly > 0 ? (fEarly / pEarly) * 100 : 0;
+    const lateFpr = pLate > 0 ? (fLate / pLate) * 100 : 0;
+
     const Token = require('../models/Token').default;
     const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
       Token.countDocuments({ status: 'candidate' }),
@@ -171,6 +201,12 @@ export class MetricsCollector {
       rpcAvoidedDedup: parseInt(rpcAvoidedDedup || '0', 10),
       rpcAvoidedSigCheck: parseInt(rpcAvoidedSigCheck || '0', 10),
       tokensDeadEarly: parseInt(tokensDeadEarly || '0', 10),
+      earlyFpr: earlyFpr.toFixed(1) + '%',
+      lateFpr: lateFpr.toFixed(1) + '%',
+      progressionsEarlyTotal: pEarly,
+      progressionsLateTotal: pLate,
+      falseProgressionsEarly: fEarly,
+      falseProgressionsLate: fLate,
       errorsByModule,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
@@ -219,6 +255,20 @@ export class MetricsCollector {
     const rpcAvoidedSigCheck = await redis.get('pulse:metrics:rpc_avoided_sig_check').catch(() => '0');
     const tokensDeadEarly = await redis.get('pulse:metrics:tokens_dead_early').catch(() => '0');
 
+    // Split FPR metrics
+    const progressionsEarlyTotal = await redis.get('pulse:metrics:progressions_early_total').catch(() => '0');
+    const progressionsLateTotal = await redis.get('pulse:metrics:progressions_late_total').catch(() => '0');
+    const falseProgressionsEarly = await redis.get('pulse:metrics:false_progressions_early').catch(() => '0');
+    const falseProgressionsLate = await redis.get('pulse:metrics:false_progressions_late').catch(() => '0');
+
+    const pEarly = parseInt(progressionsEarlyTotal || '0', 10);
+    const pLate = parseInt(progressionsLateTotal || '0', 10);
+    const fEarly = parseInt(falseProgressionsEarly || '0', 10);
+    const fLate = parseInt(falseProgressionsLate || '0', 10);
+
+    const earlyFpr = pEarly > 0 ? (fEarly / pEarly) * 100 : 0;
+    const lateFpr = pLate > 0 ? (fLate / pLate) * 100 : 0;
+
     const Token = require('../models/Token').default;
     const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
       Token.countDocuments({ status: 'candidate' }),
@@ -255,6 +305,12 @@ export class MetricsCollector {
       rpcAvoidedSigCheck: parseInt(rpcAvoidedSigCheck || '0', 10),
       tokensDeadEarly: parseInt(tokensDeadEarly || '0', 10),
       errorsByModule: formattedErrors,
+      progressionsEarlyTotal: pEarly,
+      progressionsLateTotal: pLate,
+      falseProgressionsEarly: fEarly,
+      falseProgressionsLate: fLate,
+      earlyFpr,
+      lateFpr,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
         alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),

@@ -593,6 +593,8 @@ async function buildSistemaPanel(perf?: { pm2CheckTime?: number; mongoQueryTime?
     `  ↳ Promising: <b>${snapshot.funnel?.promisingCount ?? 0}</b>`,
     `  ↳ High Conviction: <b>${snapshot.funnel?.highConvictionCandidatesCount ?? 0}</b>`,
     `  ↳ Alertas Generadas: <b>${snapshot.funnel?.signalsGenerated ?? 0}</b>`,
+    `  ↳ Early FPR: <b>${(snapshot as any).earlyFpr.toFixed(1)}%</b> (f: ${(snapshot as any).falseProgressionsEarly} / t: ${(snapshot as any).progressionsEarlyTotal})`,
+    `  ↳ Late FPR: <b>${(snapshot as any).lateFpr.toFixed(1)}%</b> (f: ${(snapshot as any).falseProgressionsLate} / t: ${(snapshot as any).progressionsLateTotal})`,
     '',
     '<b>⚡ Eficiencia de Consultas RPC:</b>',
     `• RPC por Alerta: <b>${snapshot.rpcPerSignal.toFixed(2)}</b>`,

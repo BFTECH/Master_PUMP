@@ -76,6 +76,8 @@ export interface IToken extends Document {
   sniperScore?: number;      // S_sniper (0 - 100)
   lastProcessedSignature?: string;
   screeningCycles?: number;
+  momentumScore?: number;
+  confidenceScore?: number;
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -110,6 +112,8 @@ const TokenSchema = new Schema<IToken>({
   graduatedAt: { type: Date },
   lastProcessedSignature: { type: String },
   screeningCycles: { type: Number, default: 0 },
+  momentumScore: { type: Number, default: 0 },
+  confidenceScore: { type: Number, default: 0 },
 
   // V3 fields
   riskBreakdown: {

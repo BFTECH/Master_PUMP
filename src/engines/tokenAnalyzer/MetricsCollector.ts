@@ -128,11 +128,6 @@ export class MetricsCollector {
       token.buyVelocity = buyVelocity;
       token.momentum = momentum;
       token.lastUpdatedAt = new Date();
-      
-      // If token status is still 'new', but we see active trades, upgrade to 'watching'
-      if (token.status === 'new' && (buyCount60s + sellCount60s) > 2) {
-        token.status = 'watching';
-      }
 
       // 8. Save snapshot in metrics[] if 60s lock is available (consolidated into single save to avoid race condition)
       const snapshotLockKey = `pulse:token:${mint}:snapshot_lock`;
@@ -160,9 +155,28 @@ export class MetricsCollector {
 
       // 9. Enqueue to Risk analysis (P3: throttle — max 1 job per token per 30s)
       const riskThrottleKey = `pulse:risk:throttle:${mint}`;
-      const canEnqueueRisk = await redis.set(riskThrottleKey, '1', 'PX', 30000, 'NX');
-      if (canEnqueueRisk === 'OK') {
-        await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis:${mint}`, removeOnComplete: true, removeOnFail: true });
+      const confidence = token.confidenceScore || 0;
+      const isSpike = (volumeSol60s > 10 || buyVelocity > 15) && confidence >= 0.3;
+
+      let shouldEnqueue = false;
+      if (isSpike) {
+        logger.info(`[METRICS_COLLECTOR] Event-driven bump triggered for ${token.symbol || mint} (Vol: ${volumeSol60s.toFixed(2)} SOL, Buys: ${buyVelocity}, Conf: ${confidence.toFixed(2)}). Bypassing throttle.`);
+        shouldEnqueue = true;
+        await redis.set(riskThrottleKey, '1', 'PX', 30000);
+      } else {
+        const canEnqueueRisk = await redis.set(riskThrottleKey, '1', 'PX', 30000, 'NX');
+        if (canEnqueueRisk === 'OK') {
+          shouldEnqueue = true;
+        }
+      }
+
+      if (shouldEnqueue) {
+        const existingJob = await riskAnalysisQueue.getJob(`risk-analysis:${mint}`);
+        if (!existingJob) {
+          await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis:${mint}`, removeOnComplete: true, removeOnFail: true });
+        } else {
+          logger.debug(`[METRICS_COLLECTOR] Job risk-analysis:${mint} already exists in queue. Skipping duplicate enqueue.`);
+        }
       } else {
         logger.debug(`[METRICS_COLLECTOR] Risk analysis throttled for ${mint}`);
       }

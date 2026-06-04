@@ -25,17 +25,28 @@ export class TradeReconstructionEngine {
     }
 
     let tokenDocStatus = 'candidate';
+    let confidence = 0;
+    let lastVolume = 0;
     try {
-      const tokenDoc = await Token.findOne({ mint }, { status: 1 }).lean();
-      if (tokenDoc && tokenDoc.status) {
-        tokenDocStatus = tokenDoc.status;
+      const tokenDoc = await Token.findOne({ mint }, { status: 1, confidenceScore: 1, metrics: 1 }).lean();
+      if (tokenDoc) {
+        if (tokenDoc.status) tokenDocStatus = tokenDoc.status;
+        if (tokenDoc.confidenceScore) confidence = tokenDoc.confidenceScore;
+        if (tokenDoc.metrics && tokenDoc.metrics.length > 0) {
+          lastVolume = tokenDoc.metrics[tokenDoc.metrics.length - 1].volume || 0;
+        }
       }
     } catch (err: any) {
       logger.error(`[TRADE_RECON_ENGINE] Error loading token status for ${mint}:`, err.message);
     }
 
     if (tokenDocStatus === 'candidate' || tokenDocStatus === 'promising') {
-      limit = 10;
+      if (lastVolume > 15 && confidence > 0.4) {
+        limit = 30; // Selective deep fetch for highly promising candidates
+        logger.info(`[TRADE_RECON_ENGINE] Selective deep fetch triggered for ${tokenDocStatus} ${mint} (Vol: ${lastVolume.toFixed(2)} SOL, Conf: ${confidence.toFixed(2)})`);
+      } else {
+        limit = 10;
+      }
     }
 
     logger.info(`[TRADE_RECON_ENGINE] Reconstructing trades for token: ${mint} (Limit: ${limit})`);
