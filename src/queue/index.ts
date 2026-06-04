@@ -33,7 +33,7 @@ async function startWorkers() {
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
     const activeTokens = await Token.find({
       status: 'new',
-      createdAt: { $gte: twoHoursAgo }
+      firstSeenAt: { $gte: twoHoursAgo }
     });
     if (activeTokens.length > 0) {
       logger.info(`[WORKERS_STARTUP] Rescheduling reanalysis for ${activeTokens.length} active tokens found in DB.`);

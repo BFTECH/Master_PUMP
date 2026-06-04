@@ -126,11 +126,24 @@ export class MetricsCollector {
     const signalsCooldown = await redis.get('pulse:metrics:signals_cooldown').catch(() => '0');
     const signalsNoChannel = await redis.get('pulse:metrics:signals_no_channel').catch(() => '0');
 
+    const requestCountsRaw = await redis.get('pulse:health:request_counts').catch(() => null);
+    let totalRpcRequests = 0;
+    if (requestCountsRaw) {
+      try {
+        const counts = JSON.parse(requestCountsRaw);
+        totalRpcRequests = Object.values(counts).reduce((a: any, b: any) => a + b, 0) as number;
+      } catch {}
+    }
+    const sigGen = parseInt(signalsGenerated || '0', 10);
+    const rpcPerSignal = sigGen > 0 ? (totalRpcRequests / sigGen).toFixed(2) : '0';
+
     logger.info('--- SYSTEM METRICS DUMP ---', {
       eventsProcessedPerMin: this.eventsProcessed,
       tokensAnalyzed: parseInt(tokensAnalyzed || '0', 10),
       tokensDiscarded: parseInt(tokensDiscarded || '0', 10),
       avgPipelineLatencyMs: avgLatency.toFixed(2),
+      totalRpcRequests,
+      rpcPerSignal,
       errorsByModule,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
@@ -138,7 +151,7 @@ export class MetricsCollector {
         rugBlocked: parseInt(rugBlocked || '0', 10),
         gatingBlocked: parseInt(gatingBlocked || '0', 10),
         hardKillBlocked: parseInt(hardKillBlocked || '0', 10),
-        signalsGenerated: parseInt(signalsGenerated || '0', 10),
+        signalsGenerated: sigGen,
         signalsSent: parseInt(signalsSent || '0', 10),
         signalsCooldown: parseInt(signalsCooldown || '0', 10),
         signalsNoChannel: parseInt(signalsNoChannel || '0', 10),
@@ -171,16 +184,29 @@ export class MetricsCollector {
     const signalsCooldown = await redis.get('pulse:metrics:signals_cooldown').catch(() => '0');
     const signalsNoChannel = await redis.get('pulse:metrics:signals_no_channel').catch(() => '0');
 
+    const requestCountsRaw = await redis.get('pulse:health:request_counts').catch(() => null);
+    let totalRpcRequests = 0;
+    if (requestCountsRaw) {
+      try {
+        const counts = JSON.parse(requestCountsRaw);
+        totalRpcRequests = Object.values(counts).reduce((a: any, b: any) => a + b, 0) as number;
+      } catch {}
+    }
+    const sigGen = parseInt(signalsGenerated || '0', 10);
+    const rpcPerSignal = sigGen > 0 ? totalRpcRequests / sigGen : 0;
+
     // Convert object values to numbers
     const formattedErrors: Record<string, number> = {};
     for (const [key, val] of Object.entries(errorsByModule)) {
       formattedErrors[key] = parseInt(val as string, 10);
     }
-
+ 
     return {
       tokensAnalyzed: parseInt(tokensAnalyzed || '0', 10),
       tokensDiscarded: parseInt(tokensDiscarded || '0', 10),
       avgPipelineLatencyMs: avgLatency,
+      totalRpcRequests,
+      rpcPerSignal,
       errorsByModule: formattedErrors,
       funnel: {
         alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
@@ -188,7 +214,7 @@ export class MetricsCollector {
         rugBlocked: parseInt(rugBlocked || '0', 10),
         gatingBlocked: parseInt(gatingBlocked || '0', 10),
         hardKillBlocked: parseInt(hardKillBlocked || '0', 10),
-        signalsGenerated: parseInt(signalsGenerated || '0', 10),
+        signalsGenerated: sigGen,
         signalsSent: parseInt(signalsSent || '0', 10),
         signalsCooldown: parseInt(signalsCooldown || '0', 10),
         signalsNoChannel: parseInt(signalsNoChannel || '0', 10),

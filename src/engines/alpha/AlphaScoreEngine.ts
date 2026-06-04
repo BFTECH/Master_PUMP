@@ -343,6 +343,15 @@ export class AlphaScoreEngine {
         }
       }
 
+      // Telemetry: track transition from Alpha 0 -> Alpha 40+
+      const prevAlphaScore = token.alphaScore || 0;
+      if (prevAlphaScore === 0 && finalScore >= 40) {
+        logger.info(
+          `[TELEMETRY] 🚀 Token ${token.symbol} (${mint}) transitioned from Alpha 0 -> Alpha ${finalScore}! ` +
+          `MC: $${token.marketcap}, Liq: $${token.liquidity}, Holders: ${token.holders}, Buys: ${token.buyVelocity}`
+        );
+      }
+
       // Save state memory to Token document
       token.riskVelocity = dR_dt;
       token.alphaVelocity = dAlpha_dt;

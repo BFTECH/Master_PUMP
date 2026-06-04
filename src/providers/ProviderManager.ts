@@ -13,6 +13,23 @@ export class ProviderManager {
     getblock: 0,
   };
 
+  private static providerCooldowns: Record<ProviderType, number> = {
+    helius: 0,
+    alchemy: 0,
+    validationcloud: 0,
+    getblock: 0,
+  };
+
+  /**
+   * Check if a provider supports batch transactions
+   */
+  public static supportsBatch(provider: ProviderType | string): boolean {
+    if (provider === 'helius' || provider === 'alchemy') {
+      return false;
+    }
+    return true;
+  }
+
   /**
    * Returns how many requests have been made to a provider
    */
@@ -47,8 +64,20 @@ export class ProviderManager {
 
     let currentIndex = 0;
     let currentProvider = rotationOrder[currentIndex];
-
+    let skippedInRow = 0;
+ 
     while (attempt < maxRetries) {
+      // Check if provider is on 429 cooldown
+      const cooldownUntil = ProviderManager.providerCooldowns[currentProvider] || 0;
+      if (Date.now() < cooldownUntil && skippedInRow < rotationOrder.length) {
+        logger.debug(`[ProviderManager] Skipping ${currentProvider} because it is on 429 cooldown`);
+        currentIndex = (currentIndex + 1) % rotationOrder.length;
+        currentProvider = rotationOrder[currentIndex];
+        skippedInRow++;
+        continue;
+      }
+      skippedInRow = 0; // reset
+
       this.requestCounts[currentProvider]++;
       HealthMonitor.persistRequestCounts(this.requestCounts as any).catch(err =>
         logger.warn('[ProviderManager] Failed to persist request counts to Redis:', err.message)
@@ -61,19 +90,27 @@ export class ProviderManager {
       } catch (error: any) {
         attempt++;
         MetricsCollector.incrementError(`PROVIDER_ROTATION_${currentProvider.toUpperCase()}`);
+        
+        // Handle 429 Rate Limits by applying a 10-second cooldown
+        const isRateLimit = error.message?.includes('429') || error.message?.includes('rate limit') || error.status === 429;
+        if (isRateLimit) {
+          logger.warn(`[ProviderManager] Hitting 429 Rate Limit on ${currentProvider}. Setting 10s cooldown.`);
+          ProviderManager.providerCooldowns[currentProvider] = Date.now() + 10000;
+        }
+
         logger.warn(`[ProviderManager] Attempt ${attempt} failed on ${currentProvider}: ${error.message}`);
         
         HealthMonitor.recordResult(currentProvider as any, false);
-
+ 
         if (attempt >= maxRetries) {
           logger.error(`[ProviderManager] All ${maxRetries} rotation attempts failed.`);
           throw error;
         }
-
+ 
         // Rotate provider
         currentIndex = (currentIndex + 1) % rotationOrder.length;
         currentProvider = rotationOrder[currentIndex];
-
+ 
         // Exponential backoff + jitter
         const jitter = Math.random() * 200;
         await new Promise((resolve) => setTimeout(resolve, delay + jitter));
@@ -102,16 +139,25 @@ export class ProviderManager {
       } catch (error: any) {
         attempts++;
         MetricsCollector.incrementError(moduleName);
-        logger.warn(`[${moduleName}] Attempt ${attempts} failed: ${error.message}`);
+        
+        // Handle 429 Rate Limits by increasing delay
+        const isRateLimit = error.message?.includes('429') || error.message?.includes('rate limit') || error.status === 429;
+        let rateLimitDelay = 0;
+        if (isRateLimit) {
+          logger.warn(`[${moduleName}] Hitting 429 Rate Limit. Increasing backoff delay.`);
+          rateLimitDelay = 4000; // Extra 4s wait on rate limits
+        }
 
+        logger.warn(`[${moduleName}] Attempt ${attempts} failed: ${error.message}`);
+ 
         if (attempts >= maxRetries) {
           logger.error(`[${moduleName}] All ${maxRetries} attempts failed.`);
           throw error;
         }
-
+ 
         // Wait with exponential backoff + jitter
         const jitter = Math.random() * 200;
-        await new Promise((resolve) => setTimeout(resolve, delay + jitter));
+        await new Promise((resolve) => setTimeout(resolve, delay + rateLimitDelay + jitter));
         delay *= 2; // exponential backoff
       }
     }

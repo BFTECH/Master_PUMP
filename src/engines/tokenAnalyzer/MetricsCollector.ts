@@ -162,7 +162,7 @@ export class MetricsCollector {
       const riskThrottleKey = `pulse:risk:throttle:${mint}`;
       const canEnqueueRisk = await redis.set(riskThrottleKey, '1', 'PX', 30000, 'NX');
       if (canEnqueueRisk === 'OK') {
-        await riskAnalysisQueue.add('risk-analysis', { mint });
+        await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis:${mint}`, removeOnComplete: true, removeOnFail: true });
       } else {
         logger.debug(`[METRICS_COLLECTOR] Risk analysis throttled for ${mint}`);
       }

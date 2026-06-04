@@ -42,6 +42,18 @@ export class TradeReconstructionEngine {
         return [];
       }
 
+      // 2.5 Early exit check
+      const latestSig = rawTxs[0]?.signature || rawTxs[0]?.txSignature;
+      if (latestSig) {
+        const tokenDoc = await Token.findOne({ mint }, { lastProcessedSignature: 1, symbol: 1 }).lean();
+        if (tokenDoc && tokenDoc.lastProcessedSignature === latestSig) {
+          logger.info(`[TRADE_RECON_ENGINE] Early exit for ${tokenDoc.symbol || mint}: latest signature matches last processed (${latestSig})`);
+          const existingTrades = await Trade.find({ mint }).sort({ timestamp: 1 });
+          CacheManager.tradeReconstructionCache.set(mint, existingTrades);
+          return existingTrades;
+        }
+      }
+
       const reconstructedTrades: any[] = [];
       const signaturesToFetch: string[] = [];
 
@@ -68,20 +80,22 @@ export class TradeReconstructionEngine {
           logger.debug(`[TRADE_RECON_ENGINE] Out of ${signaturesToFetch.length} signatures, ${signaturesToQuery.length} are new. (${existingSignatures.size} already in DB)`);
 
           if (signaturesToQuery.length > 0) {
-            let resolvedProviderName = 'unknown';
+            let resolvedProviderName: any = 'unknown';
             const fetchedTxs = await RpcProvider.execute(async (conn) => {
               const endpoint = conn.rpcEndpoint || (conn as any)._rpcEndpoint || '';
               resolvedProviderName = endpoint.includes('alchemy.com') 
                 ? 'alchemy' 
                 : endpoint.includes('validationcloud.io') 
                   ? 'validationcloud' 
-                  : 'other';
+                  : endpoint.includes('getblock')
+                    ? 'getblock'
+                    : endpoint.includes('helius')
+                      ? 'helius'
+                      : 'other';
 
-              const isAlchemy = endpoint.includes('alchemy.com');
-
-              // If Alchemy, use chunk size of 1 and delay 800ms between calls to stay under 330 CU/s limit.
-              // If Helius (or other), use chunk size of 20 to balance credit efficiency.
-              const chunkSize = isAlchemy ? 1 : 20;
+              const isAlchemy = resolvedProviderName === 'alchemy';
+              const supportsBatch = ProviderManager.supportsBatch(resolvedProviderName);
+              const chunkSize = supportsBatch ? 20 : 1;
               const results: any[] = [];
 
               for (let i = 0; i < signaturesToQuery.length; i += chunkSize) {
@@ -128,6 +142,12 @@ export class TradeReconstructionEngine {
 
       // 6. Update Token Metrics
       await this.updateTokenMetrics(mint, reconstructedTrades);
+
+      // 6.5 Save last processed signature in DB
+      const latestSig = rawTxs[0]?.signature || rawTxs[0]?.txSignature;
+      if (latestSig) {
+        await Token.updateOne({ mint }, { lastProcessedSignature: latestSig });
+      }
 
       // 7. Cache results (60 seconds)
       CacheManager.tradeReconstructionCache.set(mint, reconstructedTrades);

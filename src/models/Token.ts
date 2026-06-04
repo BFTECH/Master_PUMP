@@ -74,6 +74,7 @@ export interface IToken extends Document {
   regimeConfidence?: number; // R (0.0 - 1.0)
   marketScore?: number;      // S_market (0 - 100)
   sniperScore?: number;      // S_sniper (0 - 100)
+  lastProcessedSignature?: string;
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -106,6 +107,7 @@ const TokenSchema = new Schema<IToken>({
   firstSeenAt: { type: Date, default: Date.now, index: true },
   lastUpdatedAt: { type: Date, default: Date.now },
   graduatedAt: { type: Date },
+  lastProcessedSignature: { type: String },
 
   // V3 fields
   riskBreakdown: {

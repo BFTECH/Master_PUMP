@@ -15,12 +15,14 @@ class PollingSchedulerService {
    * Schedules or updates reanalysis interval for a token based on its alpha score.
    */
   public scheduleReanalysis(mint: string, alphaScore: number) {
-    // 1. Calculate interval based on alpha score
-    let intervalMs = POLLING_INTERVAL_LOW;
-    if (alphaScore > 85) {
-      intervalMs = POLLING_INTERVAL_HIGH;
-    } else if (alphaScore >= 60) {
-      intervalMs = POLLING_INTERVAL_MEDIUM;
+    // 1. Calculate adaptive interval based on alpha score
+    let intervalMs = 15 * 60 * 1000; // Alpha = 0 (15 min)
+    if (alphaScore > 40) {
+      intervalMs = 60 * 1000; // Alpha > 40 (1 min)
+    } else if (alphaScore >= 20) {
+      intervalMs = 5 * 60 * 1000; // Alpha 20-40 (5 min)
+    } else if (alphaScore > 0) {
+      intervalMs = 10 * 60 * 1000; // Alpha 1-20 (10 min)
     }
 
     // 2. Check if there's already a timer with the exact same interval
@@ -46,17 +48,26 @@ class PollingSchedulerService {
           return;
         }
 
-        // Auto-kill polling for tokens older than 2 hours to prevent memory leaks and RPC credit waste
-        const twoHoursMs = 2 * 60 * 60 * 1000;
-        if (token.firstSeenAt && (Date.now() - new Date(token.firstSeenAt).getTime() > twoHoursMs)) {
-          logger.info(`[POLLING_SCHEDULER] Token ${mint} reached max polling age (2 hours). Marking as dead and cancelling polling.`);
+        // Adaptive Max Polling Age based on Alpha Score
+        const score = token.alphaScore || 0;
+        let maxAgeMs = 120 * 60 * 1000; // default 120 min (alpha > 40)
+        if (score === 0) {
+          maxAgeMs = 15 * 60 * 1000; // 15 min
+        } else if (score <= 20) {
+          maxAgeMs = 30 * 60 * 1000; // 30 min
+        } else if (score <= 40) {
+          maxAgeMs = 60 * 60 * 1000; // 60 min
+        }
+
+        if (token.firstSeenAt && (Date.now() - new Date(token.firstSeenAt).getTime() > maxAgeMs)) {
+          logger.info(`[POLLING_SCHEDULER] Token ${mint} reached max polling age (${maxAgeMs / 1000 / 60} mins) for Alpha: ${score}. Marking as dead and cancelling polling.`);
           await Token.updateOne({ mint }, { status: 'dead' });
           this.cancelReanalysis(mint);
           return;
         }
 
         logger.debug(`[POLLING_SCHEDULER] Triggering scheduled reanalysis for token: ${mint}`);
-        await riskAnalysisQueue.add('risk-analysis', { mint });
+        await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis:${mint}`, removeOnComplete: true, removeOnFail: true });
       } catch (err: any) {
         logger.error(`[POLLING_SCHEDULER] Error during scheduled reanalysis for ${mint}:`, err.message);
       }
