@@ -50,9 +50,7 @@ export class PumpDevClient extends EventEmitter {
     
     // Transition State Machine on failure
     if (this.healthState === PumpDevHealthState.ACTIVE) {
-      this.healthState = PumpDevHealthState.DEGRADED;
-    } else if (this.reconnectAttempts > 3 && this.healthState === PumpDevHealthState.DEGRADED) {
-      this.healthState = PumpDevHealthState.PASSIVE_SYNC;
+      this.healthState = PumpDevHealthState.OBSERVABILITY_ONLY;
     }
     
     if (this.lastDisconnectedTime === 0) {
@@ -107,9 +105,7 @@ export class PumpDevClient extends EventEmitter {
       
       // Transition state machine on close
       if (this.healthState === PumpDevHealthState.ACTIVE) {
-        this.healthState = PumpDevHealthState.DEGRADED;
-      } else if (this.reconnectAttempts > 3 && this.healthState === PumpDevHealthState.DEGRADED) {
-        this.healthState = PumpDevHealthState.PASSIVE_SYNC;
+        this.healthState = PumpDevHealthState.OBSERVABILITY_ONLY;
       }
 
       if (this.lastDisconnectedTime === 0) {
@@ -234,7 +230,7 @@ export class PumpDevClient extends EventEmitter {
     
     // Scale reconnection delay up to 5 minutes (300000ms) if in PASSIVE_SYNC or DISCONNECTED
     let finalDelay = delay;
-    if (this.healthState === PumpDevHealthState.PASSIVE_SYNC || this.healthState === PumpDevHealthState.DISCONNECTED) {
+    if (this.healthState === PumpDevHealthState.OBSERVABILITY_ONLY || this.healthState === PumpDevHealthState.DISCONNECTED) {
       finalDelay = Math.max(delay, 300000);
     }
 

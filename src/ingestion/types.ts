@@ -6,6 +6,7 @@ export interface NormalizedNewToken {
   creator: string;
   timestamp: Date;
   source: 'pumpportal' | 'pumpdev';
+  canonical: boolean;
   raw: Record<string, any>;
 }
 
@@ -19,6 +20,7 @@ export interface NormalizedTrade {
   timestamp: Date;
   txSignature?: string;
   source: 'pumpportal' | 'pumpdev';
+  canonical: boolean;
 }
 
 export interface NormalizedMigration {
@@ -27,14 +29,14 @@ export interface NormalizedMigration {
   pool: string;
   timestamp: Date;
   source: 'pumpportal' | 'pumpdev';
+  canonical: boolean;
 }
 
 export type NormalizedEvent = NormalizedNewToken | NormalizedTrade | NormalizedMigration;
 
 export enum PumpDevHealthState {
   ACTIVE = 'ACTIVE',
-  DEGRADED = 'DEGRADED',
-  PASSIVE_SYNC = 'PASSIVE_SYNC',
+  OBSERVABILITY_ONLY = 'OBSERVABILITY_ONLY',
   DISCONNECTED = 'DISCONNECTED'
 }
 

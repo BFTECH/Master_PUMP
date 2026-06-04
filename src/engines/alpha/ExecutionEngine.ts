@@ -19,6 +19,38 @@ export class ExecutionEngineService {
     regime: string
   ): Promise<void> {
     try {
+      // 0. JIT Full Risk Gate (Level 2 & 3)
+      const { RiskEngine } = await import('../risk/RiskEngine');
+      const riskEngine = new RiskEngine();
+      // Runs FULL RISK (forceFull = true), checks fullRiskCache internally to prevent double execution.
+      const riskResult = await riskEngine.analyzeToken(token.mint, true);
+      
+      if (riskResult) {
+        const bd = riskResult.breakdown;
+        const rugProb = riskResult.rugProbability;
+
+        let jitBlockReason: string | undefined;
+
+        if (bd.recycledDeployer && bd.recycledDeployer >= 0.7) {
+          jitBlockReason = 'RECYCLED_DEPLOYER (JIT)';
+        } else if (bd.fakeLiquidity && bd.fakeLiquidity >= 0.7) {
+          jitBlockReason = 'FAKE_LIQUIDITY (JIT)';
+        } else if (bd.bundledSupply && bd.bundledSupply >= 0.7) {
+          jitBlockReason = 'BUNDLED_SUPPLY (JIT)';
+        } else if (bd.washTrading && bd.washTrading >= 0.7) {
+          jitBlockReason = 'WASH_TRADING (JIT)';
+        } else if (bd.sameFundingWallets && bd.sameFundingWallets >= 0.7) {
+          jitBlockReason = 'SAME_FUNDING_WALLETS (JIT)';
+        } else if (rugProb >= 70) {
+          jitBlockReason = `HIGH_RUG_PROBABILITY_JIT (${rugProb}%)`;
+        }
+
+        if (jitBlockReason) {
+          logger.warn(`[EXECUTION_ENGINE] JIT Risk Gate Blocked trade for ${token.symbol || token.mint}: ${jitBlockReason}`);
+          return;
+        }
+      }
+
       // 1. Expected Trade Value (ETV)
       let regimeFactor = 1.0;
       let baseMultiplier = 1.0;

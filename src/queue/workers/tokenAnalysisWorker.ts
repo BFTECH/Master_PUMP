@@ -40,12 +40,17 @@ export const tokenTradesWorker = new Worker(
         await MetricsCollector.handleTrade(job.data);
       } else if (job.name === 'migration') {
         // Handle migration (update status to watching or Raydium-equivalent)
-        logger.info(`[tokenTradesWorker] Handling migration event for token ${job.data.mint}`);
+        logger.info(`[tokenTradesWorker] Handling migration event for token ${job.data.mint} (canonical: ${job.data.canonical})`);
         const Token = require('../../models/Token').default;
-        await Token.findOneAndUpdate(
-          { mint: job.data.mint },
-          { status: 'graduated', graduatedAt: new Date() }
-        );
+        const token = await Token.findOne({ mint: job.data.mint });
+        if (token && token.isCanonical) {
+          token.status = 'graduated';
+          token.graduatedAt = new Date();
+          await token.save();
+          logger.info(`[tokenTradesWorker] Token ${token.symbol || job.data.mint} graduated to Raydium.`);
+        } else {
+          logger.info(`[tokenTradesWorker] Skipping graduation for non-canonical or missing token ${job.data.mint}`);
+        }
       }
       SystemMetrics.recordLatency(Date.now() - start);
     } catch (error: any) {

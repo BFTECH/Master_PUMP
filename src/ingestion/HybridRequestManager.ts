@@ -54,84 +54,91 @@ class HybridRequestManagerService {
    * empty listings: brand-new tokens have 0 indexed transactions and were silently
    * discarded before ever reaching the database.
    */
-  public async handleCandidate(event: { mint: string; name?: string; symbol?: string; creator?: string; source: 'pumpportal' | 'pumpdev' }) {
+  public async handleCandidate(event: { mint: string; name?: string; symbol?: string; creator?: string; source: 'pumpportal' | 'pumpdev'; canonical: boolean }) {
     const mint = event.mint;
+    const now = new Date();
 
-    // 1. In-process deduplication (fast path)
-    if (CacheManager.tokenCandidateCache.has(mint)) {
-      logger.debug(`[HYBRID_REQ_MANAGER] Candidate ${mint} already seen in memory. Skipping.`);
-      return;
-    }
-    CacheManager.tokenCandidateCache.set(mint, true);
-
-    // 2. Redis-backed authoritative deduplication
     try {
-      const redisKey = `pulse:seen:${mint}`;
-      const isNew = await this.redisConnection.set(redisKey, '1', 'EX', 300, 'NX'); // 5-min TTL
-      if (!isNew) {
-        logger.debug(`[HYBRID_REQ_MANAGER] Candidate ${mint} already seen in Redis. Skipping.`);
+      let token = await Token.findOne({ mint });
+      let isNew = false;
+      if (!token) {
+        isNew = true;
+        token = new Token({
+          mint,
+          name: event.name || `Token-${mint.slice(0, 6)}`,
+          symbol: event.symbol || '???',
+          creator: event.creator || 'unknown',
+          status: 'candidate',
+          screeningCycles: 0,
+          alphaScore: 0,
+          riskScore: 0,
+          buyVelocity: 0,
+          momentum: 0,
+          marketcap: 0,
+          liquidity: 0,
+          holders: 0,
+          metrics: [],
+          firstSeenAt: now,
+          lastUpdatedAt: now,
+          source: event.source,
+          isCanonical: event.canonical
+        });
+      }
+
+      if (event.source === 'pumpportal') {
+        if (!token.firstSeenPumpPortal) {
+          token.firstSeenPumpPortal = now;
+          token.isCanonical = true;
+          token.source = 'pumpportal'; // Authoritative source
+          if (token.firstSeenPumpDev) {
+            token.latencyDeltaMs = now.getTime() - token.firstSeenPumpDev.getTime();
+            logger.info(`[HYBRID_REQ_MANAGER] Latency Oracle: PumpPortal saw ${token.symbol || mint} (${(token.latencyDeltaMs).toFixed(0)}ms after PumpDev).`);
+          }
+        }
+      } else if (event.source === 'pumpdev') {
+        if (!token.firstSeenPumpDev) {
+          token.firstSeenPumpDev = now;
+          if (token.firstSeenPumpPortal) {
+            token.latencyDeltaMs = token.firstSeenPumpPortal.getTime() - now.getTime(); // negative means PumpDev saw it after PumpPortal
+            logger.info(`[HYBRID_REQ_MANAGER] Latency Oracle: PumpDev saw ${token.symbol || mint} (${Math.abs(token.latencyDeltaMs).toFixed(0)}ms after PumpPortal).`);
+          }
+        }
+      }
+
+      await token.save();
+
+      if (isNew) {
+        MetricsCollector.incrementTokensAnalyzed();
+        logger.info(`[HYBRID_REQ_MANAGER] Token ${event.symbol || mint} persisted to DB immediately.`);
+      }
+
+      // 2. Only run the analysis workflow if the token has been marked canonical (seen by PumpPortal)
+      if (!token.isCanonical) {
+        logger.debug(`[HYBRID_REQ_MANAGER] Token ${mint} is not yet canonical (only seen by PumpDev). Skipping heavy analysis.`);
         return;
       }
-    } catch (err: any) {
-      logger.warn(`[HYBRID_REQ_MANAGER] Redis seen-check error: ${err.message}. Proceeding anyway.`);
-    }
 
-    logger.info(`[HYBRID_REQ_MANAGER] New candidate detected: ${event.symbol || 'UNKNOWN'} (${mint})`);
-
-    // 3. IMMEDIATELY upsert token to MongoDB with WebSocket data.
-    //    $setOnInsert ensures we never overwrite analysis data on subsequent events
-    //    for the same token (e.g. duplicate WS messages from both providers).
-    try {
-      await Token.findOneAndUpdate(
-        { mint },
-        {
-          $setOnInsert: {
-            mint,
-            name: event.name || `Token-${mint.slice(0, 6)}`,
-            symbol: event.symbol || '???',
-            creator: event.creator || 'unknown',
-            source: event.source,
-            status: 'candidate',
-            screeningCycles: 0,
-            alphaScore: 0,
-            riskScore: 0,
-            buyVelocity: 0,
-            momentum: 0,
-            marketcap: 0,
-            liquidity: 0,
-            holders: 0,
-            metrics: [],
-            firstSeenAt: new Date(),
-            lastUpdatedAt: new Date(),
-          }
-        },
-        { upsert: true, new: false }
-      );
-      MetricsCollector.incrementTokensAnalyzed();
-      logger.info(`[HYBRID_REQ_MANAGER] Token ${event.symbol || mint} persisted to DB immediately.`);
-    } catch (err: any) {
-      logger.error(`[HYBRID_REQ_MANAGER] Failed to upsert token ${mint}:`, err.message);
-      // Continue — heavy analysis may still enrich the record
-    }
-
-    // 4. Token Lock (prevent concurrent analysis for the same token)
-    let lockPromise = this.tokenLocks.get(mint);
-    if (lockPromise) {
-      logger.debug(`[HYBRID_REQ_MANAGER] Analysis already running for ${mint}.`);
-      return;
-    }
-
-    lockPromise = (async () => {
-      try {
-        await this.executeAnalysisWorkflow(mint);
-      } finally {
-        this.tokenLocks.delete(mint);
+      // 3. Token Lock (prevent concurrent analysis for the same token)
+      let lockPromise = this.tokenLocks.get(mint);
+      if (lockPromise) {
+        logger.debug(`[HYBRID_REQ_MANAGER] Analysis already running for ${mint}.`);
+        return;
       }
-    })();
 
-    this.tokenLocks.set(mint, lockPromise);
-    // Fire-and-forget: don't await so the ingestion loop isn't blocked
-    lockPromise.catch(err => logger.error(`[HYBRID_REQ_MANAGER] Analysis error for ${mint}:`, err.message));
+      lockPromise = (async () => {
+        try {
+          await this.executeAnalysisWorkflow(mint);
+        } finally {
+          this.tokenLocks.delete(mint);
+        }
+      })();
+
+      this.tokenLocks.set(mint, lockPromise);
+      // Fire-and-forget: don't await so the ingestion loop isn't blocked
+      lockPromise.catch(err => logger.error(`[HYBRID_REQ_MANAGER] Analysis error for ${mint}:`, err.message));
+    } catch (err: any) {
+      logger.error(`[HYBRID_REQ_MANAGER] Failed to handle candidate ${mint}:`, err.message);
+    }
   }
 
   /**

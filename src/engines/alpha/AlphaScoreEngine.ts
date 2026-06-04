@@ -242,6 +242,14 @@ export class AlphaScoreEngine {
       let sniperScore = 0;
       let instantReversalCount = 0;
 
+      // Propagation latency signal: high delta means higher likelihood of manipulation/bot clustering
+      let propagationLatencyFactor = 0;
+      if (token.latencyDeltaMs !== undefined) {
+        const absDelta = Math.abs(token.latencyDeltaMs);
+        // Normalized factor: 0 at 0ms, scaling up to 1.0 at 1500ms
+        propagationLatencyFactor = Math.min(1.0, absDelta / 1500);
+      }
+
       if (token.status === 'high_conviction_candidate') {
         const walletClustering = Math.max(
           token.riskBreakdown?.sameFundingWallets || 0,
@@ -270,9 +278,17 @@ export class AlphaScoreEngine {
         const totalTradingWallets = Object.keys(walletTxTimes).length;
         const instantReversalRatio = totalTradingWallets > 0 ? instantReversalCount / totalTradingWallets : 0.0;
 
-        sniperScore = Math.round(100 * (0.4 * velocityShock + 0.3 * walletClustering + 0.3 * instantReversalRatio));
+        sniperScore = Math.round(100 * (
+          0.3 * velocityShock +
+          0.25 * walletClustering +
+          0.25 * instantReversalRatio +
+          0.2 * propagationLatencyFactor
+        ));
       } else {
-        sniperScore = Math.round(100 * (0.4 * velocityShock));
+        sniperScore = Math.round(100 * (
+          0.7 * velocityShock +
+          0.3 * propagationLatencyFactor
+        ));
       }
       token.sniperScore = sniperScore;
 

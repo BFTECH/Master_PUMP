@@ -85,6 +85,12 @@ export interface IToken extends Document {
   exitPressure?: number;
   timeToPeak?: number;
   decayRate?: number;
+
+  // ── Latency tracking & Canonical tagging
+  firstSeenPumpPortal?: Date;
+  firstSeenPumpDev?: Date;
+  latencyDeltaMs?: number;
+  isCanonical?: boolean;
 }
 
 const TokenMetricSchema = new Schema<ITokenMetric>({
@@ -152,6 +158,12 @@ const TokenSchema = new Schema<IToken>({
   exitPressure: { type: Number, default: 0 },
   timeToPeak: { type: Number, default: 0 },
   decayRate: { type: Number, default: 0 },
+
+  // Latency tracking & Canonical tagging
+  firstSeenPumpPortal: { type: Date },
+  firstSeenPumpDev: { type: Date },
+  latencyDeltaMs: { type: Number },
+  isCanonical: { type: Boolean, default: false }
 });
 
 // TTL index to automatically purge dead or rugged tokens after 7 days

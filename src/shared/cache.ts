@@ -50,4 +50,13 @@ export class CacheManager {
     max: 500,
     ttl: 1000 * 120, // 120 seconds TTL — mirrors analysis cooldown
   });
+
+  /**
+   * Short-lived cache for Full Risk results to prevent redundant heavy computations.
+   * TTL is set to 10 seconds.
+   */
+  public static fullRiskCache = new LRUCache<string, any>({
+    max: 500,
+    ttl: 1000 * 10,
+  });
 }

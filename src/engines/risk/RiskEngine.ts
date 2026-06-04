@@ -5,13 +5,22 @@ import { RugDetectors } from './RugDetectors';
 import { RiskAnalysisResult } from './types';
 import { alphaScoringQueue } from '../../queue/queues';
 import { TradeReconstructionEngine } from '../tradeReconstruction/TradeReconstructionEngine';
+import { CacheManager } from '../../shared/cache';
 
 export class RiskEngine {
   /**
    * Run all risk detectors and compute a final Rug Probability Score (0-100).
    */
-  public async analyzeToken(mint: string): Promise<RiskAnalysisResult | null> {
+  public async analyzeToken(mint: string, forceFull = false): Promise<RiskAnalysisResult | null> {
     try {
+      if (forceFull) {
+        const cached = CacheManager.fullRiskCache.get(mint);
+        if (cached) {
+          logger.info(`[RISK_ENGINE] Returning Cached Full Risk Result for ${mint}`);
+          return cached;
+        }
+      }
+
       let token = await Token.findOne({ mint });
       if (!token) {
         // Defensive upsert: token should exist (HybridRequestManager saves it first),
@@ -49,7 +58,9 @@ export class RiskEngine {
       let suspiciousHolderDist = 0;
       let sameFundingWallets = 0;
 
-      if (token.status === 'candidate' || token.status === 'promising') {
+      const shouldRunFull = forceFull || (token.status !== 'candidate' && token.status !== 'promising');
+
+      if (!shouldRunFull) {
         logger.info(`[RISK_ENGINE] Running Lightweight Screening Risk Pack for ${token.symbol || mint}`);
         const [bs, cc, rd, fm] = await Promise.all([
           RugDetectors.bundledSupply(mint),
@@ -146,7 +157,7 @@ export class RiskEngine {
       // Enqueue to Alpha scoring
       await alphaScoringQueue.add('alpha-scoring', { mint });
 
-      return {
+      const result: RiskAnalysisResult = {
         mint,
         rugProbability,
         breakdown: {
@@ -162,6 +173,12 @@ export class RiskEngine {
           sameFundingWallets,
         }
       };
+
+      if (shouldRunFull) {
+        CacheManager.fullRiskCache.set(mint, result);
+      }
+
+      return result;
     } catch (error: any) {
       logger.error(`[RISK_ENGINE] Error analyzing risk for ${mint}:`, error.message);
       return null;

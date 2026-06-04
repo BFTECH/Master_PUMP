@@ -28,6 +28,7 @@ export class EventNormalizer {
             creator: String(raw.traderPublicKey),
             timestamp: new Date(),
             source,
+            canonical: source === 'pumpportal',
             raw: raw
           };
 
@@ -46,7 +47,8 @@ export class EventNormalizer {
             amountToken: Number(raw.tokenAmount),
             timestamp: new Date(),
             txSignature: raw.signature ? String(raw.signature) : undefined,
-            source
+            source,
+            canonical: source === 'pumpportal'
           };
 
         case 'migrate':
@@ -59,7 +61,8 @@ export class EventNormalizer {
             mint: String(raw.mint),
             pool: String(raw.raydiumPool || raw.targetPool || raw.pool || 'raydium'),
             timestamp: new Date(),
-            source
+            source,
+            canonical: source === 'pumpportal'
           };
 
         default:
