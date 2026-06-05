@@ -10,6 +10,7 @@ import Token from '../../models/Token';
 import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
 import { MetricsCollector } from '../../shared/metrics';
 import { MarketRegimeManager } from '../alpha/MarketRegimeManager';
+import { QueueManager } from '../../queue/QueueManager';
 
 
 export class TradeReconstructionEngine {
@@ -66,13 +67,26 @@ export class TradeReconstructionEngine {
     try {
       // 2. Fetch transactions via rotation
       const rawTxs = await ProviderManager.executeWithRotation(async (provider) => {
-        if (provider === 'helius') {
-          return await HeliusProvider.getParsedTransactions(mint, limit);
-        } else if (provider === 'alchemy') {
-          return await AlchemyProvider.getParsedTransactions(mint, limit);
-        } else {
-          // validationcloud and getblock both use standard JSON-RPC via ValidationCloudProvider
-          return await ValidationCloudProvider.getParsedTransactions(mint, limit);
+        const start = Date.now();
+        try {
+          let res;
+          if (provider === 'helius') {
+            res = await HeliusProvider.getParsedTransactions(mint, limit);
+          } else if (provider === 'alchemy') {
+            res = await AlchemyProvider.getParsedTransactions(mint, limit);
+          } else {
+            // validationcloud and getblock both use standard JSON-RPC via ValidationCloudProvider
+            res = await ValidationCloudProvider.getParsedTransactions(mint, limit);
+          }
+          this.recordReconTelemetry(provider, true, Date.now() - start).catch(e =>
+            logger.warn(`[TRADE_RECON_ENGINE] Failed to record telemetry: ${e.message}`)
+          );
+          return res;
+        } catch (err: any) {
+          this.recordReconTelemetry(provider, false).catch(e =>
+            logger.warn(`[TRADE_RECON_ENGINE] Failed to record telemetry: ${e.message}`)
+          );
+          throw err;
         }
       }, { maxRetries: 3, initialDelayMs: 300 });
 
@@ -138,18 +152,45 @@ export class TradeReconstructionEngine {
               const chunkSize = supportsBatch ? 20 : 1;
               const results: any[] = [];
 
-              for (let i = 0; i < signaturesToQuery.length; i += chunkSize) {
-                if (i > 0 && isAlchemy) {
-                  // Sleep for 800ms to allow Alchemy's rate limit bucket to refill
-                  await new Promise(r => setTimeout(r, 800));
+              const start = Date.now();
+              try {
+                for (let i = 0; i < signaturesToQuery.length; i += chunkSize) {
+                  if (i > 0 && isAlchemy) {
+                    // Sleep for 800ms to allow Alchemy's rate limit bucket to refill
+                    await new Promise(r => setTimeout(r, 800));
+                  }
+                  const chunk = signaturesToQuery.slice(i, i + chunkSize);
+                  if (resolvedProviderName === 'helius') {
+                    // Helius Free limits block any JSON-RPC batch request (even length 1)
+                    // Call conn.getParsedTransaction(sig) individually.
+                    const sig = chunk[0];
+                    if (sig) {
+                      const tx = await conn.getParsedTransaction(sig, {
+                        maxSupportedTransactionVersion: 0
+                      });
+                      if (tx) results.push(tx);
+                    }
+                  } else {
+                    const txs = await conn.getParsedTransactions(chunk, {
+                      maxSupportedTransactionVersion: 0
+                    });
+                    results.push(...txs);
+                  }
                 }
-                const chunk = signaturesToQuery.slice(i, i + chunkSize);
-                const txs = await conn.getParsedTransactions(chunk, {
-                  maxSupportedTransactionVersion: 0
-                });
-                results.push(...txs);
+                if (resolvedProviderName !== 'other' && resolvedProviderName !== 'unknown') {
+                  this.recordReconTelemetry(resolvedProviderName, true, Date.now() - start).catch(e =>
+                    logger.warn(`[TRADE_RECON_ENGINE] Failed to record telemetry: ${e.message}`)
+                  );
+                }
+                return results;
+              } catch (err: any) {
+                if (resolvedProviderName !== 'other' && resolvedProviderName !== 'unknown') {
+                  this.recordReconTelemetry(resolvedProviderName, false).catch(e =>
+                    logger.warn(`[TRADE_RECON_ENGINE] Failed to record telemetry: ${e.message}`)
+                  );
+                }
+                throw err;
               }
-              return results;
             }, 'normal');
 
             for (const tx of fetchedTxs) {
@@ -486,5 +527,31 @@ export class TradeReconstructionEngine {
     }
 
     await token.save();
+  }
+
+  /**
+   * Helper to log success, failure, and running average latency into Redis hash keys pulse:metrics:recon:{provider}.
+   */
+  private static async recordReconTelemetry(provider: string, success: boolean, latencyMs?: number): Promise<void> {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      const key = `pulse:metrics:recon:${provider}`;
+      if (success) {
+        const newSuccessCount = await redis.hincrby(key, 'success', 1);
+        if (latencyMs !== undefined) {
+          const currentAvgRaw = await redis.hget(key, 'avg_latency');
+          const currentAvg = currentAvgRaw ? parseFloat(currentAvgRaw) : 0;
+          let newAvg = latencyMs;
+          if (newSuccessCount > 1 && currentAvg > 0) {
+            newAvg = ((currentAvg * (newSuccessCount - 1)) + latencyMs) / newSuccessCount;
+          }
+          await redis.hset(key, 'avg_latency', newAvg.toFixed(2));
+        }
+      } else {
+        await redis.hincrby(key, 'failure', 1);
+      }
+    } catch (err: any) {
+      logger.error(`[TRADE_RECON_ENGINE] Redis error in recordReconTelemetry for ${provider}:`, err.message);
+    }
   }
 }

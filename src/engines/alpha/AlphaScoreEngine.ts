@@ -12,6 +12,7 @@ import { MarketRegimeManager } from './MarketRegimeManager';
 import { MomentumDetector } from './MomentumDetector';
 import { RiskShaper } from './RiskShaper';
 import { SignalThrottler } from './SignalThrottler';
+import { HealthMonitor } from '../../shared/HealthMonitor';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dynamic HIGH_CONVICTION threshold per market regime
@@ -328,7 +329,13 @@ export class AlphaScoreEngine {
 
       // 1. Dead Early Rule
       if (token.status === 'candidate' && (token.screeningCycles || 0) >= 2) {
-        if (C_prime < 0.25 && M < 0.3) {
+        // Prevent transitioning candidate tokens to dead_early if they have no reconstructed trades and RPCs are degraded
+        const isRpcDegraded = HealthMonitor.isDegradedMode();
+        const noTradesFetched = Math.abs(momentumScore - 0.075) < 0.0001 || trades.length === 0;
+
+        if (noTradesFetched && isRpcDegraded) {
+          logger.info(`[ALPHA_SCORE_ENGINE] Skipping dead_early transition for ${token.symbol} (${mint}) because RPC is degraded and no trades were reconstructed.`);
+        } else if (C_prime < 0.25 && M < 0.3) {
           logger.info(`[STATE_TRANSITION] ${token.symbol} (${mint}) → dead_early (M=${M.toFixed(2)} C'=${C_prime.toFixed(2)})`);
           token.status = 'dead_early';
           await MetricsCollector.incrementTokensDeadEarly();
