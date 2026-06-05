@@ -10,6 +10,7 @@ import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
 import { closeAlertWorker } from './workers/alertWorker';
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
 import { marketRegimeCron } from '../workers/MarketRegimeCron';
+import { observabilityCron } from '../workers/ObservabilityCron';
 import Token from '../models/Token';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
@@ -31,6 +32,9 @@ async function startWorkers() {
 
   // P4: Start Smart Wallet auto-profiler cron
   AutoProfiler.start();
+
+  // Start Observability Dashboard cron (hourly)
+  observabilityCron.start();
 
   // Load recent active tokens and reschedule their reanalysis timers to survive process restarts
   try {
