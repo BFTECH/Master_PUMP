@@ -522,20 +522,21 @@ export class AlphaScoreEngine {
       }
 
       // ── HIGH_CONVICTION gate ──────────────────────────────────────────────
-      // Rule: finalScore >= threshold AND momentumScore >= 0.70
+      // Rule: finalScore >= threshold AND momentumScore >= 0.45 (Phase 1 temporary calibration, down from 0.70)
       //       AND riskScore <= 0.35 AND riskScore <= 0.60 (hard constraint)
       const meetsHighConviction =
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
         finalScore01 >= hcThreshold &&
-        momentumScore >= 0.70 &&
+        momentumScore >= 0.45 &&
         riskScore <= 0.35;
 
       // ── EARLY_ALPHA gate ──────────────────────────────────────────────────
       // Wider net — explorative, no execution priority
+      // Rule: finalScore >= threshold AND momentumScore >= 0.35 (Phase 1 temporary calibration, down from 0.65)
       const meetsEarlyAlpha =
         !meetsHighConviction &&              // Don't double-emit
         finalScore01 >= eaThreshold &&
-        momentumScore >= 0.65 &&
+        momentumScore >= 0.35 &&
         riskScore <= 0.45 &&
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
