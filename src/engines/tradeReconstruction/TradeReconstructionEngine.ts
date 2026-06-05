@@ -88,7 +88,7 @@ export class TradeReconstructionEngine {
           );
           throw err;
         }
-      }, { maxRetries: 3, initialDelayMs: 300 });
+      }, { maxRetries: 5, initialDelayMs: 300 });
 
       if (!rawTxs || rawTxs.length === 0) {
         logger.warn(`[TRADE_RECON_ENGINE] No transactions fetched for token: ${mint}`);
