@@ -524,6 +524,9 @@ export class AlphaScoreEngine {
       // ── HIGH_CONVICTION gate ──────────────────────────────────────────────
       // Rule: finalScore >= threshold AND momentumScore >= 0.45 (Phase 1 temporary calibration, down from 0.70)
       //       AND riskScore <= 0.35 AND riskScore <= 0.60 (hard constraint)
+      // ── HIGH_CONVICTION gate ──────────────────────────────────────────────
+      // Rule: finalScore >= threshold AND momentumScore >= 0.45 (Phase 1 temporary calibration, down from 0.70)
+      //       AND riskScore <= 0.35 AND riskScore <= 0.60 (hard constraint)
       const meetsHighConviction =
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
         finalScore01 >= hcThreshold &&
@@ -540,6 +543,51 @@ export class AlphaScoreEngine {
         riskScore <= 0.45 &&
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
+
+      // Log failure reasons if the token does not meet High Conviction requirements
+      if (!meetsHighConviction) {
+        const hcReasons: string[] = [];
+        if (absolutelyBlockHC) {
+          hcReasons.push(`absolutelyBlockHC (riskScore ${riskScore.toFixed(3)} > 0.60)`);
+        }
+        if (finalScore01 < hcThreshold) {
+          hcReasons.push(`finalScore (${finalScore01.toFixed(3)}) < hcThreshold (${hcThreshold.toFixed(3)})`);
+        }
+        if (momentumScore < 0.45) {
+          hcReasons.push(`momentumScore (${momentumScore.toFixed(3)}) < 0.45`);
+        }
+        if (riskScore > 0.35) {
+          hcReasons.push(`riskScore (${riskScore.toFixed(3)}) > 0.35`);
+        }
+
+        logger.info(
+          `[ALPHA_SCORE_ENGINE] [REJECTION_REASON] Token ${token.symbol} (${mint}) failed High Conviction criteria: [${hcReasons.join(', ')}] | Regime: ${regime}`
+        );
+      }
+
+      // Log failure reasons if the token does not meet Early Alpha requirements (and isn't High Conviction)
+      if (!meetsHighConviction && !meetsEarlyAlpha) {
+        const eaReasons: string[] = [];
+        if (finalScore01 < eaThreshold) {
+          eaReasons.push(`finalScore (${finalScore01.toFixed(3)}) < eaThreshold (${eaThreshold.toFixed(3)})`);
+        }
+        if (momentumScore < 0.35) {
+          eaReasons.push(`momentumScore (${momentumScore.toFixed(3)}) < 0.35`);
+        }
+        if (riskScore > 0.45) {
+          eaReasons.push(`riskScore (${riskScore.toFixed(3)}) > 0.45`);
+        }
+        if (instantReversalCount !== 0) {
+          eaReasons.push(`instantReversalCount (${instantReversalCount}) !== 0`);
+        }
+        if (walletDispersionSlope <= 0) {
+          eaReasons.push(`walletDispersionSlope (${walletDispersionSlope.toFixed(4)}) <= 0`);
+        }
+
+        logger.info(
+          `[ALPHA_SCORE_ENGINE] [REJECTION_REASON] Token ${token.symbol} (${mint}) failed Early Alpha criteria: [${eaReasons.join(', ')}] | Regime: ${regime}`
+        );
+      }
 
       let alertType: 'high_conviction' | 'early_alpha' | null = null;
       if (meetsHighConviction) {
@@ -601,12 +649,14 @@ export class AlphaScoreEngine {
               await alertsQueue.add('send-telegram-alert', {
                 alertId: alertDoc._id.toString()
               });
+            } else {
+              logger.info(`[ALPHA_SCORE_ENGINE] [THROTTLE_DISCARD] Alert for ${token.symbol} (${mint}) of type ${alertType} was NOT committed (score did not beat minimum in daily rank)`);
             }
-            // If committed=false: score was beaten by existing top-N — silent discard
+          } else {
+            logger.info(`[ALPHA_SCORE_ENGINE] [THROTTLE_DISCARD] Alert for ${token.symbol} (${mint}) of type ${alertType} was throttled (daily cap reached and score did not beat worst ranking)`);
           }
-          // If throttleAllowed=false: daily cap reached, score didn't beat minimum — silent discard
         } else {
-          logger.debug(`[ALPHA_SCORE_ENGINE] Alert suppressed (cooldown) for ${token.symbol}`);
+          logger.info(`[ALPHA_SCORE_ENGINE] [COOLDOWN_SUPPRESS] Alert for ${token.symbol} (${mint}) of type ${alertType} suppressed due to 5-minute cooldown`);
           MetricsCollector.incrementSignalsCooldown();
         }
       }
