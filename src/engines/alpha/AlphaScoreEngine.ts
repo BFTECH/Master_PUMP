@@ -16,24 +16,27 @@ import { HealthMonitor } from '../../shared/HealthMonitor';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dynamic HIGH_CONVICTION threshold per market regime
-// Approved values: BULL 0.60 | NORMAL 0.65 | CHOP 0.70 | MANIP 0.80
-// CHOP lowered from 0.72 → 0.70 to avoid double-penalisation with risk shaping
+// Calibrated against real finalScore distribution:
+//   finalScore = alphaScore * (1 - riskScore * 0.5)
+//   achievable range in production ≈ 0.15–0.50
+// Previous values (0.60–0.80) were theoretically correct but unreachable
+// in practice due to the soft-penalty risk model compressing scores.
 // ─────────────────────────────────────────────────────────────────────────────
 const HC_THRESHOLD_BY_REGIME: Record<string, number> = {
-  BULL:              0.60,
-  NORMAL:            0.65,
-  CHOP:              0.70,
-  MANIPULATION:      0.80,
-  MANIPULATION_CHOP: 0.75,
+  BULL:              0.38, // was 0.60
+  NORMAL:            0.40, // was 0.65
+  CHOP:              0.42, // was 0.70
+  MANIPULATION:      0.50, // was 0.80
+  MANIPULATION_CHOP: 0.44, // was 0.75
 };
 
 // EARLY_ALPHA is more permissive — wider exploration net
 const EA_THRESHOLD_BY_REGIME: Record<string, number> = {
-  BULL:              0.50,
-  NORMAL:            0.55,
-  CHOP:              0.60,
-  MANIPULATION:      0.70,
-  MANIPULATION_CHOP: 0.65,
+  BULL:              0.28, // was 0.50
+  NORMAL:            0.30, // was 0.55
+  CHOP:              0.32, // was 0.60
+  MANIPULATION:      0.40, // was 0.70
+  MANIPULATION_CHOP: 0.34, // was 0.65
 };
 
 export class AlphaScoreEngine {
@@ -124,7 +127,13 @@ export class AlphaScoreEngine {
       const uniqueBuyerWallets = await Trade.distinct('wallet', { mint, side: 'buy' });
       let smartMoneyCount = 0;
       let walletQuality: number | null = null;
-      if (token.status === 'high_conviction_candidate' && uniqueBuyerWallets.length > 0) {
+      // Smart money lookup is done from 'promising' onwards (not only 'high_conviction_candidate')
+      // to break the circular dependency: socialFlow boosted by smart money was the signal needed
+      // to reach high_conviction_candidate, but it was only computed after reaching that status.
+      if (
+        ['promising', 'high_conviction_candidate'].includes(token.status || '') &&
+        uniqueBuyerWallets.length > 0
+      ) {
         const smartWallets = await SmartWallet.find({ wallet: { $in: uniqueBuyerWallets } });
         smartMoneyCount = smartWallets.length;
         if (smartWallets.length > 0) {
@@ -275,8 +284,11 @@ export class AlphaScoreEngine {
       ));
 
       // ── Final score: alpha penalized by risk ──────────────────────────────
-      // finalScore = alphaScore * (1 - riskScore)
-      const finalScore01 = Math.max(0, Math.min(1.0, alphaScore * (1.0 - riskScore)));
+      // finalScore = alphaScore * (1 - riskScore * 0.5)
+      // Risk penalty is softened to 50% to avoid over-penalising tokens in
+      // high-risk regimes. Full (1-riskScore) compressed production scores to
+      // 0.10-0.35, making the emission thresholds mathematically unreachable.
+      const finalScore01 = Math.max(0, Math.min(1.0, alphaScore * (1.0 - riskScore * 0.5)));
 
       // Convert to 0-100 for legacy compatibility
       const finalScore = Math.round(finalScore01 * 100);
@@ -522,25 +534,26 @@ export class AlphaScoreEngine {
       }
 
       // ── HIGH_CONVICTION gate ──────────────────────────────────────────────
-      // Rule: finalScore >= threshold AND momentumScore >= 0.45 (Phase 1 temporary calibration, down from 0.70)
-      //       AND riskScore <= 0.35 AND riskScore <= 0.60 (hard constraint)
-      // ── HIGH_CONVICTION gate ──────────────────────────────────────────────
-      // Rule: finalScore >= threshold AND momentumScore >= 0.45 (Phase 1 temporary calibration, down from 0.70)
-      //       AND riskScore <= 0.35 AND riskScore <= 0.60 (hard constraint)
+      // Rule: finalScore >= threshold AND momentumScore >= 0.35
+      //       AND riskScore <= 0.50 AND NOT absolutelyBlockHC
+      // riskScore gate raised from 0.35 → 0.50 because the risk penalty in the
+      // formula was halved (riskScore * 0.5), so we can afford a wider gate.
+      // momentumScore gate lowered from 0.45 → 0.35 to match EA gate breadth.
       const meetsHighConviction =
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
         finalScore01 >= hcThreshold &&
-        momentumScore >= 0.45 &&
-        riskScore <= 0.35;
+        momentumScore >= 0.35 &&
+        riskScore <= 0.50;
 
       // ── EARLY_ALPHA gate ──────────────────────────────────────────────────
       // Wider net — explorative, no execution priority
-      // Rule: finalScore >= threshold AND momentumScore >= 0.35 (Phase 1 temporary calibration, down from 0.65)
+      // Rule: finalScore >= threshold AND momentumScore >= 0.20
+      //       AND riskScore <= 0.55 AND no instant reversals AND positive wallet dispersion
       const meetsEarlyAlpha =
         !meetsHighConviction &&              // Don't double-emit
         finalScore01 >= eaThreshold &&
-        momentumScore >= 0.35 &&
-        riskScore <= 0.45 &&
+        momentumScore >= 0.20 &&
+        riskScore <= 0.55 &&
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
 
@@ -553,11 +566,11 @@ export class AlphaScoreEngine {
         if (finalScore01 < hcThreshold) {
           hcReasons.push(`finalScore (${finalScore01.toFixed(3)}) < hcThreshold (${hcThreshold.toFixed(3)})`);
         }
-        if (momentumScore < 0.45) {
-          hcReasons.push(`momentumScore (${momentumScore.toFixed(3)}) < 0.45`);
+        if (momentumScore < 0.35) {
+          hcReasons.push(`momentumScore (${momentumScore.toFixed(3)}) < 0.35`);
         }
-        if (riskScore > 0.35) {
-          hcReasons.push(`riskScore (${riskScore.toFixed(3)}) > 0.35`);
+        if (riskScore > 0.50) {
+          hcReasons.push(`riskScore (${riskScore.toFixed(3)}) > 0.50`);
         }
 
         logger.info(
@@ -571,11 +584,11 @@ export class AlphaScoreEngine {
         if (finalScore01 < eaThreshold) {
           eaReasons.push(`finalScore (${finalScore01.toFixed(3)}) < eaThreshold (${eaThreshold.toFixed(3)})`);
         }
-        if (momentumScore < 0.35) {
-          eaReasons.push(`momentumScore (${momentumScore.toFixed(3)}) < 0.35`);
+        if (momentumScore < 0.20) {
+          eaReasons.push(`momentumScore (${momentumScore.toFixed(3)}) < 0.20`);
         }
-        if (riskScore > 0.45) {
-          eaReasons.push(`riskScore (${riskScore.toFixed(3)}) > 0.45`);
+        if (riskScore > 0.55) {
+          eaReasons.push(`riskScore (${riskScore.toFixed(3)}) > 0.55`);
         }
         if (instantReversalCount !== 0) {
           eaReasons.push(`instantReversalCount (${instantReversalCount}) !== 0`);

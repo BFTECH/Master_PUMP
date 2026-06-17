@@ -20,6 +20,14 @@ export interface RegimeParameters {
   infoScoreInferred: number;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// State Machine thresholds are calibrated against the real distribution of
+// finalScore = alphaScore * (1 - riskScore * 0.5), where alphaScore is
+// dominated by momentumScore * 0.60. With momentum P99 ≈ 0.35-0.40 the
+// achievable finalScore range in production is roughly 0.15–0.50.
+// Thresholds were previously set for a theoretical [0,1] range and caused
+// zero signal emission across all regimes.
+// ─────────────────────────────────────────────────────────────────────────────
 const paramsMap: Record<MarketRegime, Omit<RegimeParameters, 'lowInfoOverlay' | 'infoScoreInferred'>> = {
   BULL: {
     regime: 'BULL',
@@ -28,8 +36,8 @@ const paramsMap: Record<MarketRegime, Omit<RegimeParameters, 'lowInfoOverlay' | 
     beta: 1.5,
     gamma: 3.5,
     lambda_R: 0.3,
-    thresholdPromising: 0.50,
-    thresholdHighConviction: 0.70,
+    thresholdPromising:      0.28, // was 0.50
+    thresholdHighConviction: 0.42, // was 0.70
     deepFetchDisabled: false,
     eventBumpIgnored: false,
   },
@@ -40,8 +48,8 @@ const paramsMap: Record<MarketRegime, Omit<RegimeParameters, 'lowInfoOverlay' | 
     beta: 2.0,
     gamma: 2.8,
     lambda_R: 0.0,
-    thresholdPromising: 0.58,
-    thresholdHighConviction: 0.78,
+    thresholdPromising:      0.32, // was 0.58
+    thresholdHighConviction: 0.46, // was 0.78
     deepFetchDisabled: false,
     eventBumpIgnored: false,
   },
@@ -52,8 +60,8 @@ const paramsMap: Record<MarketRegime, Omit<RegimeParameters, 'lowInfoOverlay' | 
     beta: 2.2,
     gamma: 2.5,
     lambda_R: -0.2,
-    thresholdPromising: 0.60,
-    thresholdHighConviction: 0.80,
+    thresholdPromising:      0.34, // was 0.60
+    thresholdHighConviction: 0.48, // was 0.80
     deepFetchDisabled: false,
     eventBumpIgnored: false,
   },
@@ -64,8 +72,8 @@ const paramsMap: Record<MarketRegime, Omit<RegimeParameters, 'lowInfoOverlay' | 
     beta: 3.5,
     gamma: 1.0,
     lambda_R: -0.6,
-    thresholdPromising: 0.70,
-    thresholdHighConviction: 0.90,
+    thresholdPromising:      0.40, // was 0.70
+    thresholdHighConviction: 0.55, // was 0.90
     deepFetchDisabled: true,
     eventBumpIgnored: true,
   },
@@ -76,8 +84,8 @@ const paramsMap: Record<MarketRegime, Omit<RegimeParameters, 'lowInfoOverlay' | 
     beta: 2.5,
     gamma: 1.8,
     lambda_R: -0.3,
-    thresholdPromising: 0.62,
-    thresholdHighConviction: 0.83,
+    thresholdPromising:      0.36, // was 0.62
+    thresholdHighConviction: 0.50, // was 0.83
     deepFetchDisabled: false,
     eventBumpIgnored: false,
   }
