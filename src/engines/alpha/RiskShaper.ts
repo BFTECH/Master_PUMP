@@ -28,10 +28,10 @@ export interface RiskShaperResult {
  */
 export class RiskShaper {
   // Weights must sum to 1.0
-  private static readonly W_HOLDER        = 0.25;
-  private static readonly W_CONCENTRATION = 0.20;
+  private static readonly W_HOLDER        = 0.15;
+  private static readonly W_CONCENTRATION = 0.35;
   private static readonly W_LIQUIDITY     = 0.20;
-  private static readonly W_AGE           = 0.15;
+  private static readonly W_AGE           = 0.10;
   private static readonly W_VOLATILITY    = 0.20;
 
   // Thresholds (soft, all produce gradual penalties)
@@ -94,11 +94,11 @@ export class RiskShaper {
 
     // Weighted blend: raw HHI + detector signals
     const concentrationRisk = Math.min(1.0,
-      0.40 * hhi +
+      0.30 * hhi +
       0.25 * bundledFactor +
-      0.20 * creatorFactor +
+      0.15 * creatorFactor +
       0.10 * sniperFactor +
-      0.05 * sameFundingFactor
+      0.20 * sameFundingFactor
     );
 
     // ── 3. Liquidity Risk ─────────────────────────────────────────────────────

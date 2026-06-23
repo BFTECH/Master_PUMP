@@ -336,7 +336,7 @@ export class AlphaScoreEngine {
         token.screeningCycles = (token.screeningCycles || 0) + 1;
       }
 
-      const P_prev = (token.screeningCycles || 1) <= 1 ? 0.55 : prevAlphaScore / 100;
+      const P_prev = (token.screeningCycles || 1) <= 1 ? 0.30 : prevAlphaScore / 100;
       const C_prime = Math.max(0, Math.min(1.0, finalScore01 * regimeParams.regimeMultiplier));
 
       // 1. Dead Early Rule
@@ -543,7 +543,9 @@ export class AlphaScoreEngine {
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
         finalScore01 >= hcThreshold &&
         momentumScore >= 0.35 &&
-        riskScore <= 0.50;
+        riskScore <= 0.50 &&
+        instantReversalCount === 0 &&
+        walletDispersionSlope > 0;
 
       // ── EARLY_ALPHA gate ──────────────────────────────────────────────────
       // Wider net — explorative, no execution priority

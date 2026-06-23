@@ -62,16 +62,20 @@ export class RiskEngine {
 
       if (!shouldRunFull) {
         logger.info(`[RISK_ENGINE] Running Lightweight Screening Risk Pack for ${token.symbol || mint}`);
-        const [bs, cc, rd, fm] = await Promise.all([
+        const [bs, cc, rd, fm, wt, sf] = await Promise.all([
           RugDetectors.bundledSupply(mint),
           RugDetectors.creatorConcentration(mint, token.creator),
           RugDetectors.recycledDeployer(token.creator),
           RugDetectors.fakeMomentum(mint),
+          RugDetectors.washTrading(mint),
+          RugDetectors.sameFundingWallets(mint),
         ]);
         bundledSupply = bs;
         creatorConcentration = cc;
         recycledDeployer = rd;
         fakeMomentum = fm;
+        washTrading = wt;
+        sameFundingWallets = sf;
       } else {
         logger.info(`[RISK_ENGINE] Running Full Risk Pack for ${token.symbol || mint}`);
         const [
