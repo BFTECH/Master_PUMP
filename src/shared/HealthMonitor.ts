@@ -123,9 +123,9 @@ class HealthMonitorService {
 
   private async persistHealth() {
     try {
-      // Upsert into MongoDB
+      // Upsert into MongoDB using 'key' which matches the SystemHealth schema's unique field
       await SystemHealth.findOneAndUpdate(
-        { component: 'api_providers' },
+        { key: 'api_providers' },
         { 
           status: this.isDegradedMode() ? 'degraded' : 'healthy',
           details: this.healthData,
@@ -134,7 +134,7 @@ class HealthMonitorService {
         { upsert: true, new: true }
       );
     } catch (error: any) {
-      logger.warn('[HEALTH_MONITOR] Failed to persist health state:', error.message);
+      logger.warn('[HEALTH_MONITOR] Failed to persist health state:', error?.message || error?.code || String(error));
     }
   }
 

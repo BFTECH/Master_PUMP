@@ -80,6 +80,17 @@ export const alertWorker = new Worker(
         await alert.save();
         
         MetricsCollector.incrementSignalsSent();
+
+        // Update last real alert timestamp in Redis if sent to primary alert channel
+        const primaryChannel = sysConfig.alertChannelId || config.pulseAlertChatId;
+        if (channelId === primaryChannel) {
+          try {
+            const redis = QueueManager.getRedisConnection();
+            await redis.set('pulse:alerts:last_real_alert_time', Date.now().toString());
+          } catch (redisErr: any) {
+            logger.error(`[alertWorker] Failed to update last real alert time in Redis: ${redisErr.message}`);
+          }
+        }
       } else {
         logger.warn(`[alertWorker] Telegram client unavailable. Alert printed to logs: \n${formattedMessage}`);
         MetricsCollector.incrementSignalsNoChannel();

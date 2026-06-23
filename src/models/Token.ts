@@ -207,4 +207,7 @@ TokenSchema.index({ status: 1, marketcap: -1 });
 // Covered index for alpha distribution query
 TokenSchema.index({ firstSeenAt: 1, alphaScore: 1 });
 
+// Index for heartbeat metric query (tokens analyzed / updated in the last 15m)
+TokenSchema.index({ lastUpdatedAt: -1 });
+
 export default mongoose.model<IToken>('Token', TokenSchema);

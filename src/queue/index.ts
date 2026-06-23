@@ -11,6 +11,7 @@ import { closeAlertWorker } from './workers/alertWorker';
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
 import { marketRegimeCron } from '../workers/MarketRegimeCron';
 import { observabilityCron } from '../workers/ObservabilityCron';
+import { heartbeatCron } from '../workers/HeartbeatCron';
 import Token from '../models/Token';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
@@ -29,6 +30,9 @@ async function startWorkers() {
 
   // Start Market Regime tracking cron
   marketRegimeCron.start();
+
+  // Start Heartbeat tracking cron
+  heartbeatCron.start();
 
   // P4: Start Smart Wallet auto-profiler cron
   AutoProfiler.start();
