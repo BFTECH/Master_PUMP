@@ -1,5 +1,18 @@
 import Alert from '../../models/Alert';
 import { Markup } from 'telegraf';
+import { MetricsCollector } from '../../shared/metrics';
+import { HealthMonitor } from '../../shared/HealthMonitor';
+import { getSystemConfig } from '../../models/SystemConfig';
+import Token from '../../models/Token';
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMsg: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`Timeout after ${timeoutMs}ms: ${errorMsg}`)), timeoutMs)
+    )
+  ]);
+}
 
 interface ROIStats {
   count: number;
@@ -207,6 +220,116 @@ export async function renderRendimientoMenu(perf?: { mongoQueryTime?: number; fo
     }
   }
 
+  // ── 10. Load pipeline and queue statistics (best effort with timeouts) ───
+  let queueLag = 'N/D';
+  let p50 = 'N/D';
+  let p90 = 'N/D';
+  let p95 = 'N/D';
+  let maxAlpha = 'N/D';
+  let discovered = 'N/D';
+  let evaluated = 'N/D';
+  let sig24h = 'N/D';
+  let scoreGte40 = 'N/D';
+  let earlyAlphaGenerated = 'N/D';
+  let hcActiveCount = 'N/D';
+  let rpcStatus = 'HEALTHY';
+  let qWaiting = '0';
+  let qActive = '0';
+  let qFailed = '0';
+
+  const timeoutMs = 4000;
+  
+  try {
+    const sysConfig = await getSystemConfig();
+    const thresholdVal = sysConfig.minAlphaScoreForAlert || 40;
+
+    const [
+      snapshotResult,
+      distResult,
+      rpcHealthResult,
+      queueStatsResult
+    ] = await Promise.allSettled([
+      withTimeout(MetricsCollector.getSnapshot(), timeoutMs, 'get snapshot'),
+      withTimeout(MetricsCollector.getAlphaDistributionSnapshot(24, thresholdVal), timeoutMs, 'get distribution'),
+      withTimeout(HealthMonitor.loadFromRedis(), timeoutMs, 'load RPC health'),
+      withTimeout((async () => {
+        const {
+          newTokensQueue,
+          tokenTradesQueue,
+          accountTradesQueue,
+          riskAnalysisQueue,
+          alphaScoringQueue,
+          alertsQueue
+        } = await import('../../queue/queues');
+        const waiting = await Promise.all([
+          newTokensQueue.getWaitingCount(),
+          tokenTradesQueue.getWaitingCount(),
+          accountTradesQueue.getWaitingCount(),
+          riskAnalysisQueue.getWaitingCount(),
+          alphaScoringQueue.getWaitingCount(),
+          alertsQueue.getWaitingCount()
+        ]);
+        const active = await Promise.all([
+          newTokensQueue.getActiveCount(),
+          tokenTradesQueue.getActiveCount(),
+          accountTradesQueue.getActiveCount(),
+          riskAnalysisQueue.getActiveCount(),
+          alphaScoringQueue.getActiveCount(),
+          alertsQueue.getActiveCount()
+        ]);
+        const failed = await Promise.all([
+          newTokensQueue.getFailedCount(),
+          tokenTradesQueue.getFailedCount(),
+          accountTradesQueue.getFailedCount(),
+          riskAnalysisQueue.getFailedCount(),
+          alphaScoringQueue.getFailedCount(),
+          alertsQueue.getFailedCount()
+        ]);
+        return {
+          waiting: waiting.reduce((a, b) => a + b, 0),
+          active: active.reduce((a, b) => a + b, 0),
+          failed: failed.reduce((a, b) => a + b, 0)
+        };
+      })(), timeoutMs, 'get queue counts')
+    ]);
+
+    const snapshot = snapshotResult.status === 'fulfilled' ? snapshotResult.value : null;
+    const dist = distResult.status === 'fulfilled' ? distResult.value : null;
+    const qStats = queueStatsResult.status === 'fulfilled' ? queueStatsResult.value : null;
+
+    if (snapshot) {
+      if (typeof snapshot.avgPipelineLatencyMs === 'number') {
+        queueLag = `${(snapshot.avgPipelineLatencyMs / 1000).toFixed(1)} sec`;
+      }
+      discovered = snapshot.tokensAnalyzed?.toLocaleString() || 'N/D';
+      evaluated = snapshot.funnel?.alphaEvaluated?.toLocaleString() || 'N/D';
+      scoreGte40 = snapshot.funnel?.alphaAboveThreshold?.toLocaleString() || 'N/D';
+      earlyAlphaGenerated = snapshot.funnel?.signalsGenerated?.toLocaleString() || 'N/D';
+      hcActiveCount = snapshot.funnel?.highConvictionCandidatesCount?.toLocaleString() || 'N/D';
+    }
+
+    if (dist) {
+      p50 = dist.median?.toString() || 'N/D';
+      p90 = dist.p90?.toString() || 'N/D';
+      p95 = dist.p95?.toString() || 'N/D';
+      maxAlpha = dist.max?.toString() || 'N/D';
+      sig24h = dist.significantCount?.toLocaleString() || 'N/D';
+    }
+
+    if (rpcHealthResult.status === 'fulfilled') {
+      rpcStatus = HealthMonitor.isDegradedMode() ? 'DEGRADED' : 'HEALTHY';
+    }
+
+    if (qStats) {
+      qWaiting = qStats.waiting.toString();
+      qActive = qStats.active.toString();
+      qFailed = qStats.failed.toString();
+    }
+
+  } catch (err: any) {
+    // Non-fatal
+  }
+
   // ── 9. Build telegram message ─────────────────────────────────────────────
   const lines = [
     '📊 <b>DASHBOARD DE RENDIMIENTO (7D)</b>',
@@ -256,6 +379,24 @@ export async function renderRendimientoMenu(perf?: { mongoQueryTime?: number; fo
     '',
     '<b>🏆 Mejor señal (24h):</b>',
     bestSignalLine,
+    '',
+    '<b>📊 ESTADO DEL PIPELINE Y COLAS (BULLMQ)</b>',
+    `• Lag del Pipeline: <b>${queueLag}</b>`,
+    `• Colas BullMQ (Wait/Act/Fail): <b>${qWaiting} / ${qActive} / ${qFailed}</b>`,
+    `• RPC Health: <b>${rpcStatus}</b>`,
+    '',
+    '<b>🧠 ALPHA ENGINE STATS (24H)</b>',
+    `• P50 Alpha (Mediana): <b>${p50}</b>`,
+    `• P90 / P95 Alpha: <b>${p90} / ${p95}</b>`,
+    `• Max Alpha Obtenido: <b>${maxAlpha}</b>`,
+    '',
+    '<b>🎯 EMBUDO DE CONVERSIÓN DE SEÑALES</b>',
+    `• Tokens Descubiertos: <b>${discovered}</b>`,
+    `• Tokens Evaluados (Alpha): <b>${evaluated}</b>`,
+    `• Score Significativo (>=10): <b>${sig24h}</b>`,
+    `• Umbral de Gating (>=40): <b>${scoreGte40}</b>`,
+    `• Early Alpha Generadas: <b>${earlyAlphaGenerated}</b>`,
+    `• High Conviction Activos: <b>${hcActiveCount}</b>`,
     '',
     pendingHoy > 0
       ? `<i>⏳ ${pendingHoy} alertas pendientes de snapshot ROI (cron cada 15 min)</i>`
