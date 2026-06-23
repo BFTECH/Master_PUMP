@@ -23,6 +23,8 @@ interface ROIStats {
   max: number | null;
   survivalRate: number | null;
   winRate: number | null;
+  winRate20: number | null;
+  maxDrawdown: number | null;
   doubleRate: number | null;
   tenXRate: number | null;
   twentyFiveXRate: number | null;
@@ -54,6 +56,8 @@ function calculateStats(
       max: null,
       survivalRate: null,
       winRate: null,
+      winRate20: null,
+      maxDrawdown: null,
       doubleRate: null,
       tenXRate: null,
       twentyFiveXRate: null,
@@ -86,6 +90,8 @@ function calculateStats(
 
   // Actionable rates for memecoin analysis
   const winRate = (sorted.filter(v => v > 0).length / len) * 100;
+  const winRate20 = (sorted.filter(v => v >= 20).length / len) * 100;
+  const maxDrawdown = sorted[0];
   const doubleRate = (sorted.filter(v => v > 100).length / len) * 100;
   const tenXRate = (sorted.filter(v => v > 900).length / len) * 100;
   const twentyFiveXRate = (sorted.filter(v => v > 2400).length / len) * 100;
@@ -99,6 +105,8 @@ function calculateStats(
     max,
     survivalRate,
     winRate,
+    winRate20,
+    maxDrawdown,
     doubleRate,
     tenXRate,
     twentyFiveXRate,
@@ -130,7 +138,7 @@ function roiEmoji(val: number | null): string {
  */
 export async function renderRendimientoMenu(perf?: { mongoQueryTime?: number; formattingTime?: number }) {
   const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const fiveDaysAgo = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
 
   const startQueries = Date.now();
   // ── 1. Load alerts sent today ───────────────────────────────────
@@ -144,9 +152,9 @@ export async function renderRendimientoMenu(perf?: { mongoQueryTime?: number; fo
   const convictionHoy = alertsToday.filter(a => a.alertType === 'high_conviction').length;
   const totalHoy = alertsToday.length;
 
-  // ── 2. Load alerts from last 7 days ──────────────────────────────────────
+  // ── 2. Load alerts from last 5 days ──────────────────────────────────────
   const rawAlerts = await Alert.find({
-    createdAt: { $gte: sevenDaysAgo }
+    createdAt: { $gte: fiveDaysAgo }
   }).select('alertType roiSnapshots scoreSnapshot marketcapAtAlert').lean();
 
   const raw1h = rawAlerts.filter(a => a.roiSnapshots?.roi1h !== undefined && a.roiSnapshots?.roi1h !== null);
@@ -332,7 +340,7 @@ export async function renderRendimientoMenu(perf?: { mongoQueryTime?: number; fo
 
   // ── 9. Build telegram message ─────────────────────────────────────────────
   const lines = [
-    '📊 <b>DASHBOARD DE RENDIMIENTO (7D)</b>',
+    '📊 <b>DASHBOARD DE RENDIMIENTO (5D)</b>',
     '',
     '<b>📅 Alertas enviadas hoy:</b>',
     `  👁️ Radar:          <b>${radarHoy}</b>`,
@@ -344,40 +352,40 @@ export async function renderRendimientoMenu(perf?: { mongoQueryTime?: number; fo
     '<b>📈 Estadísticas Globales de ROI:</b>',
     `  ${roiEmoji(stats1h.avg)} <b>+1h</b> (${stats1h.count} muestras):`,
     `    Avg: <code>${fmtRoi(stats1h.avg)}</code> | Mediana: <code>${fmtRoi(stats1h.median)}</code>`,
-    `    P90: <code>${fmtRoi(stats1h.p90)}</code> | Max: <code>${fmtRoi(stats1h.max)}</code>`,
+    `    Win (>0%): <b>${fmtPercent(stats1h.winRate)}</b> | Win (>20%): <b>${fmtPercent(stats1h.winRate20)}</b>`,
+    `    Max Drawdown: <code>${fmtRoi(stats1h.maxDrawdown)}</code> | Max: <code>${fmtRoi(stats1h.max)}</code>`,
     `    Superv: <b>${fmtPercent(stats1h.survivalRate)}</b> (ROI > -90%)`,
-    `    Win: <b>${fmtPercent(stats1h.winRate)}</b> | 2x: <b>${fmtPercent(stats1h.doubleRate)}</b> | 10x: <b>${fmtPercent(stats1h.tenXRate)}</b> | 25x: <b>${fmtPercent(stats1h.twentyFiveXRate)}</b>`,
     '',
     `  ${roiEmoji(stats6h.avg)} <b>+6h</b> (${stats6h.count} muestras):`,
     `    Avg: <code>${fmtRoi(stats6h.avg)}</code> | Mediana: <code>${fmtRoi(stats6h.median)}</code>`,
-    `    P90: <code>${fmtRoi(stats6h.p90)}</code> | Max: <code>${fmtRoi(stats6h.max)}</code>`,
+    `    Win (>0%): <b>${fmtPercent(stats6h.winRate)}</b> | Win (>20%): <b>${fmtPercent(stats6h.winRate20)}</b>`,
+    `    Max Drawdown: <code>${fmtRoi(stats6h.maxDrawdown)}</code> | Max: <code>${fmtRoi(stats6h.max)}</code>`,
     `    Superv: <b>${fmtPercent(stats6h.survivalRate)}</b>`,
-    `    Win: <b>${fmtPercent(stats6h.winRate)}</b> | 2x: <b>${fmtPercent(stats6h.doubleRate)}</b> | 10x: <b>${fmtPercent(stats6h.tenXRate)}</b> | 25x: <b>${fmtPercent(stats6h.twentyFiveXRate)}</b>`,
     '',
     `  ${roiEmoji(stats24h.avg)} <b>+24h</b> (${stats24h.count} muestras):`,
     `    Avg: <code>${fmtRoi(stats24h.avg)}</code> | Mediana: <code>${fmtRoi(stats24h.median)}</code>`,
-    `    P90: <code>${fmtRoi(stats24h.p90)}</code> | Max: <code>${fmtRoi(stats24h.max)}</code>`,
+    `    Win (>0%): <b>${fmtPercent(stats24h.winRate)}</b> | Win (>20%): <b>${fmtPercent(stats24h.winRate20)}</b>`,
+    `    Max Drawdown: <code>${fmtRoi(stats24h.maxDrawdown)}</code> | Max: <code>${fmtRoi(stats24h.max)}</code>`,
     `    Superv: <b>${fmtPercent(stats24h.survivalRate)}</b>`,
-    `    Win: <b>${fmtPercent(stats24h.winRate)}</b> | 2x: <b>${fmtPercent(stats24h.doubleRate)}</b> | 10x: <b>${fmtPercent(stats24h.tenXRate)}</b> | 25x: <b>${fmtPercent(stats24h.twentyFiveXRate)}</b>`,
     '',
     '<b>🔬 Rendimiento por Nivel de Señal:</b>',
     '',
     '  👁️ <b>RADAR:</b>',
-    `    • +1h: Avg <code>${fmtRoi(rad1h.avg)}</code> | Mediana <code>${fmtRoi(rad1h.median)}</code> | Win: <b>${fmtPercent(rad1h.winRate)}</b>`,
-    `    • +6h: Avg <code>${fmtRoi(rad6h.avg)}</code> | Mediana <code>${fmtRoi(rad6h.median)}</code> | Win: <b>${fmtPercent(rad6h.winRate)}</b>`,
-    `    • +24h: Avg <code>${fmtRoi(rad24h.avg)}</code> | Mediana <code>${fmtRoi(rad24h.median)}</code> | Win: <b>${fmtPercent(rad24h.winRate)}</b>`,
+    `    • +1h: Avg <code>${fmtRoi(rad1h.avg)}</code> | Mediana <code>${fmtRoi(rad1h.median)}</code> | Win(>20%): <b>${fmtPercent(rad1h.winRate20)}</b> | DD: <code>${fmtRoi(rad1h.maxDrawdown)}</code>`,
+    `    • +6h: Avg <code>${fmtRoi(rad6h.avg)}</code> | Mediana <code>${fmtRoi(rad6h.median)}</code> | Win(>20%): <b>${fmtPercent(rad6h.winRate20)}</b> | DD: <code>${fmtRoi(rad6h.maxDrawdown)}</code>`,
+    `    • +24h: Avg <code>${fmtRoi(rad24h.avg)}</code> | Mediana <code>${fmtRoi(rad24h.median)}</code> | Win(>20%): <b>${fmtPercent(rad24h.winRate20)}</b> | DD: <code>${fmtRoi(rad24h.maxDrawdown)}</code>`,
     '',
     '  🟢 <b>EARLY SIGNAL:</b>',
-    `    • +1h: Avg <code>${fmtRoi(ear1h.avg)}</code> | Mediana <code>${fmtRoi(ear1h.median)}</code> | Win: <b>${fmtPercent(ear1h.winRate)}</b>`,
-    `    • +6h: Avg <code>${fmtRoi(ear6h.avg)}</code> | Mediana <code>${fmtRoi(ear6h.median)}</code> | Win: <b>${fmtPercent(ear6h.winRate)}</b>`,
-    `    • +24h: Avg <code>${fmtRoi(ear24h.avg)}</code> | Mediana <code>${fmtRoi(ear24h.median)}</code> | Win: <b>${fmtPercent(ear24h.winRate)}</b>`,
+    `    • +1h: Avg <code>${fmtRoi(ear1h.avg)}</code> | Mediana <code>${fmtRoi(ear1h.median)}</code> | Win(>20%): <b>${fmtPercent(ear1h.winRate20)}</b> | DD: <code>${fmtRoi(ear1h.maxDrawdown)}</code>`,
+    `    • +6h: Avg <code>${fmtRoi(ear6h.avg)}</code> | Mediana <code>${fmtRoi(ear6h.median)}</code> | Win(>20%): <b>${fmtPercent(ear6h.winRate20)}</b> | DD: <code>${fmtRoi(ear6h.maxDrawdown)}</code>`,
+    `    • +24h: Avg <code>${fmtRoi(ear24h.avg)}</code> | Mediana <code>${fmtRoi(ear24h.median)}</code> | Win(>20%): <b>${fmtPercent(ear24h.winRate20)}</b> | DD: <code>${fmtRoi(ear24h.maxDrawdown)}</code>`,
     '',
     '  🚀 <b>HIGH CONVICTION:</b>',
-    `    • +1h: Avg <code>${fmtRoi(hc1h.avg)}</code> | Mediana <code>${fmtRoi(hc1h.median)}</code> | Win: <b>${fmtPercent(hc1h.winRate)}</b>`,
-    `    • +6h: Avg <code>${fmtRoi(hc6h.avg)}</code> | Mediana <code>${fmtRoi(hc6h.median)}</code> | Win: <b>${fmtPercent(hc6h.winRate)}</b>`,
-    `    • +24h: Avg <code>${fmtRoi(hc24h.avg)}</code> | Mediana <code>${fmtRoi(hc24h.median)}</code> | Win: <b>${fmtPercent(hc24h.winRate)}</b>`,
+    `    • +1h: Avg <code>${fmtRoi(hc1h.avg)}</code> | Mediana <code>${fmtRoi(hc1h.median)}</code> | Win(>20%): <b>${fmtPercent(hc1h.winRate20)}</b> | DD: <code>${fmtRoi(hc1h.maxDrawdown)}</code>`,
+    `    • +6h: Avg <code>${fmtRoi(hc6h.avg)}</code> | Mediana <code>${fmtRoi(hc6h.median)}</code> | Win(>20%): <b>${fmtPercent(hc6h.winRate20)}</b> | DD: <code>${fmtRoi(hc6h.maxDrawdown)}</code>`,
+    `    • +24h: Avg <code>${fmtRoi(hc24h.avg)}</code> | Mediana <code>${fmtRoi(hc24h.median)}</code> | Win(>20%): <b>${fmtPercent(hc24h.winRate20)}</b> | DD: <code>${fmtRoi(hc24h.maxDrawdown)}</code>`,
     '',
-    '<b>🏆 Mejor señal (24h):</b>',
+    '<b>🏆 Mejor señal (5d):</b>',
     bestSignalLine,
     '',
     '<b>📊 ESTADO DEL PIPELINE Y COLAS (BULLMQ)</b>',
