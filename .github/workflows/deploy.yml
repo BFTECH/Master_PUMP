@@ -43,39 +43,46 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             cd /var/www/master_pump
-            npm install --production
-            for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy; do
-              pm2 stop $app || true
-              pm2 delete $app || true
-            done
-            pm2 start ecosystem.config.js --env production
+            if [ -f .env ]; then
+              export $(grep -v '^#' .env | xargs)
+            fi
+            
+            # Sourcing custom values (if variables contain spaces/special characters)
+            TELEGRAM_TOKEN=$(grep -E "^TELEGRAM_TOKEN=" .env | cut -d'=' -f2-)
+            PULSE_ALERT_CHAT_ID=$(grep -E "^PULSE_ALERT_CHAT_ID=" .env | cut -d'=' -f2-)
+            LOG_GROUP_ID=$(grep -E "^LOG_GROUP_ID=" .env | cut -d'=' -f2-)
+            CHAT_ID="${PULSE_ALERT_CHAT_ID:-$LOG_GROUP_ID}"
 
-  notify:
-    name: Notify Telegram
-    runs-on: ubuntu-latest
-    needs: build-and-deploy
-    if: always()
-    steps:
-      - name: Send success notification
-        if: ${{ needs.build-and-deploy.result == 'success' }}
-        run: |
-          curl -s -X POST \
-            "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
-            -H "Content-Type: application/json" \
-            -d "{
-              \"chat_id\": \"${{ secrets.TELEGRAM_CHAT_ID }}\",
-              \"text\": \"✅ *Deploy Exitoso*\n\nCommit: \`${GITHUB_SHA::7}\`\nBranch: \`${GITHUB_REF_NAME}\`\nPM2: online\nTimestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')\",
-              \"parse_mode\": \"Markdown\"
-            }"
-
-      - name: Send failure notification
-        if: ${{ needs.build-and-deploy.result != 'success' }}
-        run: |
-          curl -s -X POST \
-            "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
-            -H "Content-Type: application/json" \
-            -d "{
-              \"chat_id\": \"${{ secrets.TELEGRAM_CHAT_ID }}\",
-              \"text\": \"❌ *Deploy Fallido*\n\nCommit: \`${GITHUB_SHA::7}\`\nBranch: \`${GITHUB_REF_NAME}\`\nRevisar logs en GitHub Actions.\",
-              \"parse_mode\": \"Markdown\"
-            }"
+            if npm install --production && \
+               (for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done) && \
+               pm2 start ecosystem.config.js --env production; then
+              
+              # Success notification
+              if [ ! -z "$TELEGRAM_TOKEN" ] && [ ! -z "$CHAT_ID" ]; then
+                COMMIT_SHA="${{ github.sha }}"
+                SHORT_SHA="${COMMIT_SHA:0:7}"
+                curl -s -X POST \
+                  "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+                  -H "Content-Type: application/json" \
+                  -d "{
+                    \"chat_id\": \"${CHAT_ID}\",
+                    \"text\": \"✅ *Deploy Exitoso (Master PUMP)*\n\nCommit: \`$SHORT_SHA\`\nBranch: \`${{ github.ref_name }}\`\nPM2: online\nTimestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')\",
+                    \"parse_mode\": \"Markdown\"
+                  }"
+              fi
+            else
+              # Failure notification
+              if [ ! -z "$TELEGRAM_TOKEN" ] && [ ! -z "$CHAT_ID" ]; then
+                COMMIT_SHA="${{ github.sha }}"
+                SHORT_SHA="${COMMIT_SHA:0:7}"
+                curl -s -X POST \
+                  "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+                  -H "Content-Type: application/json" \
+                  -d "{
+                    \"chat_id\": \"${CHAT_ID}\",
+                    \"text\": \"❌ *Deploy Fallido (Master PUMP)*\n\nCommit: \`$SHORT_SHA\`\nBranch: \`${{ github.ref_name }}\`\nRevisar logs en GitHub Actions.\",
+                    \"parse_mode\": \"Markdown\"
+                  }"
+              fi
+              exit 1
+            fi
