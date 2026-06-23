@@ -283,12 +283,81 @@ export class AlphaScoreEngine {
         socialFlowNorm         * 0.20
       ));
 
-      // ── Final score: alpha penalized by risk ──────────────────────────────
-      // finalScore = alphaScore * (1 - riskScore * 0.5)
-      // Risk penalty is softened to 50% to avoid over-penalising tokens in
-      // high-risk regimes. Full (1-riskScore) compressed production scores to
-      // 0.10-0.35, making the emission thresholds mathematically unreachable.
-      const finalScore01 = Math.max(0, Math.min(1.0, alphaScore * (1.0 - riskScore * 0.5)));
+      // ── Tier 2: Microstructure Analysis (Delta Overlay & Dynamic Lambda) ──
+      let microstructureDelta = 0;
+      let crossTokenOverlap = 0;
+      try {
+        const { MicrostructureAnalyzer } = require('./MicrostructureAnalyzer');
+        const buyAmounts = trades.filter(t => t.side === 'buy').map(t => t.amountSol);
+
+        const [microResult, tradeSizeEntropyVal, overlapVal, lookback2hStats] = await Promise.all([
+          MicrostructureAnalyzer.calculateWalletMicrostructure(uniqueBuyerWallets),
+          MicrostructureAnalyzer.calculateTradeSizeEntropy(buyAmounts),
+          MicrostructureAnalyzer.calculateCrossTokenOverlap(uniqueBuyerWallets),
+          Promise.resolve().then(async () => {
+            const lookback2h = new Date(Date.now() - 2 * 60 * 60 * 1000);
+            const [ruggedCount, totalRecent] = await Promise.all([
+              Token.countDocuments({ createdAt: { $gte: lookback2h }, status: { $in: ['rugged', 'dead_early'] } }),
+              Token.countDocuments({ createdAt: { $gte: lookback2h } })
+            ]);
+            return { ruggedCount, totalRecent };
+          }).catch(() => ({ ruggedCount: 0, totalRecent: 0 }))
+        ]);
+
+        crossTokenOverlap = overlapVal;
+
+        // Centrar y normalizar variables
+        const z_age = microResult.ageScore - 0.5;
+        const z_entropy = tradeSizeEntropyVal - 0.5;
+        const z_activity = microResult.activityScore - 0.2;
+
+        const netMicro = 3.0 * z_age + 2.0 * z_entropy - 2.5 * z_activity;
+
+        // Lambda dinámico (Spam Index aware)
+        const marketSpamIndex = lookback2hStats.totalRecent > 0
+          ? Math.min(0.8, lookback2hStats.ruggedCount / lookback2hStats.totalRecent)
+          : 0.2;
+        const lambda0 = 0.12;
+        const lambda_t = lambda0 * (1.0 - marketSpamIndex);
+
+        const sigmoid = (v: number) => 1 / (1 + Math.exp(-v));
+        microstructureDelta = (sigmoid(netMicro) - 0.5) * 2.0 * lambda_t;
+
+        logger.info(
+          `[ALPHA_SCORE_ENGINE] Tier 2 Microstructure for ${token.symbol} | ` +
+          `Age=${microResult.ageScore.toFixed(2)} Ent=${tradeSizeEntropyVal.toFixed(2)} ` +
+          `Act=${microResult.activityScore.toFixed(2)} Overlap=${crossTokenOverlap.toFixed(2)} | ` +
+          `Spam=${marketSpamIndex.toFixed(2)} Lambda=${lambda_t.toFixed(3)} Delta=${microstructureDelta.toFixed(3)}`
+        );
+      } catch (err: any) {
+        logger.error(`[ALPHA_SCORE_ENGINE] Microstructure calculation failed: ${err.message}`);
+      }
+
+      // ── Final score: alpha penalized by risk + microstructure delta ──────
+      // finalScore = alphaScore * (1 - riskScore * 0.5) + delta
+      let finalScore01 = alphaScore * (1.0 - riskScore * 0.5) + microstructureDelta;
+
+      // Soft Overlap Penalty (Decaimiento exponencial multiplicativo en lugar de bloqueo rígido)
+      const k_regime = (regimeParams.regime === 'CHOP' || regimeParams.regime === 'MANIPULATION_CHOP' || regimeParams.regime === 'MANIPULATION') ? 3.5 : 1.5;
+      finalScore01 = finalScore01 * Math.exp(-k_regime * crossTokenOverlap);
+
+      finalScore01 = Math.max(0, Math.min(1.0, finalScore01));
+
+      // ── Uncertainty modeling: Confidence Interval ────────────────────────
+      let sigma = 0.05; // Desviación típica por defecto para tokens nuevos
+      if (token.metrics && token.metrics.length >= 3) {
+        const thirtyMinAgo = Date.now() - 30 * 60 * 1000;
+        const recentScores = token.metrics
+          .filter(m => m.timestamp && new Date(m.timestamp).getTime() >= thirtyMinAgo)
+          .map(m => (m.alphaScore || 0) / 100);
+
+        if (recentScores.length >= 2) {
+          const mean = recentScores.reduce((sum, v) => sum + v, 0) / recentScores.length;
+          const variance = recentScores.reduce((sum, v) => sum + Math.pow(v - mean, 2), 0) / (recentScores.length - 1);
+          sigma = Math.max(0.02, Math.sqrt(variance));
+        }
+      }
+      const lowerBoundScore = Math.max(0, finalScore01 - 1.96 * sigma);
 
       // Convert to 0-100 for legacy compatibility
       const finalScore = Math.round(finalScore01 * 100);
@@ -350,6 +419,14 @@ export class AlphaScoreEngine {
         } else if (C_prime < 0.25 && M < 0.3) {
           logger.info(`[STATE_TRANSITION] ${token.symbol} (${mint}) → dead_early (M=${M.toFixed(2)} C'=${C_prime.toFixed(2)})`);
           token.status = 'dead_early';
+          try {
+            const { MicrostructureAnalyzer } = require('./MicrostructureAnalyzer');
+            MicrostructureAnalyzer.registerRuggedToken(mint).catch((e: any) => {
+              logger.error(`[ALPHA_SCORE_ENGINE] Failed to register dead_early wallets for ${mint}: ${e.message}`);
+            });
+          } catch (importErr: any) {
+            logger.error(`[ALPHA_SCORE_ENGINE] Failed to import MicrostructureAnalyzer: ${importErr.message}`);
+          }
           await MetricsCollector.incrementTokensDeadEarly();
         }
       }
@@ -509,7 +586,8 @@ export class AlphaScoreEngine {
       logger.info(
         `[ALPHA_SCORE_ENGINE] ${token.symbol} v6.0 | ` +
         `L1_momentum=${momentumScore.toFixed(3)} L2_risk=${riskScore.toFixed(3)} ` +
-        `L3_alpha=${alphaScore.toFixed(3)} final=${finalScore01.toFixed(3)} (${finalScore}) | ` +
+        `L3_alpha=${alphaScore.toFixed(3)} final=${finalScore01.toFixed(3)} (${finalScore}) ` +
+        `ci=[${lowerBoundScore.toFixed(3)}, ${(finalScore01 + 1.96 * sigma).toFixed(3)}] sigma=${sigma.toFixed(3)} | ` +
         `M=${M.toFixed(3)} S=${S.toFixed(3)} E=${E.toFixed(3)} TTP=${TTP.toFixed(2)}`
       );
 
@@ -541,7 +619,7 @@ export class AlphaScoreEngine {
       // momentumScore gate lowered from 0.45 → 0.35 to match EA gate breadth.
       const meetsHighConviction =
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
-        finalScore01 >= hcThreshold &&
+        lowerBoundScore >= hcThreshold &&
         momentumScore >= 0.35 &&
         riskScore <= 0.50 &&
         instantReversalCount === 0 &&
@@ -565,8 +643,8 @@ export class AlphaScoreEngine {
         if (absolutelyBlockHC) {
           hcReasons.push(`absolutelyBlockHC (riskScore ${riskScore.toFixed(3)} > 0.60)`);
         }
-        if (finalScore01 < hcThreshold) {
-          hcReasons.push(`finalScore (${finalScore01.toFixed(3)}) < hcThreshold (${hcThreshold.toFixed(3)})`);
+        if (lowerBoundScore < hcThreshold) {
+          hcReasons.push(`lowerBoundScore (${lowerBoundScore.toFixed(3)}) < hcThreshold (${hcThreshold.toFixed(3)}) [raw=${finalScore01.toFixed(3)} sigma=${sigma.toFixed(3)}]`);
         }
         if (momentumScore < 0.35) {
           hcReasons.push(`momentumScore (${momentumScore.toFixed(3)}) < 0.35`);

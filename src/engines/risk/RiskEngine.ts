@@ -148,6 +148,14 @@ export class RiskEngine {
       // If rug probability is extremely high, mark token status accordingly
       if (rugProbability > 85) {
         token.status = 'rugged';
+        try {
+          const { MicrostructureAnalyzer } = require('../alpha/MicrostructureAnalyzer');
+          MicrostructureAnalyzer.registerRuggedToken(mint).catch((e: any) => {
+            logger.error(`[RISK_ENGINE] Failed to register rugged wallets for ${mint}: ${e.message}`);
+          });
+        } catch (importErr: any) {
+          logger.error(`[RISK_ENGINE] Failed to import MicrostructureAnalyzer: ${importErr.message}`);
+        }
       }
 
       token.lastUpdatedAt = new Date();

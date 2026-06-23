@@ -13,6 +13,12 @@ export class CacheManager {
     ttl: 1000 * 60 * 60, // 1 hour TTL
   });
 
+  // Cache for wallet age in days (wallet -> age in days)
+  public static walletAgeCache = new LRUCache<string, number>({
+    max: 20000,
+    ttl: 1000 * 60 * 60 * 24, // 24 hours TTL
+  });
+
   // Cache for token scores (mint -> alpha score & risk score snapshot)
   public static scoreCache = new LRUCache<string, any>({
     max: 1000,
