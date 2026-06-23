@@ -31,6 +31,10 @@ export const config = {
   mongoUri: process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/master_pump',
   redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
 
+  // RPC Rate Limiter (Token Bucket)
+  rpcMaxTokens: parseInt(process.env.RPC_MAX_TOKENS || '5', 10),
+  rpcRefillRate: parseFloat(process.env.RPC_REFILL_RATE || '1.5'),
+
   // Telegram
   telegramToken: process.env.TELEGRAM_TOKEN || '',
   adminIds: (process.env.ADMIN_IDS || process.env.ADMIN_ID || '')

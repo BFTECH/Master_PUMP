@@ -81,18 +81,23 @@ export class ClusterDetector {
         return existing.fundingWallet;
       }
 
-      const connection = RpcProvider.getActiveConnection();
       const pubkey = new PublicKey(wallet);
       
       // Get the oldest signatures first
-      const signatures = await connection.getSignaturesForAddress(pubkey, { limit: 20 });
+      const signatures = await RpcProvider.execute((connection) =>
+        connection.getSignaturesForAddress(pubkey, { limit: 20 }),
+        'normal'
+      );
       if (signatures.length === 0) return null;
 
       // The creation transaction is usually the oldest one (last signature in the array)
       const oldestSigInfo = signatures[signatures.length - 1];
-      const tx = await connection.getParsedTransaction(oldestSigInfo.signature, {
-        maxSupportedTransactionVersion: 0
-      });
+      const tx = await RpcProvider.execute((connection) =>
+        connection.getParsedTransaction(oldestSigInfo.signature, {
+          maxSupportedTransactionVersion: 0
+        }),
+        'normal'
+      );
 
       if (!tx || !tx.meta) return null;
 
@@ -127,9 +132,11 @@ export class ClusterDetector {
    */
   public static async detectRecycling(wallet: string): Promise<boolean> {
     try {
-      const connection = RpcProvider.getActiveConnection();
       const pubkey = new PublicKey(wallet);
-      const signatures = await connection.getSignaturesForAddress(pubkey, { limit: 10 });
+      const signatures = await RpcProvider.execute((connection) =>
+        connection.getSignaturesForAddress(pubkey, { limit: 10 }),
+        'normal'
+      );
       if (signatures.length === 0) return false;
 
       // Get block time of the first signature (oldest)

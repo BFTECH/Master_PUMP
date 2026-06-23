@@ -32,7 +32,7 @@ let heliusRpcStatus: RpcStatus = {
 };
 
 let getblockRpcStatus: RpcStatus = {
-  name: 'RPC GetBlock',
+  name: (process.env.GETBLOCK_RPC_URL || '').includes('shyft') ? 'Shyft' : 'GetBlock',
   url: process.env.GETBLOCK_RPC_URL || 'https://api.mainnet-beta.solana.com',
   latencyMs: null,
   status: 'ok',
@@ -41,7 +41,7 @@ let getblockRpcStatus: RpcStatus = {
 };
 
 let validationCloudRpcStatus: RpcStatus = {
-  name: 'RPC ValidationCloud',
+  name: (process.env.VALIDATION_CLOUD_RPC_URL || '').includes('erpc') ? 'eRPC' : (process.env.VALIDATION_CLOUD_RPC_URL || '').includes('quiknode') ? 'QuickNode' : 'ValidationCloud',
   url: process.env.VALIDATION_CLOUD_RPC_URL || 'https://api.mainnet-beta.solana.com',
   latencyMs: null,
   status: 'ok',
@@ -157,6 +157,10 @@ async function pingRpc(url: string): Promise<{ latencyMs: number; blockHeight: n
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
+    if (!res.ok) {
+      console.warn(`[RPC Health] ${url} returned HTTP status ${res.status}`);
+      return null;
+    }
     const json = await res.json() as any;
     // If the JSON-RPC body contains an error (e.g. -32401 Invalid API key), treat as down
     if (json?.error) {
@@ -206,7 +210,7 @@ export async function refreshRpcHealth(): Promise<void> {
     });
   }
 
-  const pubEp = endpoints.find(e => e.type === 'alchemy' || e.type === 'validationcloud') || endpoints[0];
+  const pubEp = endpoints.find(e => e.type === 'alchemy') || endpoints.find(e => e.type === 'validationcloud') || endpoints[0];
   const helEp = endpoints.find(e => e.type === 'helius') || endpoints[0];
   const getblockEp = endpoints.find(e => e.type === 'getblock');
   const vcEp = endpoints.find(e => e.type === 'validationcloud');
@@ -214,7 +218,7 @@ export async function refreshRpcHealth(): Promise<void> {
 
   if (pubEp) {
     publicRpcStatus = {
-      name: `RPC Público (${pubEp.type})`,
+      name: `Alchemy`,
       url: pubEp.url,
       latencyMs: pubEp.isUp ? pubEp.latencyMs : null,
       status: pubEp.isUp ? classifyLatency(pubEp.latencyMs) : 'down',
@@ -225,7 +229,7 @@ export async function refreshRpcHealth(): Promise<void> {
 
   if (helEp) {
     heliusRpcStatus = {
-      name: 'RPC Emergencia (Helius)',
+      name: 'Helius',
       url: helEp.url,
       latencyMs: helEp.isUp ? helEp.latencyMs : null,
       status: helEp.isUp ? classifyLatency(helEp.latencyMs) : 'down',
@@ -236,7 +240,7 @@ export async function refreshRpcHealth(): Promise<void> {
 
   if (getblockEp) {
     getblockRpcStatus = {
-      name: 'RPC GetBlock',
+      name: getblockEp.url.includes('shyft') ? 'Shyft' : 'GetBlock',
       url: getblockEp.url,
       latencyMs: getblockEp.isUp ? getblockEp.latencyMs : null,
       status: getblockEp.isUp ? classifyLatency(getblockEp.latencyMs) : 'down',
@@ -247,7 +251,7 @@ export async function refreshRpcHealth(): Promise<void> {
 
   if (vcEp) {
     validationCloudRpcStatus = {
-      name: 'RPC ValidationCloud',
+      name: vcEp.url.includes('erpc') ? 'eRPC' : vcEp.url.includes('quiknode') ? 'QuickNode' : 'ValidationCloud',
       url: vcEp.url,
       latencyMs: vcEp.isUp ? vcEp.latencyMs : null,
       status: vcEp.isUp ? classifyLatency(vcEp.latencyMs) : 'down',
@@ -352,40 +356,7 @@ export async function isRpcHealthy(): Promise<boolean> {
 // Allows global rate limiting of heavy RPC calls (like getMultipleAccountsInfo)
 // to prevent 429s and public RPC degradation under load.
 
-class TokenBucket {
-  private tokens: number;
-  private lastRefill: number;
-  
-  constructor(public maxTokens: number, public refillRatePerSec: number) {
-    this.tokens = maxTokens;
-    this.lastRefill = Date.now();
-  }
-
-  private refill() {
-    const now = Date.now();
-    const elapsedSec = (now - this.lastRefill) / 1000;
-    const added = elapsedSec * this.refillRatePerSec;
-    this.tokens = Math.min(this.maxTokens, this.tokens + added);
-    this.lastRefill = now;
-  }
-
-  public async acquire(tokensNeeded = 1): Promise<void> {
-    while (true) {
-      this.refill();
-      if (this.tokens >= tokensNeeded) {
-        this.tokens -= tokensNeeded;
-        return;
-      }
-      // Wait roughly the time needed to get enough tokens
-      const deficit = tokensNeeded - this.tokens;
-      const waitMs = (deficit / this.refillRatePerSec) * 1000;
-      await new Promise(r => setTimeout(r, Math.max(waitMs, 50)));
-    }
-  }
-}
-
-// Global Bucket: Max 12 burst, 8 req/sec sustained (safe for public RPCs)
-const globalRpcBucket = new TokenBucket(12, 8);
+import { globalRpcBucket } from './rpcRateLimiter';
 
 /**
  * Acquires a slot to execute a swap transaction.

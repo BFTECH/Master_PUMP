@@ -33,6 +33,7 @@ module.exports = {
         REDIS_URL: process.env.REDIS_URL,
         PULSE_ALERT_CHAT_ID: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID,
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
+        JUPITER_API_KEY: process.env.JUPITER_API_KEY,
       },
     },
     {
@@ -64,6 +65,7 @@ module.exports = {
         REDIS_URL: process.env.REDIS_URL,
         PULSE_ALERT_CHAT_ID: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID,
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
+        JUPITER_API_KEY: process.env.JUPITER_API_KEY,
       },
     },
     {
@@ -95,6 +97,7 @@ module.exports = {
         REDIS_URL: process.env.REDIS_URL,
         PULSE_ALERT_CHAT_ID: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID,
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
+        JUPITER_API_KEY: process.env.JUPITER_API_KEY,
       },
     },
   ],

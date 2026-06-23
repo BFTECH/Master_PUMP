@@ -21,6 +21,7 @@ import {
   isRpcHealthy,
   getSharedBlockhash,
 } from './rpcHealth';
+import { globalRpcBucket } from './rpcRateLimiter';
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 const JUPITER_QUOTE_URL = process.env.JUPITER_QUOTE_URL || 'https://api.jup.ag/swap/v1/quote';
@@ -227,6 +228,7 @@ async function confirmTransactionPoll(
   const timeout = 60000; // 60s max polling
   while (Date.now() - start < timeout) {
     try {
+      await globalRpcBucket.acquire(1);
       const currentBlockHeight = await connection.getBlockHeight(commitment);
       if (currentBlockHeight > lastValidBlockHeight) {
         throw new Error('Blockhash expired');
@@ -234,6 +236,7 @@ async function confirmTransactionPoll(
     } catch (_) { }
 
     try {
+      await globalRpcBucket.acquire(1);
       const statuses = await connection.getSignatureStatuses([signature]);
       const status = statuses?.value?.[0];
       if (status) {

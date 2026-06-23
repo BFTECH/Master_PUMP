@@ -3,6 +3,7 @@ import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { QueueManager } from '../queue/QueueManager';
 import { DmpemRouter, CircuitBreakerState, ProviderStats } from './DmpemRouter';
+import { globalRpcBucket } from '../utils/rpcRateLimiter';
 
 // Fail-fast timeout fetch wrapper for Connection configuration
 const fetchWithTimeout = (url: string, options: any = {}) => {
@@ -402,6 +403,7 @@ class RpcPoolManagerService {
 
       const start = Date.now();
       try {
+        await globalRpcBucket.acquire(1);
         const result = await task(conn);
         await this.recordResult(conn, true, Date.now() - start, creditsCostEstimate);
         return result;

@@ -54,7 +54,7 @@ class HybridRequestManagerService {
    * empty listings: brand-new tokens have 0 indexed transactions and were silently
    * discarded before ever reaching the database.
    */
-  public async handleCandidate(event: { mint: string; name?: string; symbol?: string; creator?: string; source: 'pumpportal' | 'pumpdev'; canonical: boolean }) {
+  public async handleCandidate(event: { mint: string; name?: string; symbol?: string; creator?: string; source: 'pumpportal' | 'pumpdev'; canonical: boolean; raw?: any }) {
     const mint = event.mint;
     const now = new Date();
 
@@ -115,6 +115,13 @@ class HybridRequestManagerService {
       // 2. Only run the analysis workflow if the token has been marked canonical (seen by PumpPortal)
       if (!token.isCanonical) {
         logger.debug(`[HYBRID_REQ_MANAGER] Token ${mint} is not yet canonical (only seen by PumpDev). Skipping heavy analysis.`);
+        return;
+      }
+
+      // Check for initial buy/activity to prevent RPC spam
+      const initialSol = event.raw ? Number(event.raw.solAmount || 0) : 0;
+      if (initialSol === 0) {
+        logger.info(`[HYBRID_REQ_MANAGER] Token ${token.symbol || mint} has 0 initial buy. Skipping heavy RPC analysis.`);
         return;
       }
 
