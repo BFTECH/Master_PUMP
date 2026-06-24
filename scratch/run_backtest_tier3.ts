@@ -11,6 +11,62 @@ import * as path from 'path';
 // Sigmoid function helper
 const sigmoid = (v: number) => 1 / (1 + Math.exp(-v));
 
+// Reconstruct Net Holder Growth from trades list
+function calculateNetHolderGrowth(histTrades: any[], alertTime: Date, windowMs: number): number {
+  const windowStart = alertTime.getTime() - windowMs;
+  const startBalances: Record<string, { purchased: number; current: number }> = {};
+  const endBalances: Record<string, { purchased: number; current: number }> = {};
+
+  for (const t of histTrades) {
+    const wallet = t.wallet;
+    const isBeforeStart = t.timestamp.getTime() < windowStart;
+
+    if (t.side === 'buy') {
+      if (isBeforeStart) {
+        if (!startBalances[wallet]) startBalances[wallet] = { purchased: 0, current: 0 };
+        startBalances[wallet].purchased += t.amountToken;
+        startBalances[wallet].current += t.amountToken;
+      }
+      if (!endBalances[wallet]) endBalances[wallet] = { purchased: 0, current: 0 };
+      endBalances[wallet].purchased += t.amountToken;
+      endBalances[wallet].current += t.amountToken;
+    } else if (t.side === 'sell') {
+      if (isBeforeStart) {
+        if (startBalances[wallet]) startBalances[wallet].current -= t.amountToken;
+      }
+      if (endBalances[wallet]) endBalances[wallet].current -= t.amountToken;
+    }
+  }
+
+  let newHolders = 0;
+  let exitedHolders = 0;
+
+  const holdersAtStart = new Set<string>();
+  for (const wallet of Object.keys(startBalances)) {
+    const b = startBalances[wallet];
+    const minThreshold = Math.max(b.purchased * 0.25, 10000);
+    if (b.current >= minThreshold) {
+      holdersAtStart.add(wallet);
+    }
+  }
+
+  for (const wallet of Object.keys(endBalances)) {
+    const b = endBalances[wallet];
+    const minThreshold = Math.max(b.purchased * 0.25, 10000);
+    const isHolderAtEnd = b.current >= minThreshold;
+
+    const wasHolderAtStart = holdersAtStart.has(wallet);
+
+    if (isHolderAtEnd && !wasHolderAtStart) {
+      newHolders++;
+    } else if (!isHolderAtEnd && wasHolderAtStart) {
+      exitedHolders++;
+    }
+  }
+
+  return newHolders - exitedHolders;
+}
+
 async function main() {
   console.log('=== STARTING TIER 3 MASSIVE BACKTESTING ===\n');
 
@@ -318,6 +374,17 @@ async function main() {
       // Iteration 2: Momentum 35%, Quality 35%, Sustainability 30%
       const alphaScoreV6_iter2 = (momentumScore * 0.35 + qualityScore * 0.35 + sustainabilityScore * 0.30) * pressureMultiplier;
 
+      // Net Holder Growth & Organic Growth (Phase 2)
+      const netHolderGrowth5m = calculateNetHolderGrowth(histTrades, alert.createdAt, 5 * 60 * 1000);
+      const netHolderGrowth15m = calculateNetHolderGrowth(histTrades, alert.createdAt, 15 * 60 * 1000);
+      const netHolderGrowth30m = calculateNetHolderGrowth(histTrades, alert.createdAt, 30 * 60 * 1000);
+
+      const g5 = 1 / (1 + Math.exp(-netHolderGrowth5m / 5));
+      const g15 = 1 / (1 + Math.exp(-netHolderGrowth15m / 10));
+      const g30 = 1 / (1 + Math.exp(-netHolderGrowth30m / 15));
+      const organicGrowth = 0.5 * g5 + 0.3 * g15 + 0.2 * g30;
+      const devScore = Math.max(0, 1.0 - devSoldPercent);
+
       const ageMinutes = (alert.createdAt.getTime() - new Date(token.firstSeenAt).getTime()) / (60 * 1000);
 
       dataset.push({
@@ -346,6 +413,11 @@ async function main() {
         earlyChurn,
         sellPressure,
         isDevInstantDump,
+        devScore,
+        netHolderGrowth5m,
+        netHolderGrowth15m,
+        netHolderGrowth30m,
+        organicGrowth,
         ageMinutes
       });
 
@@ -454,7 +526,21 @@ async function main() {
 `;
   };
 
-  const reportContent = `# RADAR — Reporte de Backtesting Cuantitativo (Tier 3 V6.0 Phase 1)
+    // Sort dataset to get best/worst alerts
+  const sortedByRoi = [...dataset].sort((a, b) => b.roi24h - a.roi24h);
+  const top20Best = sortedByRoi.slice(0, 20);
+  const top20Worst = sortedByRoi.slice(-20).reverse();
+
+  const getAlertsMarkdownTable = (list: any[]) => {
+    let md = `| Token | ROI 24h | V6 Score | Edad (m) | Retención | Presión Venta | Churn | Crec. Orgánico | Dev Score |\n`;
+    md += `|-------|---------|----------|----------|-----------|---------------|-------|----------------|-----------|\n`;
+    for (const item of list) {
+      md += `| ${item.symbol} | ${item.roi24h.toFixed(2)}% | ${(item.alphaScoreV6_iter1 * 100).toFixed(0)} | ${(item.ageMinutes ?? 0).toFixed(1)}m | ${(item.retainedRatio).toFixed(2)} | ${(item.sellPressure).toFixed(2)} | ${(item.earlyChurn).toFixed(2)} | ${(item.organicGrowth).toFixed(2)} | ${(item.devScore).toFixed(2)} |\n`;
+    }
+    return md;
+  };
+
+  const reportContent = `# RADAR — Reporte de Backtesting Cuantitativo (Tier 3 V6.0 Phase 2)
 
 **Fecha**: ${new Date().toISOString().slice(0, 10)}
 **Auditor**: Senior Quant Researcher / ML Engineer
@@ -474,35 +560,34 @@ ${getMarkdownTable('OVERALL (100%)', dataset)}
 
 ---
 
-## 2. Análisis de Métricas Reconstruidas (Phase 1)
+## 2. Análisis de Métricas Reconstruidas (Phase 2)
 
-### A. Holder Retention Rate
-La tasa de retención con el filtro de polvo de 10,000 tokens e indicador de 25% de posición restante demuestra ser un diferenciador crucial para separar el churn de acumulación.
+### A. Net Holder Growth y Crecimiento Orgánico
+Las métricas de flujo neto de holders en ventanas deslizantes de 5m, 15m y 30m nos proveen visibilidad sobre el ritmo de acumulación. La combinación de las ones a través de sigmoides configurables en el puntaje de \`organicGrowth\` permite ponderar el momentum temprano sin ignorar la supervivencia a mayor plazo.
 
-### B. Sell Pressure Sigmoid Penalty
-La penalización exponencial a través de la sigmoide configurada ha logrado mitigar los falsos positivos de volumen sin matar el recall completo.
+### B. Feature Attribution Logging y Persistencia
+Al guardar el set completo de features en cada alerta, aseguramos la disponibilidad de datos de entrenamiento para futuros clasificadores lineales o basados en árboles (XGBoost / LightGBM) sin necesidad de re-procesar transacciones históricas.
 
-### C. Early Holder Churn & Dev Instant Dump
-La exclusión drástica de tokens donde el Dev ha vendido más del 50% de sus tenencias o donde el churn en los primeros 15 minutos supera los umbrales de confianza ha limpiado más del 80% de los falsos positivos del V4.
+---
+
+## 3. Top 20 Mejores Alertas (V6 Iteración 1)
+${getAlertsMarkdownTable(top20Best)}
+
+---
+
+## 4. Top 20 Peores Alertas (V6 Iteración 1)
+${getAlertsMarkdownTable(top20Worst)}
 `;
 
   fs.writeFileSync(reportPath, reportContent);
   console.log(`\n✅ Detailed markdown report successfully written to: ${reportPath}`);
 
-  // Helper metrics generators
-  function sorted(f: string) {
-    return [...dataset].sort((a, b) => a[f] - b[f]);
-  }
-  function getBinRoi(sortedData: any[], binIdx: number) {
-    const binSize = Math.floor(sortedData.length / 5);
-    const slice = sortedData.slice(binIdx * binSize, binIdx === 4 ? sortedData.length : (binIdx + 1) * binSize);
-    return slice.reduce((sum, item) => sum + item.roi24h, 0) / slice.length;
-  }
-  function getBinWin(sortedData: any[], binIdx: number) {
-    const binSize = Math.floor(sortedData.length / 5);
-    const slice = sortedData.slice(binIdx * binSize, binIdx === 4 ? sortedData.length : (binIdx + 1) * binSize);
-    return (slice.filter(item => item.roi24h >= 20).length / slice.length) * 100;
-  }
+  // Also print best and worst tables to console for immediate diagnostics
+  console.log('\n=== TOP 20 BEST ALERTS V6 ===');
+  console.log(getAlertsMarkdownTable(top20Best));
+
+  console.log('\n=== TOP 20 WORST ALERTS V6 ===');
+  console.log(getAlertsMarkdownTable(top20Worst));
 
   process.exit(0);
 }

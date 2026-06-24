@@ -40,6 +40,12 @@ const EA_THRESHOLD_BY_REGIME: Record<string, number> = {
   MANIPULATION_CHOP: 0.34, // was 0.65
 };
 
+const ORGANIC_GROWTH_CONFIG = {
+  scale5m: 5,
+  scale15m: 10,
+  scale30m: 15
+};
+
 export class AlphaScoreEngine {
   /**
    * Calculate the final Alpha Score (0-100) for a token and trigger alerts.
@@ -395,6 +401,73 @@ export class AlphaScoreEngine {
         isDevInstantDump = creatorSold > 100000000; // 100M tokens
       }
 
+      // Net Holder Growth & Organic Growth (Phase 2)
+      const getNetHolderGrowth = (windowMs: number) => {
+        const windowStart = nowTime - windowMs;
+        const startBalances: Record<string, { purchased: number; current: number }> = {};
+        const endBalances: Record<string, { purchased: number; current: number }> = {};
+
+        for (const t of trades) {
+          const wallet = t.wallet;
+          const isBeforeStart = t.timestamp.getTime() < windowStart;
+
+          if (t.side === 'buy') {
+            if (isBeforeStart) {
+              if (!startBalances[wallet]) startBalances[wallet] = { purchased: 0, current: 0 };
+              startBalances[wallet].purchased += t.amountToken;
+              startBalances[wallet].current += t.amountToken;
+            }
+            if (!endBalances[wallet]) endBalances[wallet] = { purchased: 0, current: 0 };
+            endBalances[wallet].purchased += t.amountToken;
+            endBalances[wallet].current += t.amountToken;
+          } else if (t.side === 'sell') {
+            if (isBeforeStart) {
+              if (startBalances[wallet]) startBalances[wallet].current -= t.amountToken;
+            }
+            if (endBalances[wallet]) endBalances[wallet].current -= t.amountToken;
+          }
+        }
+
+        let newHolders = 0;
+        let exitedHolders = 0;
+
+        const holdersAtStart = new Set<string>();
+        for (const wallet of Object.keys(startBalances)) {
+          const b = startBalances[wallet];
+          const minThreshold = Math.max(b.purchased * 0.25, 10000);
+          if (b.current >= minThreshold) {
+            holdersAtStart.add(wallet);
+          }
+        }
+
+        for (const wallet of Object.keys(endBalances)) {
+          const b = endBalances[wallet];
+          const minThreshold = Math.max(b.purchased * 0.25, 10000);
+          const isHolderAtEnd = b.current >= minThreshold;
+
+          const wasHolderAtStart = holdersAtStart.has(wallet);
+
+          if (isHolderAtEnd && !wasHolderAtStart) {
+            newHolders++;
+          } else if (!isHolderAtEnd && wasHolderAtStart) {
+            exitedHolders++;
+          }
+        }
+
+        return newHolders - exitedHolders;
+      };
+
+      const netHolderGrowth5m = getNetHolderGrowth(5 * 60 * 1000);
+      const netHolderGrowth15m = getNetHolderGrowth(15 * 60 * 1000);
+      const netHolderGrowth30m = getNetHolderGrowth(30 * 60 * 1000);
+
+      const g5 = 1 / (1 + Math.exp(-netHolderGrowth5m / ORGANIC_GROWTH_CONFIG.scale5m));
+      const g15 = 1 / (1 + Math.exp(-netHolderGrowth15m / ORGANIC_GROWTH_CONFIG.scale15m));
+      const g30 = 1 / (1 + Math.exp(-netHolderGrowth30m / ORGANIC_GROWTH_CONFIG.scale30m));
+
+      const organicGrowth = 0.5 * g5 + 0.3 * g15 + 0.2 * g30;
+      const devScore = Math.max(0, 1.0 - devSoldPercent);
+
       // E. final V6 score calculations
       let qualityScore = retainedRatio;
       qualityScore = qualityScore * (1.0 - earlyChurn * churnConfidence);
@@ -645,6 +718,16 @@ export class AlphaScoreEngine {
       token.layer2RiskScore     = riskScore;
       token.layer3FinalScore    = finalScore01;
 
+      // V6.0 Phase 2: persist quality and organic growth metrics
+      token.netHolderGrowth5m   = netHolderGrowth5m;
+      token.netHolderGrowth15m  = netHolderGrowth15m;
+      token.netHolderGrowth30m  = netHolderGrowth30m;
+      token.organicGrowth       = organicGrowth;
+      token.retentionRatio      = retainedRatio;
+      token.sellPressure        = sellPressure;
+      token.earlyChurn          = earlyChurn;
+      token.devBehaviorScore    = devScore;
+
       if (token.metrics && token.metrics.length > 0) {
         const lastIndex = token.metrics.length - 1;
         token.metrics[lastIndex].alphaScore         = finalScore;
@@ -697,7 +780,12 @@ export class AlphaScoreEngine {
       // riskScore gate raised from 0.35 → 0.50 because the risk penalty in the
       // formula was halved (riskScore * 0.5), so we can afford a wider gate.
       // momentumScore gate lowered from 0.45 → 0.35 to match EA gate breadth.
-      const meetsHighConviction =
+      // ── Emission-Only Age Gate (Phase 2) ──────────────────────────────────
+      const MIN_EVALUATION_AGE_MS = 3 * 60 * 1000; // 3 minutes
+      const ageMs = Date.now() - (token.firstSeenAt || token.lastUpdatedAt || new Date()).getTime();
+      const isAgeValid = ageMs >= MIN_EVALUATION_AGE_MS;
+
+      const meetsHcExcludingAge =
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
         lowerBoundScore >= hcThreshold &&
         momentumScore >= 0.35 &&
@@ -705,11 +793,9 @@ export class AlphaScoreEngine {
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
 
-      // ── EARLY_ALPHA gate ──────────────────────────────────────────────────
-      // Wider net — explorative, no execution priority
-      // Rule: finalScore >= threshold AND momentumScore >= 0.20
-      //       AND riskScore <= 0.55 AND no instant reversals AND positive wallet dispersion
-      const meetsEarlyAlpha =
+      const meetsHighConviction = isAgeValid && meetsHcExcludingAge;
+
+      const meetsEaExcludingAge =
         !meetsHighConviction &&              // Don't double-emit
         finalScore01 >= eaThreshold &&
         momentumScore >= 0.20 &&
@@ -717,9 +803,21 @@ export class AlphaScoreEngine {
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
 
+      const meetsEarlyAlpha = isAgeValid && meetsEaExcludingAge;
+
+      if (!isAgeValid && (meetsHcExcludingAge || meetsEaExcludingAge)) {
+        logger.debug(
+          `[AGE_GATE] Token ${token.symbol} (${mint}) would trigger alert but is too young: ` +
+          `age=${(ageMs / 60000).toFixed(1)}m. Blocked from emitting alert until >= 3m.`
+        );
+      }
+
       // Log failure reasons if the token does not meet High Conviction requirements
       if (!meetsHighConviction) {
         const hcReasons: string[] = [];
+        if (!isAgeValid) {
+          hcReasons.push(`tooYoung (${(ageMs / 1000).toFixed(1)}s < 180s)`);
+        }
         if (absolutelyBlockHC) {
           hcReasons.push(`absolutelyBlockHC (riskScore ${riskScore.toFixed(3)} > 0.60)`);
         }
@@ -741,6 +839,9 @@ export class AlphaScoreEngine {
       // Log failure reasons if the token does not meet Early Alpha requirements (and isn't High Conviction)
       if (!meetsHighConviction && !meetsEarlyAlpha) {
         const eaReasons: string[] = [];
+        if (!isAgeValid) {
+          eaReasons.push(`tooYoung (${(ageMs / 1000).toFixed(1)}s < 180s)`);
+        }
         if (finalScore01 < eaThreshold) {
           eaReasons.push(`finalScore (${finalScore01.toFixed(3)}) < eaThreshold (${eaThreshold.toFixed(3)})`);
         }
@@ -811,6 +912,53 @@ export class AlphaScoreEngine {
                 ttpEstimated: TTP,
               });
               await alertDoc.save();
+
+              // ── Feature Attribution Logging & Persistent Save (Phase 2) ──
+              logger.info(
+                `[FEATURE_ATTRIBUTION] ` +
+                JSON.stringify({
+                  mint,
+                  alphaVersion: 'V6',
+                  tokenAgeMin: Number((ageMs / 60000).toFixed(1)),
+                  momentumScore: Number(momentumScore.toFixed(3)),
+                  qualityScore: Number(qualityScore.toFixed(3)),
+                  sustainabilityScore: Number(sustainabilityScore.toFixed(3)),
+                  retention: Number(retainedRatio.toFixed(3)),
+                  sellPressure: Number(sellPressure.toFixed(3)),
+                  churn: Number(earlyChurn.toFixed(3)),
+                  organicGrowth: Number(organicGrowth.toFixed(3)),
+                  devScore: Number(devScore.toFixed(3)),
+                  smartMoneyCount,
+                  finalScore: Number(finalScore01.toFixed(3)),
+                  alertType
+                })
+              );
+
+              try {
+                const FeatureSnapshot = require('../../models/FeatureSnapshot').default;
+                const featureSnap = new FeatureSnapshot({
+                  mint,
+                  alertId: alertDoc._id,
+                  timestamp: new Date(),
+                  finalScore: finalScore,
+                  alertType,
+                  features: {
+                    momentumScore,
+                    qualityScore,
+                    sustainabilityScore,
+                    retention: retainedRatio,
+                    sellPressure,
+                    churn: earlyChurn,
+                    organicGrowth,
+                    devScore,
+                    smartMoneyCount
+                  }
+                });
+                await featureSnap.save();
+                logger.info(`[ALPHA_SCORE_ENGINE] Feature snapshot persisted for alert ${alertDoc._id}`);
+              } catch (snapErr: any) {
+                logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
+              }
 
               try {
                 const { ExecutionEngine } = await import('./ExecutionEngine');

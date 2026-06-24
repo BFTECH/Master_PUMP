@@ -248,6 +248,23 @@ export class RoiTrackerCron {
           }
 
           await alert.save();
+
+          // Sync ROI updates to FeatureSnapshot (Phase 2)
+          try {
+            const FeatureSnapshot = require('../models/FeatureSnapshot').default;
+            await FeatureSnapshot.updateOne(
+              { alertId: alert._id },
+              {
+                $set: {
+                  roi1h: alert.roiSnapshots?.roi1h,
+                  roi6h: alert.roiSnapshots?.roi6h,
+                  roi24h: alert.roiSnapshots?.roi24h
+                }
+              }
+            );
+          } catch (snapshotErr: any) {
+            logger.error(`[ROI_TRACKER] Failed to update FeatureSnapshot for alert ${alert._id}: ${snapshotErr.message}`);
+          }
         }
       } catch (err: any) {
         logger.warn(`[ROI_TRACKER] Failed to update ROI for ${alert.tokenMint}: ${err.message}`);

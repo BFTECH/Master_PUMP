@@ -103,6 +103,16 @@ export interface IToken extends Document {
   /** Capa 3 output: final conviction score pre-throttle ∈ [0,1] */
   layer3FinalScore?: number;
 
+  // ── V6.0 Phase 2: Quality & Growth Metrics
+  netHolderGrowth5m?: number;
+  netHolderGrowth15m?: number;
+  netHolderGrowth30m?: number;
+  organicGrowth?: number;
+  retentionRatio?: number;
+  sellPressure?: number;
+  earlyChurn?: number;
+  devBehaviorScore?: number;
+
   // ── Latency tracking & Canonical tagging
   firstSeenPumpPortal?: Date;
   firstSeenPumpDev?: Date;
@@ -180,6 +190,16 @@ const TokenSchema = new Schema<IToken>({
   layer1MomentumScore: { type: Number, default: 0 },
   layer2RiskScore: { type: Number, default: 0 },
   layer3FinalScore: { type: Number, default: 0 },
+
+  // V6.0 Phase 2: Quality & Growth Metrics
+  netHolderGrowth5m: { type: Number, default: 0 },
+  netHolderGrowth15m: { type: Number, default: 0 },
+  netHolderGrowth30m: { type: Number, default: 0 },
+  organicGrowth: { type: Number, default: 0 },
+  retentionRatio: { type: Number, default: 0 },
+  sellPressure: { type: Number, default: 0 },
+  earlyChurn: { type: Number, default: 0 },
+  devBehaviorScore: { type: Number, default: 0 },
 
   // Latency tracking & Canonical tagging
   firstSeenPumpPortal: { type: Date },
