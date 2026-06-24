@@ -94,10 +94,17 @@ export class MomentumDetector {
     const liquidityInflow = buyPressure;
 
     // ── 5. Wallet Activity Burst (unique buyer growth, log-normalized) ────────
-    // Measures breadth of participation — distributed activity vs single whale
-    const uniqueBuyers = new Set(
-      trades.filter(t => t.side === 'buy').map(t => t.wallet)
-    ).size;
+    // Measures breadth of participation — distributed activity vs single whale. Exclude quick scalpers (balance <= 0.01).
+    const balances: Record<string, number> = {};
+    for (const t of trades) {
+      if (!balances[t.wallet]) balances[t.wallet] = 0;
+      if (t.side === 'buy') {
+        balances[t.wallet] += t.amountToken;
+      } else {
+        balances[t.wallet] -= t.amountToken;
+      }
+    }
+    const uniqueBuyers = Object.keys(balances).filter(w => balances[w] > 0.01).length;
     const walletBurst = Math.min(
       1.0,
       Math.log(1 + uniqueBuyers) / Math.log(1 + this.UNIQUE_BUYERS_SATURATION)

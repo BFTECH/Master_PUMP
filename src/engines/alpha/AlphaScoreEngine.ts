@@ -127,13 +127,16 @@ export class AlphaScoreEngine {
       const uniqueBuyerWallets = await Trade.distinct('wallet', { mint, side: 'buy' });
       let smartMoneyCount = 0;
       let walletQuality: number | null = null;
-      // Smart money lookup is done from 'promising' onwards (not only 'high_conviction_candidate')
-      // to break the circular dependency: socialFlow boosted by smart money was the signal needed
-      // to reach high_conviction_candidate, but it was only computed after reaching that status.
-      if (
-        ['promising', 'high_conviction_candidate'].includes(token.status || '') &&
-        uniqueBuyerWallets.length > 0
-      ) {
+       // Smart money lookup is done using optimized gating to prevent selecion bias while avoiding database overhead on raw spam:
+      const MIN_BUY_VELOCITY = 2;
+      const shouldCheckSmartMoney = (
+        ['promising', 'high_conviction_candidate'].includes(token.status || '') ||
+        (token.alphaScore || 0) > 8 ||
+        (token.holders || 0) > 15 ||
+        (token.buyVelocity || 0) > MIN_BUY_VELOCITY
+      ) && token.status !== 'dead_early';
+
+      if (shouldCheckSmartMoney && uniqueBuyerWallets.length > 0) {
         const smartWallets = await SmartWallet.find({ wallet: { $in: uniqueBuyerWallets } });
         smartMoneyCount = smartWallets.length;
         if (smartWallets.length > 0) {
@@ -269,75 +272,153 @@ export class AlphaScoreEngine {
       const walletEntropy = Math.max(0.01, regimeParams.infoScoreInferred ?? 1.0);
       const socialFlow = Math.max(0, Math.min(1.0, 0.5 * smartMoneySignal + 0.5 * S));
 
-      // 3c. Technical Confirmation (regime-weighted coherence)
-      const technicalConfirmation = Math.max(0, Math.min(1.0,
-        0.6 * S + 0.4 * (1.0 - E)
-      ));
-
-      // ── Core formula (Capa 3 mandatory formula) ───────────────────────────
-      // alphaScore = (momentumScore * 0.6) + (technicalConfirmation * 0.2) + (socialFlow / walletEntropy * 0.2)
-      const socialFlowNorm = Math.min(1.0, socialFlow / walletEntropy);
-      const alphaScore = Math.max(0, Math.min(1.0,
-        momentumScore          * 0.60 +
-        technicalConfirmation  * 0.20 +
-        socialFlowNorm         * 0.20
-      ));
-
-      // ── Tier 2: Microstructure Analysis (Delta Overlay & Dynamic Lambda) ──
-      let microstructureDelta = 0;
-      let crossTokenOverlap = 0;
-      try {
-        const { MicrostructureAnalyzer } = require('./MicrostructureAnalyzer');
-        const buyAmounts = trades.filter(t => t.side === 'buy').map(t => t.amountSol);
-
-        const [microResult, tradeSizeEntropyVal, overlapVal, lookback2hStats] = await Promise.all([
-          MicrostructureAnalyzer.calculateWalletMicrostructure(uniqueBuyerWallets),
-          MicrostructureAnalyzer.calculateTradeSizeEntropy(buyAmounts),
-          MicrostructureAnalyzer.calculateCrossTokenOverlap(uniqueBuyerWallets),
-          Promise.resolve().then(async () => {
-            const lookback2h = new Date(Date.now() - 2 * 60 * 60 * 1000);
-            const [ruggedCount, totalRecent] = await Promise.all([
-              Token.countDocuments({ createdAt: { $gte: lookback2h }, status: { $in: ['rugged', 'dead_early'] } }),
-              Token.countDocuments({ createdAt: { $gte: lookback2h } })
-            ]);
-            return { ruggedCount, totalRecent };
-          }).catch(() => ({ ruggedCount: 0, totalRecent: 0 }))
-        ]);
-
-        crossTokenOverlap = overlapVal;
-
-        // Centrar y normalizar variables
-        const z_age = microResult.ageScore - 0.5;
-        const z_entropy = tradeSizeEntropyVal - 0.5;
-        const z_activity = microResult.activityScore - 0.2;
-
-        const netMicro = 3.0 * z_age + 2.0 * z_entropy - 2.5 * z_activity;
-
-        // Lambda dinámico (Spam Index aware)
-        const marketSpamIndex = lookback2hStats.totalRecent > 0
-          ? Math.min(0.8, lookback2hStats.ruggedCount / lookback2hStats.totalRecent)
-          : 0.2;
-        const lambda0 = 0.12;
-        const lambda_t = lambda0 * (1.0 - marketSpamIndex);
-
-        const sigmoid = (v: number) => 1 / (1 + Math.exp(-v));
-        microstructureDelta = (sigmoid(netMicro) - 0.5) * 2.0 * lambda_t;
-
-        logger.info(
-          `[ALPHA_SCORE_ENGINE] Tier 2 Microstructure for ${token.symbol} | ` +
-          `Age=${microResult.ageScore.toFixed(2)} Ent=${tradeSizeEntropyVal.toFixed(2)} ` +
-          `Act=${microResult.activityScore.toFixed(2)} Overlap=${crossTokenOverlap.toFixed(2)} | ` +
-          `Spam=${marketSpamIndex.toFixed(2)} Lambda=${lambda_t.toFixed(3)} Delta=${microstructureDelta.toFixed(3)}`
-        );
-      } catch (err: any) {
-        logger.error(`[ALPHA_SCORE_ENGINE] Microstructure calculation failed: ${err.message}`);
+      // --- Phase 1: Reconstructed Quality-Based scoring V6 ---
+      // A. Reconstruct balances and compute retainedRatio
+      const balances: Record<string, { purchased: number; current: number }> = {};
+      for (const t of trades) {
+        const wallet = t.wallet;
+        if (t.side === 'buy') {
+          if (!balances[wallet]) {
+            balances[wallet] = { purchased: 0, current: 0 };
+          }
+          balances[wallet].purchased += t.amountToken;
+          balances[wallet].current += t.amountToken;
+        } else if (t.side === 'sell') {
+          if (balances[wallet]) {
+            balances[wallet].current -= t.amountToken;
+          }
+        }
       }
 
-      // ── Final score: alpha penalized by risk + microstructure delta ──────
-      // finalScore = alphaScore * (1 - riskScore * 0.5) + delta
-      let finalScore01 = alphaScore * (1.0 - riskScore * 0.5) + microstructureDelta;
+      let holdersStillHolding = 0;
+      const uniqueBuyersList = Object.keys(balances);
+      for (const wallet of uniqueBuyersList) {
+        const b = balances[wallet];
+        const minThreshold = Math.max(b.purchased * 0.25, 10000);
+        if (b.current >= minThreshold) {
+          holdersStillHolding++;
+        }
+      }
+      const retainedRatio = uniqueBuyersList.length > 0 ? holdersStillHolding / uniqueBuyersList.length : 1.0;
 
-      // Soft Overlap Penalty (Decaimiento exponencial multiplicativo en lugar de bloqueo rígido)
+      // Temporal retention buckets
+      const getTemporalRetention = (windowMs: number) => {
+        const windowStart = new Date(Date.now() - windowMs);
+        const buyerFirstBuy: Record<string, Date> = {};
+        for (const t of trades) {
+          if (t.side === 'buy' && !buyerFirstBuy[t.wallet]) {
+            buyerFirstBuy[t.wallet] = t.timestamp;
+          }
+        }
+        const windowBuyers = Object.keys(balances).filter(w => buyerFirstBuy[w] && buyerFirstBuy[w] >= windowStart);
+        if (windowBuyers.length === 0) return 1.0;
+        let heldCount = 0;
+        for (const w of windowBuyers) {
+          const b = balances[w];
+          const minThreshold = Math.max(b.purchased * 0.25, 10000);
+          if (b.current >= minThreshold) {
+            heldCount++;
+          }
+        }
+        return heldCount / windowBuyers.length;
+      };
+      const holderRetention_5m = getTemporalRetention(5 * 60 * 1000);
+      const holderRetention_15m = getTemporalRetention(15 * 60 * 1000);
+      const holderRetention_30m = getTemporalRetention(30 * 60 * 1000);
+
+      // B. Sell Pressure Sigmoid Penalty
+      const recentWindow5m = 5 * 60 * 1000;
+      const trades5m = trades.filter(t => Date.now() - t.timestamp.getTime() <= recentWindow5m);
+      let buyVol5m = 0;
+      let sellVol5m = 0;
+      for (const t of trades5m) {
+        if (t.side === 'buy') buyVol5m += t.amountSol;
+        else if (t.side === 'sell') sellVol5m += t.amountSol;
+      }
+      const totalVol5m = buyVol5m + sellVol5m;
+      const sellPressure = totalVol5m > 0 ? sellVol5m / totalVol5m : 0.0;
+      
+      const SELL_PRESSURE_CENTER = 0.45;
+      const SELL_PRESSURE_STEEPNESS = 10;
+      const sellPressurePenalty = 1.0 / (1.0 + Math.exp(-(sellPressure - SELL_PRESSURE_CENTER) * SELL_PRESSURE_STEEPNESS));
+      const pressureMultiplier = 1.0 - sellPressurePenalty;
+
+      // C. Early Holder Churn & Confidence Dampener
+      const launchTime = trades[0]?.timestamp || token.firstSeenAt;
+      const endOfFirst15m = new Date(launchTime.getTime() + 15 * 60 * 1000);
+      const tradesFirst15m = trades.filter(t => t.timestamp.getTime() <= endOfFirst15m.getTime());
+      
+      const balancesFirst15m: Record<string, { purchased: number; current: number }> = {};
+      for (const t of tradesFirst15m) {
+        const wallet = t.wallet;
+        if (t.side === 'buy') {
+          if (!balancesFirst15m[wallet]) {
+            balancesFirst15m[wallet] = { purchased: 0, current: 0 };
+          }
+          balancesFirst15m[wallet].purchased += t.amountToken;
+          balancesFirst15m[wallet].current += t.amountToken;
+        } else if (t.side === 'sell') {
+          if (balancesFirst15m[wallet]) {
+            balancesFirst15m[wallet].current -= t.amountToken;
+          }
+        }
+      }
+      
+      const walletsEnteredFirst15m = Object.keys(balancesFirst15m).length;
+      let walletsExitedFirst15m = 0;
+      for (const w of Object.keys(balancesFirst15m)) {
+        const b = balancesFirst15m[w];
+        const minThreshold = Math.max(b.purchased * 0.25, 10000);
+        if (b.current < minThreshold) {
+          walletsExitedFirst15m++;
+        }
+      }
+      
+      const earlyChurn = walletsExitedFirst15m / Math.max(walletsEnteredFirst15m, 10);
+      let churnConfidence = 1.0;
+      if (walletsEnteredFirst15m < 10) {
+        churnConfidence = 0.7;
+      }
+
+      // D. Dev Instant Dump Detector
+      const creator = token.creator;
+      const endOfFirst10m = new Date(launchTime.getTime() + 10 * 60 * 1000);
+      const creatorTrades10m = trades.filter(t => t.wallet === creator && t.timestamp.getTime() <= endOfFirst10m.getTime());
+      
+      let creatorPurchased = 0;
+      let creatorSold = 0;
+      for (const t of creatorTrades10m) {
+        if (t.side === 'buy') {
+          creatorPurchased += t.amountToken;
+        } else if (t.side === 'sell') {
+          creatorSold += t.amountToken;
+        }
+      }
+      const creatorInitialHolding = creatorPurchased > 0 ? creatorPurchased : 1000000000;
+      const devSoldPercent = creatorSold / creatorInitialHolding;
+      let isDevInstantDump = false;
+      if (creatorPurchased > 0) {
+        isDevInstantDump = (creatorSold / creatorPurchased) > 0.5;
+      } else {
+        isDevInstantDump = creatorSold > 100000000; // 100M tokens
+      }
+
+      // E. final V6 score calculations
+      let qualityScore = retainedRatio;
+      qualityScore = qualityScore * (1.0 - earlyChurn * churnConfidence);
+      if (isDevInstantDump) {
+        qualityScore = 0.0;
+        token.status = 'rugged';
+      }
+      
+      const sustainabilityScore = (holderRetention_5m + holderRetention_15m + holderRetention_30m) / 3;
+
+      // Iteration 1 weights: Momentum 45%, Quality 30%, Sustainability 25%
+      const alphaScore = (momentumScore * 0.45 + qualityScore * 0.30 + sustainabilityScore * 0.25) * pressureMultiplier;
+
+      let finalScore01 = alphaScore;
+
+      // Soft Overlap Penalty
       const k_regime = (regimeParams.regime === 'CHOP' || regimeParams.regime === 'MANIPULATION_CHOP' || regimeParams.regime === 'MANIPULATION') ? 3.5 : 1.5;
       finalScore01 = finalScore01 * Math.exp(-k_regime * crossTokenOverlap);
 
