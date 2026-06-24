@@ -13,6 +13,7 @@ import { MomentumDetector } from './MomentumDetector';
 import { RiskShaper } from './RiskShaper';
 import { SignalThrottler } from './SignalThrottler';
 import { HealthMonitor } from '../../shared/HealthMonitor';
+import { MicrostructureAnalyzer } from './MicrostructureAnalyzer';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dynamic HIGH_CONVICTION threshold per market regime
@@ -327,16 +328,7 @@ export class AlphaScoreEngine {
       const holderRetention_30m = getTemporalRetention(30 * 60 * 1000);
 
       // B. Sell Pressure Sigmoid Penalty
-      const recentWindow5m = 5 * 60 * 1000;
-      const trades5m = trades.filter(t => Date.now() - t.timestamp.getTime() <= recentWindow5m);
-      let buyVol5m = 0;
-      let sellVol5m = 0;
-      for (const t of trades5m) {
-        if (t.side === 'buy') buyVol5m += t.amountSol;
-        else if (t.side === 'sell') sellVol5m += t.amountSol;
-      }
-      const totalVol5m = buyVol5m + sellVol5m;
-      const sellPressure = totalVol5m > 0 ? sellVol5m / totalVol5m : 0.0;
+      const sellPressure = totalVol5m > 0 ? sellVolSol / totalVol5m : 0.0;
       
       const SELL_PRESSURE_CENTER = 0.45;
       const SELL_PRESSURE_STEEPNESS = 10;
@@ -419,6 +411,13 @@ export class AlphaScoreEngine {
       let finalScore01 = alphaScore;
 
       // Soft Overlap Penalty
+      let crossTokenOverlap = 0;
+      try {
+        crossTokenOverlap = await MicrostructureAnalyzer.calculateCrossTokenOverlap(uniqueBuyerWallets);
+      } catch (err: any) {
+        logger.error(`[ALPHA_SCORE_ENGINE] Failed to calculate cross-token overlap: ${err.message}`);
+      }
+
       const k_regime = (regimeParams.regime === 'CHOP' || regimeParams.regime === 'MANIPULATION_CHOP' || regimeParams.regime === 'MANIPULATION') ? 3.5 : 1.5;
       finalScore01 = finalScore01 * Math.exp(-k_regime * crossTokenOverlap);
 
