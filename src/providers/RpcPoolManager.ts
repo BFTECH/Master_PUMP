@@ -3,7 +3,14 @@ import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { QueueManager } from '../queue/QueueManager';
 import { DmpemRouter, CircuitBreakerState, ProviderStats } from './DmpemRouter';
-import { globalRpcBucket } from '../utils/rpcRateLimiter';
+import { globalRpcBucket, TokenBucket } from '../utils/rpcRateLimiter';
+
+const PROVIDER_LIMITS: Record<string, { maxTokens: number; refillRate: number }> = {
+  validationcloud: { maxTokens: 12, refillRate: 10 }, // QuickNode: 15 req/s limit, use 10 req/s refill
+  alchemy: { maxTokens: 20, refillRate: 15 },         // Alchemy: 500 CU/s limit, use 15 req/s refill
+  getblock: { maxTokens: 5, refillRate: 2 },          // Shyft/GetBlock: 2 req/s refill
+  helius: { maxTokens: 15, refillRate: 10 }           // Helius: 10 req/s refill
+};
 
 // Fail-fast timeout fetch wrapper for Connection configuration
 const fetchWithTimeout = (url: string, options: any = {}) => {
@@ -36,6 +43,7 @@ export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'helius_only';
 class RpcPoolManagerService {
   private endpoints: RpcEndpoint[] = [];
   private readonly HISTORY_SIZE = 10;
+  private limiters: Record<string, TokenBucket> = {};
 
   constructor() {
     this.initializePool();
@@ -144,6 +152,13 @@ class RpcPoolManagerService {
         creditsUsed: 0,
       });
     });
+
+    // Initialize endpoint-specific rate limiters
+    for (const endpoint of this.endpoints) {
+      const limit = PROVIDER_LIMITS[endpoint.type] || { maxTokens: 10, refillRate: 5 };
+      const redisKey = `pulse:rate_limit:rpc:${endpoint.name}`;
+      this.limiters[endpoint.name] = new TokenBucket(redisKey, limit.maxTokens, limit.refillRate);
+    }
 
     logger.info(`[RpcPoolManager] Initialized pool with ${this.endpoints.length} endpoints: ${this.endpoints.map(e => e.name).join(', ')}`);
   }
@@ -403,7 +418,12 @@ class RpcPoolManagerService {
 
       const start = Date.now();
       try {
-        await globalRpcBucket.acquire(1);
+        const endpoint = this.endpoints.find(e => e.connection === conn);
+        if (endpoint && this.limiters[endpoint.name]) {
+          await this.limiters[endpoint.name].acquire(1);
+        } else {
+          await globalRpcBucket.acquire(1);
+        }
         const result = await task(conn);
         await this.recordResult(conn, true, Date.now() - start, creditsCostEstimate);
         return result;
