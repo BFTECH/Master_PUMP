@@ -110,8 +110,9 @@ export interface IToken extends Document {
   organicGrowth?: number;
   retentionRatio?: number;
   sellPressure?: number;
-  earlyChurn?: number;
   devBehaviorScore?: number;
+  devTrustScore?: number;
+  clusterTrustScore?: number;
 
   // ── Latency tracking & Canonical tagging
   firstSeenPumpPortal?: Date;
@@ -198,8 +199,9 @@ const TokenSchema = new Schema<IToken>({
   organicGrowth: { type: Number, default: 0 },
   retentionRatio: { type: Number, default: 0 },
   sellPressure: { type: Number, default: 0 },
-  earlyChurn: { type: Number, default: 0 },
   devBehaviorScore: { type: Number, default: 0 },
+  devTrustScore: { type: Number, default: 0 },
+  clusterTrustScore: { type: Number, default: 0 },
 
   // Latency tracking & Canonical tagging
   firstSeenPumpPortal: { type: Date },

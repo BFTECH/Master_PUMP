@@ -8,6 +8,7 @@ import { closeSmartMoneyWorker } from './workers/smartMoneyWorker';
 import { closeRiskAnalysisWorker } from './workers/riskAnalysisWorker';
 import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
 import { closeAlertWorker } from './workers/alertWorker';
+import { closeWalletProfileUpdateWorker } from './workers/walletProfileUpdateWorker';
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
 import { marketRegimeCron } from '../workers/MarketRegimeCron';
 import { observabilityCron } from '../workers/ObservabilityCron';
@@ -69,6 +70,7 @@ async function startWorkers() {
       await closeRiskAnalysisWorker();
       await closeAlphaScoreWorker();
       await closeAlertWorker();
+      await closeWalletProfileUpdateWorker();
       logger.info('All worker connections closed successfully.');
     } catch (err: any) {
       logger.error('Error closing workers during shutdown:', err.message);

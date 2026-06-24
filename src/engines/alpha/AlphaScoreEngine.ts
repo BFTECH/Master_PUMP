@@ -468,6 +468,33 @@ export class AlphaScoreEngine {
       const organicGrowth = 0.5 * g5 + 0.3 * g15 + 0.2 * g30;
       const devScore = Math.max(0, 1.0 - devSoldPercent);
 
+      // V7 Dev Reputation Model
+      let creatorHistoricalSuccess = 0.20; // Default baseline for new creators
+      try {
+        const totalCreated = await Token.countDocuments({ creator });
+        const graduatedCreated = await Token.countDocuments({ creator, status: 'graduated' });
+        if (totalCreated > 0) {
+          creatorHistoricalSuccess = graduatedCreated / totalCreated;
+        }
+      } catch (err: any) {
+        logger.error(`[ALPHA_SCORE_ENGINE] Error calculating creator historical success: ${err.message}`);
+      }
+
+      const creatorHoldingBehavior = isDevInstantDump ? 0.0 : Math.max(0, 1.0 - devSoldPercent);
+
+      let creatorWalletAge = 0.5; // Default baseline
+      try {
+        const earliestCreatorTrade = await Trade.findOne({ wallet: creator }).sort({ timestamp: 1 }).select('timestamp').lean();
+        if (earliestCreatorTrade && earliestCreatorTrade.timestamp) {
+          const ageDays = (Date.now() - earliestCreatorTrade.timestamp.getTime()) / (1000 * 60 * 60 * 24);
+          creatorWalletAge = Math.min(1.0, ageDays / 30);
+        }
+      } catch (err: any) {
+        logger.error(`[ALPHA_SCORE_ENGINE] Error calculating creator wallet age: ${err.message}`);
+      }
+
+      const devTrustScore = 0.50 * creatorHistoricalSuccess + 0.30 * creatorHoldingBehavior + 0.20 * creatorWalletAge;
+
       // E. final V6 score calculations
       let qualityScore = retainedRatio;
       qualityScore = qualityScore * (1.0 - earlyChurn * churnConfidence);
@@ -495,6 +522,32 @@ export class AlphaScoreEngine {
       finalScore01 = finalScore01 * Math.exp(-k_regime * crossTokenOverlap);
 
       finalScore01 = Math.max(0, Math.min(1.0, finalScore01));
+
+      // V7 Cluster Reputation Overlay
+      let clusterQualityScore = 0.20;
+      let clusterToxicityScore = 0.35;
+      try {
+        const { WalletQualityEngine } = require('../reputation/WalletQualityEngine');
+        const clusterRep = await WalletQualityEngine.evaluateCluster(uniqueBuyerWallets);
+        clusterQualityScore = clusterRep.clusterQualityScore;
+        clusterToxicityScore = clusterRep.clusterToxicityScore;
+      } catch (err: any) {
+        logger.error(`[ALPHA_SCORE_ENGINE] WalletQualityEngine evaluation failed: ${err.message}`);
+      }
+
+      // Map clusterQualityScore to [-15, 15] range using a sigmoid (centered around 0.4)
+      const clusterTrustScore = (1 / (1 + Math.exp(-(clusterQualityScore - 0.4) * 10)) - 0.5) * 30;
+      
+      let toxicityPenalty = 0;
+      if (clusterToxicityScore > 0.45) {
+        toxicityPenalty = (clusterToxicityScore - 0.45) * 50;
+      }
+
+      const walletQualityDelta = clusterTrustScore - toxicityPenalty;
+
+      // Apply the V7 reputation overlay
+      const finalDelta01 = walletQualityDelta / 100;
+      finalScore01 = Math.max(0, Math.min(1.0, finalScore01 + finalDelta01));
 
       // ── Uncertainty modeling: Confidence Interval ────────────────────────
       let sigma = 0.05; // Desviación típica por defecto para tokens nuevos
@@ -727,6 +780,8 @@ export class AlphaScoreEngine {
       token.sellPressure        = sellPressure;
       token.earlyChurn          = earlyChurn;
       token.devBehaviorScore    = devScore;
+      token.devTrustScore       = devTrustScore;
+      token.clusterTrustScore   = walletQualityDelta;
 
       if (token.metrics && token.metrics.length > 0) {
         const lastIndex = token.metrics.length - 1;
@@ -951,7 +1006,9 @@ export class AlphaScoreEngine {
                     churn: earlyChurn,
                     organicGrowth,
                     devScore,
-                    smartMoneyCount
+                    smartMoneyCount,
+                    devTrustScore,
+                    clusterTrustScore: walletQualityDelta
                   }
                 });
                 await featureSnap.save();

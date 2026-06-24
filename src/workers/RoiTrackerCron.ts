@@ -265,6 +265,43 @@ export class RoiTrackerCron {
           } catch (snapshotErr: any) {
             logger.error(`[ROI_TRACKER] Failed to update FeatureSnapshot for alert ${alert._id}: ${snapshotErr.message}`);
           }
+
+          // Trigger asynchronous wallet profile updates (Milestone V7B)
+          if (alert.roiSnapshots.roi24h !== undefined) {
+            try {
+              let outcome: 'graduated' | 'dead' | 'rugged' = 'dead';
+              if (r24h >= 20) {
+                outcome = 'graduated';
+              } else if (r24h <= -80) {
+                outcome = 'rugged';
+              }
+
+              const uniqueBuyers = await Trade.distinct('wallet', {
+                mint: alert.tokenMint,
+                side: 'buy'
+              });
+
+              if (uniqueBuyers.length > 0) {
+                const { walletProfileUpdateQueue } = require('../queue/queues');
+                await walletProfileUpdateQueue.add(
+                  `update-profiles-${alert.tokenMint}`,
+                  {
+                    wallets: uniqueBuyers,
+                    mint: alert.tokenMint,
+                    outcome,
+                    roi24h: r24h
+                  },
+                  {
+                    removeOnComplete: true,
+                    removeOnFail: true
+                  }
+                );
+                logger.info(`[ROI_TRACKER] Enqueued wallet profile updates for ${uniqueBuyers.length} buyers of ${alert.tokenMint}`);
+              }
+            } catch (err: any) {
+              logger.error(`[ROI_TRACKER] Failed to queue wallet profile updates for ${alert.tokenMint}: ${err.message}`);
+            }
+          }
         }
       } catch (err: any) {
         logger.warn(`[ROI_TRACKER] Failed to update ROI for ${alert.tokenMint}: ${err.message}`);

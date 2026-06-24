@@ -19,6 +19,8 @@ export interface IFeatureSnapshot extends Document {
     organicGrowth: number;
     devScore: number;
     smartMoneyCount: number;
+    devTrustScore: number;
+    clusterTrustScore: number;
   };
 }
 
@@ -40,7 +42,9 @@ const FeatureSnapshotSchema = new Schema<IFeatureSnapshot>({
     churn: { type: Number, required: true },
     organicGrowth: { type: Number, required: true },
     devScore: { type: Number, required: true },
-    smartMoneyCount: { type: Number, required: true }
+    smartMoneyCount: { type: Number, required: true },
+    devTrustScore: { type: Number, default: 0 },
+    clusterTrustScore: { type: Number, default: 0 }
   }
 });
 
