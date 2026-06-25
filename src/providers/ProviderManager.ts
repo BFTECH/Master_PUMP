@@ -39,7 +39,8 @@ export class ProviderManager {
 
   /**
    * Executes a task with rotation between Alchemy, Validation Cloud and Helius.
-   * Prioritizes free/cheap providers (Alchemy, Validation Cloud) first and uses Helius as fallback.
+   * Prioritizes high-capacity providers (ValidationCloud, Alchemy) first and uses Helius as last resort.
+   * Helius Free plan is limited to 10 req/s — on 429 it enters a 60s cooldown to avoid cascading failures.
    */
   public static async executeWithRotation<T>(
     task: (provider: ProviderType) => Promise<T>,
@@ -91,11 +92,12 @@ export class ProviderManager {
         attempt++;
         MetricsCollector.incrementError(`PROVIDER_ROTATION_${currentProvider.toUpperCase()}`);
         
-        // Handle 429 Rate Limits by applying a 10-second cooldown
+        // Handle 429 Rate Limits — Helius Free plan gets 60s cooldown, others 30s
         const isRateLimit = error.message?.includes('429') || error.message?.includes('rate limit') || error.status === 429;
         if (isRateLimit) {
-          logger.warn(`[ProviderManager] Hitting 429 Rate Limit on ${currentProvider}. Setting 10s cooldown.`);
-          ProviderManager.providerCooldowns[currentProvider] = Date.now() + 10000;
+          const cooldownMs = currentProvider === 'helius' ? 60000 : 30000;
+          logger.warn(`[ProviderManager] 429 Rate Limit on ${currentProvider}. Setting ${cooldownMs / 1000}s cooldown.`);
+          ProviderManager.providerCooldowns[currentProvider] = Date.now() + cooldownMs;
         }
 
         logger.warn(`[ProviderManager] Attempt ${attempt} failed on ${currentProvider}: ${error.message}`);

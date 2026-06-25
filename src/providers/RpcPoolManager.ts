@@ -7,9 +7,9 @@ import { globalRpcBucket, TokenBucket } from '../utils/rpcRateLimiter';
 
 const PROVIDER_LIMITS: Record<string, { maxTokens: number; refillRate: number }> = {
   validationcloud: { maxTokens: 12, refillRate: 10 }, // QuickNode: 15 req/s limit, use 10 req/s refill
-  alchemy: { maxTokens: 20, refillRate: 15 },         // Alchemy: 500 CU/s limit, use 15 req/s refill
-  getblock: { maxTokens: 5, refillRate: 2 },          // Shyft/GetBlock: 2 req/s refill
-  helius: { maxTokens: 15, refillRate: 10 }           // Helius: 10 req/s refill
+  alchemy:         { maxTokens: 20, refillRate: 15 }, // Alchemy: 500 CU/s, use 15 req/s refill
+  getblock:        { maxTokens:  5, refillRate:  2 }, // Shyft/GetBlock: 2 req/s refill
+  helius:          { maxTokens:  8, refillRate:  8 }  // Helius Free: 10 req/s hard cap — burst to 8 only
 };
 
 // Fail-fast timeout fetch wrapper for Connection configuration
@@ -258,12 +258,13 @@ class RpcPoolManagerService {
    */
   private getCandidatesForTier(tier: RpcTier): RpcEndpoint[] {
     if (tier === 'critical') {
-      // critical (transactions) -> Helius first, then ValidationCloud, then Alchemy, then GetBlock
+      // critical (transactions) -> ValidationCloud first, then Alchemy, GetBlock, Helius LAST
+      // Helius Free plan is limited to 10 req/s — saturates under load. Reserve it as last resort.
       return [
-        ...this.endpoints.filter(e => e.type === 'helius'),
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
+        ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'analysis') {
       // analysis (heavy tx parsing) -> ValidationCloud first (healthy, low latency), then Alchemy, GetBlock, Helius last
@@ -430,10 +431,32 @@ class RpcPoolManagerService {
       } catch (error: any) {
         lastError = error;
         await this.recordResult(conn, false, Date.now() - start, 0);
-        
+
         const endpointName = this.endpoints.find(e => e.connection === conn)?.name || 'unknown';
+        // 429 circuit-breaker: quarantine this endpoint for 60s (Helius) or 30s (others)
+        const isRateLimit = error.message?.includes('429') || error.message?.includes('Too Many Requests') || error.status === 429;
+        if (isRateLimit) {
+          const cooldownMs = endpointName === 'helius' ? 60000 : 30000;
+          logger.warn(`[RpcPoolManager] 429 on ${endpointName} (tier '${tier}'). Quarantining for ${cooldownMs / 1000}s.`);
+          const ep = this.endpoints.find(e => e.connection === conn);
+          if (ep) {
+            ep.state = 'QUARANTINED';
+            ep.lastStateTransition = Date.now();
+            ep.isUp = false;
+            // Auto-recover after cooldown
+            setTimeout(() => {
+              ep.state = 'HEALTHY';
+              ep.isUp = true;
+              ep.consecutiveFailures = 0;
+              ep.recentResults = [];
+              ep.failureRate = 0;
+              logger.info(`[RpcPoolManager] ✅ ${endpointName} recovered from 429 quarantine.`);
+            }, cooldownMs);
+          }
+        }
+
         logger.warn(`[RpcPoolManager] Attempt ${attempt + 1}/${maxRetries} failed on tier '${tier}' endpoint ${endpointName}: ${error.message}`);
-        
+
         await new Promise(resolve => setTimeout(resolve, 300 + Math.random() * 200));
       }
     }

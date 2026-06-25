@@ -135,6 +135,8 @@ export class TradeReconstructionEngine {
 
           if (signaturesToQuery.length > 0) {
             let resolvedProviderName: any = 'unknown';
+            // Use 'high' priority (critical tier) which now routes ValidationCloud → Alchemy → GetBlock → Helius LAST
+            // This avoids saturating Helius Free plan (10 req/s) with high-volume signature fetches.
             const fetchedTxs = await RpcProvider.execute(async (conn) => {
               const endpoint = conn.rpcEndpoint || (conn as any)._rpcEndpoint || '';
               resolvedProviderName = endpoint.includes('alchemy.com') 
