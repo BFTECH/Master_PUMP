@@ -1150,7 +1150,7 @@ export class AlphaScoreEngine {
             trace.marketMomentum = macroMetrics.marketMomentum || 0;
             trace.riskGamma = sysConfig.riskGamma ?? 2.0;
             trace.rugProbability = rugScore;
-            trace.riskTier = rugScore > 75 ? 'HIGH' : (rugScore > 40 ? 'MEDIUM' : 'LOW'),
+            trace.riskTier = rugScore > 75 ? 'HIGH' : (rugScore > 40 ? 'MEDIUM' : 'LOW');
             trace.ageAtBestScoreMs = Date.now() - trace.first.timestamp.getTime();
           }
 
