@@ -1062,6 +1062,7 @@ export class AlphaScoreEngine {
         rejectReasons.push(RejectReason.LOW_LIQUIDITY);
       }
 
+      try {
         const features: ITraceFeatures = {
           walletScore: walletQuality || 0,
           qualityScore: qualityScore || 0,
