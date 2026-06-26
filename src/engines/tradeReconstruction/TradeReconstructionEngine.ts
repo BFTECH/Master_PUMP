@@ -141,7 +141,7 @@ export class TradeReconstructionEngine {
               const endpoint = conn.rpcEndpoint || (conn as any)._rpcEndpoint || '';
               resolvedProviderName = endpoint.includes('alchemy.com') 
                 ? 'alchemy' 
-                : endpoint.includes('validationcloud.io') 
+                : (endpoint.includes('validationcloud.io') || endpoint.includes('quiknode.pro'))
                   ? 'validationcloud' 
                   : endpoint.includes('getblock')
                     ? 'getblock'
