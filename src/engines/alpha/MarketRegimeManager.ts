@@ -96,6 +96,9 @@ export class MarketRegimeManager {
   private static cacheTimestamp = 0;
   private static readonly CACHE_TTL_MS = 10000; // 10 seconds local cache for score engine
 
+  private static cachedMetrics: any = null;
+  private static metricsCacheTimestamp = 0;
+
   /**
    * Get active regime parameters from Redis (with local caching and chop fallback).
    */
@@ -123,6 +126,40 @@ export class MarketRegimeManager {
       ...paramsMap.CHOP,
       lowInfoOverlay: false,
       infoScoreInferred: 1.0
+    };
+  }
+
+  /**
+   * Get active macro metrics from Redis with local caching (10s TTL).
+   */
+  public static async getActiveMetrics(): Promise<{
+    crossTokenCorrelation: number;
+    lateFpr: number;
+    walletOverlap: number;
+    marketMomentum: number;
+    volumeTrend: number;
+  }> {
+    const now = Date.now();
+    if (this.cachedMetrics && (now - this.metricsCacheTimestamp < 10000)) {
+      return this.cachedMetrics;
+    }
+    try {
+      const redis = QueueManager.getRedisConnection();
+      const raw = await redis.get('pulse:macro:metrics');
+      if (raw) {
+        this.cachedMetrics = JSON.parse(raw);
+        this.metricsCacheTimestamp = now;
+        return this.cachedMetrics;
+      }
+    } catch (err: any) {
+      logger.error('[REGIME_MANAGER] Failed to get macro metrics from Redis:', err.message);
+    }
+    return {
+      crossTokenCorrelation: 0,
+      lateFpr: 0,
+      walletOverlap: 0,
+      marketMomentum: 0,
+      volumeTrend: 0
     };
   }
 
@@ -358,6 +395,21 @@ export class MarketRegimeManager {
 
       logger.info(`[REGIME_MANAGER] Active regime: ${activeRegime} (history: [${history.join(', ')}])`);
       await this.setRegimeDirect(activeRegime, lowInfoOverlay, InfoScore_inferred);
+
+      try {
+        const macroMetrics = {
+          crossTokenCorrelation,
+          lateFpr,
+          walletOverlap: walletOverlapRatio,
+          marketMomentum: meanM,
+          volumeTrend,
+          timestamp: Date.now()
+        };
+        await redis.set('pulse:macro:metrics', JSON.stringify(macroMetrics));
+      } catch (metricsErr: any) {
+        logger.warn(`[REGIME_MANAGER] Failed to save macro metrics to Redis: ${metricsErr.message}`);
+      }
+
       return activeRegime;
     } catch (err: any) {
       logger.error('[REGIME_MANAGER] Fatal error during regime update:', err.message);

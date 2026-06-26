@@ -1,0 +1,471 @@
+import cron from 'node-cron';
+import fs from 'fs';
+import path from 'path';
+import { logger } from '../shared/logger';
+import DecisionTrace, { TokenOutcome, RejectReason } from '../models/DecisionTrace';
+import AnalyticsReport from '../models/AnalyticsReport';
+
+export class AnalyticsCron {
+  private isRunning = false;
+
+  public start() {
+    // Run daily at midnight: 0 0 * * *
+    cron.schedule('0 0 * * *', async () => {
+      if (this.isRunning) return;
+      this.isRunning = true;
+      logger.info('[ANALYTICS_CRON] Starting daily quant analytics cron...');
+      try {
+        await this.generateReport();
+      } catch (error: any) {
+        logger.error('[ANALYTICS_CRON] Error during report generation:', error.stack || error.message);
+      } finally {
+        this.isRunning = false;
+        logger.info('[ANALYTICS_CRON] Daily quant analytics report finished.');
+      }
+    });
+
+    logger.info('[ANALYTICS_CRON] Quant Analytics Cron initialized (runs daily at midnight).');
+  }
+
+  public async generateReport(): Promise<string> {
+    // RAM safety limit: only load last 30 days of data
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    logger.info(`[ANALYTICS_CRON] Loading DecisionTrace records since ${thirtyDaysAgo.toISOString()}...`);
+
+    const traces = await DecisionTrace.find({
+      roi24h: { $exists: true },
+      timestamp: { $gte: thirtyDaysAgo }
+    }).lean();
+
+    const totalTraces = traces.length;
+
+    if (totalTraces === 0) {
+      const msg = 'No traces found with resolved ROI24h in the last 30 days. Cannot generate report.';
+      logger.warn(`[ANALYTICS_CRON] ${msg}`);
+      return msg;
+    }
+
+    logger.info(`[ANALYTICS_CRON] Loaded ${totalTraces} traces into RAM. Calculating stats...`);
+
+    // Helper functions for stats
+    const mean = (arr: number[]) => arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+    const median = (arr: number[]) => {
+      if (arr.length === 0) return 0;
+      const sorted = [...arr].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+    const winRate20 = (arr: number[]) => arr.length > 0 ? (arr.filter(v => v >= 20).length / arr.length) * 100 : 0;
+
+    // Pearson / Spearman correlation helper
+    const pearson = (x: number[], y: number[]) => {
+      const n = x.length;
+      if (n === 0 || y.length !== n) return 0;
+      let sumX = 0, sumY = 0, sumXY = 0;
+      let sumX2 = 0, sumY2 = 0;
+      for (let i = 0; i < n; i++) {
+        sumX += x[i];
+        sumY += y[i];
+        sumXY += x[i] * y[i];
+        sumX2 += x[i] * x[i];
+        sumY2 += y[i] * y[i];
+      }
+      const num = n * sumXY - sumX * sumY;
+      const den = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY));
+      return den === 0 ? 0 : num / den;
+    };
+
+    const getRanks = (arr: number[]) => {
+      const sorted = arr.map((val, idx) => ({ val, idx })).sort((a, b) => a.val - b.val);
+      const ranks = new Array(arr.length);
+      let i = 0;
+      while (i < sorted.length) {
+        let j = i + 1;
+        while (j < sorted.length && sorted[j].val === sorted[i].val) {
+          j++;
+        }
+        const rank = (i + j - 1) / 2 + 1;
+        for (let k = i; k < j; k++) {
+          ranks[sorted[k].idx] = rank;
+        }
+        i = j;
+      }
+      return ranks;
+    };
+
+    const spearman = (x: number[], y: number[]) => {
+      if (x.length === 0) return 0;
+      return pearson(getRanks(x), getRanks(y));
+    };
+
+    // 1. Feature Correlations vs ROI24h (using bestFeatures state)
+    const featuresList = [
+      { key: 'walletScore', name: 'Wallet Quality Score' },
+      { key: 'qualityScore', name: 'Quality Score' },
+      { key: 'momentumScore', name: 'Momentum Score' },
+      { key: 'socialScore', name: 'Social/Smart Score' },
+      { key: 'liquidityScore', name: 'Liquidity Score' },
+      { key: 'distributionScore', name: 'Holder Dist Score' },
+      { key: 'marketCapScore', name: 'MarketCap Score' }
+    ];
+
+    const correlationResults: any[] = [];
+    const roiValues = traces.map(t => t.roi24h!);
+
+    for (const f of featuresList) {
+      const x = traces.map(t => (t.best.features as any)[f.key] || 0);
+      const pCorr = pearson(x, roiValues);
+      const sCorr = spearman(x, roiValues);
+      correlationResults.push({ name: f.name, key: f.key, pearson: pCorr, spearman: sCorr });
+    }
+
+    // 2. Score Deciles & Calibration Curve (grouped by best.finalScore)
+    const deciles = Array.from({ length: 10 }, (_, i) => ({
+      min: i * 10,
+      max: (i + 1) * 10,
+      samples: 0,
+      rois: [] as number[],
+    }));
+
+    for (const t of traces) {
+      const score = t.best.finalScore;
+      const decileIndex = Math.min(9, Math.floor(score / 10));
+      deciles[decileIndex].samples++;
+      deciles[decileIndex].rois.push(t.roi24h!);
+    }
+
+    // 3. Performance by Market Regime (at time of best score)
+    const regimesMap = new Map<string, { samples: number, rois: number[] }>();
+    for (const t of traces) {
+      const reg = t.best.regime || 'CHOP';
+      if (!regimesMap.has(reg)) {
+        regimesMap.set(reg, { samples: 0, rois: [] });
+      }
+      const data = regimesMap.get(reg)!;
+      data.samples++;
+      data.rois.push(t.roi24h!);
+    }
+
+    // 4. Cohorts Analysis
+    const ageCohorts = [
+      { name: '0-5 min', filter: (t: any) => t.tokenAgeAtDecisionMs <= 5 * 60 * 1000, samples: 0, rois: [] as number[] },
+      { name: '5-15 min', filter: (t: any) => t.tokenAgeAtDecisionMs > 5 * 60 * 1000 && t.tokenAgeAtDecisionMs <= 15 * 60 * 1000, samples: 0, rois: [] as number[] },
+      { name: '15-30 min', filter: (t: any) => t.tokenAgeAtDecisionMs > 15 * 60 * 1000 && t.tokenAgeAtDecisionMs <= 30 * 60 * 1000, samples: 0, rois: [] as number[] },
+      { name: '30-60 min', filter: (t: any) => t.tokenAgeAtDecisionMs > 30 * 60 * 1000 && t.tokenAgeAtDecisionMs <= 60 * 60 * 1000, samples: 0, rois: [] as number[] },
+      { name: '60-180 min', filter: (t: any) => t.tokenAgeAtDecisionMs > 60 * 60 * 1000 && t.tokenAgeAtDecisionMs <= 180 * 60 * 1000, samples: 0, rois: [] as number[] },
+      { name: '180+ min', filter: (t: any) => t.tokenAgeAtDecisionMs > 180 * 60 * 1000, samples: 0, rois: [] as number[] }
+    ];
+
+    const liqCohorts = [
+      { name: '< 5k', filter: (t: any) => t.liquidityAtDecision < 5000, samples: 0, rois: [] as number[] },
+      { name: '5k-10k', filter: (t: any) => t.liquidityAtDecision >= 5000 && t.liquidityAtDecision < 10000, samples: 0, rois: [] as number[] },
+      { name: '10k-25k', filter: (t: any) => t.liquidityAtDecision >= 10000 && t.liquidityAtDecision < 25000, samples: 0, rois: [] as number[] },
+      { name: '25k-50k', filter: (t: any) => t.liquidityAtDecision >= 25000 && t.liquidityAtDecision < 50000, samples: 0, rois: [] as number[] },
+      { name: '50k+', filter: (t: any) => t.liquidityAtDecision >= 50000, samples: 0, rois: [] as number[] }
+    ];
+
+    const buyerCohorts = [
+      { name: '< 20', filter: (t: any) => t.uniqueBuyersAtDecision < 20, samples: 0, rois: [] as number[] },
+      { name: '20-50', filter: (t: any) => t.uniqueBuyersAtDecision >= 20 && t.uniqueBuyersAtDecision < 50, samples: 0, rois: [] as number[] },
+      { name: '50-100', filter: (t: any) => t.uniqueBuyersAtDecision >= 50 && t.uniqueBuyersAtDecision < 100, samples: 0, rois: [] as number[] },
+      { name: '100+', filter: (t: any) => t.uniqueBuyersAtDecision >= 100, samples: 0, rois: [] as number[] }
+    ];
+
+    for (const t of traces) {
+      for (const cohort of ageCohorts) {
+        if (cohort.filter(t)) {
+          cohort.samples++;
+          cohort.rois.push(t.roi24h!);
+        }
+      }
+      for (const cohort of liqCohorts) {
+        if (cohort.filter(t)) {
+          cohort.samples++;
+          cohort.rois.push(t.roi24h!);
+        }
+      }
+      for (const cohort of buyerCohorts) {
+        if (cohort.filter(t)) {
+          cohort.samples++;
+          cohort.rois.push(t.roi24h!);
+        }
+      }
+    }
+
+    // 5. Precision@K Daily (Top 10, 20, 50, 100 scores by day)
+    const tracesByDay = new Map<string, any[]>();
+    for (const t of traces) {
+      const dateStr = new Date(t.first.timestamp).toISOString().split('T')[0];
+      if (!tracesByDay.has(dateStr)) {
+        tracesByDay.set(dateStr, []);
+      }
+      tracesByDay.get(dateStr)!.push(t);
+    }
+
+    const precisionResultsDaily: Record<string, any> = {};
+    for (const [day, dayTraces] of tracesByDay.entries()) {
+      const sortedTraces = [...dayTraces].sort((a, b) => b.best.finalScore - a.best.finalScore);
+      precisionResultsDaily[day] = {
+        top10: sortedTraces.slice(0, 10).map(t => t.roi24h!),
+        top20: sortedTraces.slice(0, 20).map(t => t.roi24h!),
+        top50: sortedTraces.slice(0, 50).map(t => t.roi24h!),
+        top100: sortedTraces.slice(0, 100).map(t => t.roi24h!),
+        rest: sortedTraces.slice(100).map(t => t.roi24h!)
+      };
+    }
+
+    // 6. SHAP-Lite Profiling: Top 1%, Top 10%, Bottom 1%, Bottom 10%
+    const sortedByRoi = [...traces].sort((a, b) => a.roi24h! - b.roi24h!);
+    const top10PctCount = Math.max(1, Math.floor(totalTraces * 0.10));
+    const top1PctCount = Math.max(1, Math.floor(totalTraces * 0.01));
+    const bottom10PctCount = Math.max(1, Math.floor(totalTraces * 0.10));
+    const bottom1PctCount = Math.max(1, Math.floor(totalTraces * 0.01));
+
+    const bottom1Pct = sortedByRoi.slice(0, bottom1PctCount);
+    const bottom10Pct = sortedByRoi.slice(0, bottom10PctCount);
+    const top10Pct = sortedByRoi.slice(totalTraces - top10PctCount);
+    const top1Pct = sortedByRoi.slice(totalTraces - top1PctCount);
+
+    const getFeatureAverages = (subset: any[]) => {
+      const keys = ['walletScore', 'qualityScore', 'momentumScore', 'socialScore', 'liquidityScore', 'distributionScore', 'marketCapScore', 'crossTokenCorrelation', 'lateFpr', 'walletOverlap', 'marketMomentum'];
+      const avgs: Record<string, number> = {};
+      for (const k of keys) {
+        avgs[k] = mean(subset.map(t => {
+          if (k === 'crossTokenCorrelation' || k === 'lateFpr' || k === 'walletOverlap' || k === 'marketMomentum') {
+            return t[k] || 0;
+          }
+          return (t.best.features as any)[k] || 0;
+        }));
+      }
+      return avgs;
+    };
+
+    const shapAverages = {
+      top1: getFeatureAverages(top1Pct),
+      top10: getFeatureAverages(top10Pct),
+      bottom10: getFeatureAverages(bottom10Pct),
+      bottom1: getFeatureAverages(bottom1Pct),
+    };
+
+    // 7. High Conviction False Positives vs Winners (from best features)
+    const hcFP = traces.filter(t => t.highestSignalReached === 'high' && (t.roi24h! < -80 || t.finalOutcome === TokenOutcome.RUG || t.finalOutcome === TokenOutcome.DEAD));
+    const hcWinners = traces.filter(t => t.highestSignalReached === 'high' && t.roi24h! > 50);
+
+    const hcFpAverages = getFeatureAverages(hcFP);
+    const hcWinnersAverages = getFeatureAverages(hcWinners);
+
+    // 8. Score Drift
+    const winners = traces.filter(t => t.roi24h! >= 20);
+    const losers = traces.filter(t => t.roi24h! < 0);
+    const scoreDeltaFn = (t: any) => t.best.finalScore - t.first.finalScore;
+
+    const avgDriftWinners = mean(winners.map(scoreDeltaFn));
+    const avgDriftLosers = mean(losers.map(scoreDeltaFn));
+
+    // 9. Outcome Distribution (categorización finalOutcome por tipo de alerta)
+    const earlyAlerts = traces.filter(t => t.highestSignalReached === 'early');
+    const hcAlerts = traces.filter(t => t.highestSignalReached === 'high');
+
+    const getOutcomeStats = (subset: any[]) => {
+      const stats: Record<string, number> = { RUG: 0, DEAD: 0, SURVIVED: 0, WINNER: 0, MOONSHOT: 0, UNKNOWN: 0 };
+      for (const t of subset) {
+        stats[t.finalOutcome || TokenOutcome.UNKNOWN]++;
+      }
+      const total = subset.length || 1;
+      const pcts: Record<string, number> = {};
+      for (const k of Object.keys(stats)) {
+        pcts[k] = (stats[k] / total) * 100;
+      }
+      return { counts: stats, pcts, total: subset.length };
+    };
+
+    const earlyOutcomeStats = getOutcomeStats(earlyAlerts);
+    const hcOutcomeStats = getOutcomeStats(hcAlerts);
+
+    // 10. Missed Opportunities Report (highestSignalReached === 'none' && maxObservedRoi24h >= 200%)
+    const missedTraces = traces
+      .filter(t => t.highestSignalReached === 'none' && t.maxObservedRoi24h >= 200)
+      .sort((a, b) => b.maxObservedRoi24h - a.maxObservedRoi24h)
+      .slice(0, 50);
+
+    // Build Markdown Report Content
+    let md = '';
+    md += `# Reporte Diario de Analíticas Quant y Calibración del Embudo\n`;
+    md += `**Generado el**: ${new Date().toISOString()} | **Total Muestras Analizadas (Últimos 30 días)**: ${totalTraces}\n\n`;
+
+    md += `## 1. Correlación de Características vs ROI a las 24h\n`;
+    md += `| Característica | Pearson Correlation (Lineal) | Spearman Rank Correlation (Orden) |\n`;
+    md += `| :--- | :---: | :---: |\n`;
+    for (const r of correlationResults) {
+      md += `| ${r.name} | ${r.pearson.toFixed(3)} | ${r.spearman.toFixed(3)} |\n`;
+    }
+    md += `\n`;
+
+    md += `## 2. Curva de Calibración de Score (Deciles)\n`;
+    md += `| Rango de Score | Muestras | ROI24h Promedio | Win Rate >20% | ROI Mediana |\n`;
+    md += `| :---: | :---: | :---: | :---: | :---: |\n`;
+    for (let i = deciles.length - 1; i >= 0; i--) {
+      const d = deciles[i];
+      const avgRoi = mean(d.rois);
+      const wr = winRate20(d.rois);
+      const med = median(d.rois);
+      md += `| ${d.min}-${d.max} | ${d.samples} | ${avgRoi.toFixed(1)}% | ${wr.toFixed(1)}% | ${med.toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `## 3. Rendimiento según Régimen de Mercado (Momento del Best Score)\n`;
+    md += `| Régimen de Mercado | Muestras | ROI24h Promedio | Win Rate >20% | ROI Mediana |\n`;
+    md += `| :--- | :---: | :---: | :---: | :---: |\n`;
+    const regimesList = ['BULL', 'NORMAL', 'CHOP', 'MANIPULATION', 'MANIPULATION_CHOP'];
+    for (const reg of regimesList) {
+      const data = regimesMap.get(reg) || { samples: 0, rois: [] };
+      const avgRoi = mean(data.rois);
+      const wr = winRate20(data.rois);
+      const med = median(data.rois);
+      md += `| ${reg} | ${data.samples} | ${avgRoi.toFixed(1)}% | ${wr.toFixed(1)}% | ${med.toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `## 4. Análisis por Cohortes del Embudo\n`;
+    md += `### Cohorte 1: Antigüedad del Token al Momento del Best Score\n`;
+    md += `| Rango de Edad | Muestras | ROI24h Promedio | Win Rate >20% |\n`;
+    md += `| :--- | :---: | :---: | :---: |\n`;
+    for (const c of ageCohorts) {
+      md += `| ${c.name} | ${c.samples} | ${mean(c.rois).toFixed(1)}% | ${winRate20(c.rois).toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `### Cohorte 2: Liquidez al Momento del Best Score\n`;
+    md += `| Rango de Liquidez | Muestras | ROI24h Promedio | Win Rate >20% |\n`;
+    md += `| :--- | :---: | :---: | :---: |\n`;
+    for (const c of liqCohorts) {
+      md += `| ${c.name} | ${c.samples} | ${mean(c.rois).toFixed(1)}% | ${winRate20(c.rois).toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `### Cohorte 3: Compradores Únicos al Momento del Best Score\n`;
+    md += `| Compradores Únicos | Muestras | ROI24h Promedio | Win Rate >20% |\n`;
+    md += `| :--- | :---: | :---: | :---: |\n`;
+    for (const c of buyerCohorts) {
+      md += `| ${c.name} | ${c.samples} | ${mean(c.rois).toFixed(1)}% | ${winRate20(c.rois).toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `## 5. Precision@K por Día\n`;
+    md += `| Día | K | Top 10 ROI | Top 20 ROI | Top 50 ROI | Top 100 ROI | Resto ROI |\n`;
+    md += `| :--- | :---: | :---: | :---: | :---: | :---: | :---: |\n`;
+    const sortedDays = Array.from(tracesByDay.keys()).sort().reverse().slice(0, 7);
+    for (const day of sortedDays) {
+      const data = precisionResultsDaily[day];
+      md += `| ${day} | ${tracesByDay.get(day)!.length} | `;
+      md += `${mean(data.top10).toFixed(1)}% (WR: ${winRate20(data.top10).toFixed(0)}%) | `;
+      md += `${mean(data.top20).toFixed(1)}% (WR: ${winRate20(data.top20).toFixed(0)}%) | `;
+      md += `${mean(data.top50).toFixed(1)}% (WR: ${winRate20(data.top50).toFixed(0)}%) | `;
+      md += `${mean(data.top100).toFixed(1)}% (WR: ${winRate20(data.top100).toFixed(0)}%) | `;
+      md += `${mean(data.rest).toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `## 6. Perfilamiento SHAP-lite Avanzado (Percentiles ROI)\n`;
+    md += `| Característica | Bottom 1% ROI | Bottom 10% ROI | Top 10% ROI | Top 1% ROI |\n`;
+    md += `| :--- | :---: | :---: | :---: | :---: |\n`;
+    const getShapRow = (title: string, key: string) => {
+      return `| ${title} | ${shapAverages.bottom1[key].toFixed(3)} | ${shapAverages.bottom10[key].toFixed(3)} | ${shapAverages.top10[key].toFixed(3)} | ${shapAverages.top1[key].toFixed(3)} |\n`;
+    };
+    md += getShapRow('Wallet Quality Score', 'walletScore');
+    md += getShapRow('Quality Score', 'qualityScore');
+    md += getShapRow('Momentum Score', 'momentumScore');
+    md += getShapRow('Social Score', 'socialScore');
+    md += getShapRow('Liquidity Score', 'liquidityScore');
+    md += getShapRow('Holder Dist Score', 'distributionScore');
+    md += getShapRow('MarketCap Score', 'marketCapScore');
+    md += getShapRow('Cross Token Corr', 'crossTokenCorrelation');
+    md += getShapRow('Late FPR', 'lateFpr');
+    md += getShapRow('Wallet Overlap', 'walletOverlap');
+    md += getShapRow('Market Momentum', 'marketMomentum');
+    md += `\n`;
+
+    md += `## 7. Análisis de Falsos Positivos en Alta Convicción (HC)\n`;
+    md += `*Métricas medias comparando alertas HC que resultaron perdedoras (Falsos Positivos) vs ganadoras.*\n\n`;
+    md += `| Característica | HC Ganadoras (>50% ROI) | HC Perdedoras (< -80% / RUG) | Delta (Ganadora - Perdedora) |\n`;
+    md += `| :--- | :---: | :---: | :---: |\n`;
+    const getHcFpRow = (title: string, key: string) => {
+      const winVal = hcWinnersAverages[key] || 0;
+      const fpVal = hcFpAverages[key] || 0;
+      return `| ${title} | ${winVal.toFixed(3)} | ${fpVal.toFixed(3)} | ${(winVal - fpVal).toFixed(3)} |\n`;
+    };
+    md += getHcFpRow('Wallet Quality Score', 'walletScore');
+    md += getHcFpRow('Momentum Score', 'momentumScore');
+    md += getHcFpRow('Quality Score', 'qualityScore');
+    md += getHcFpRow('Social/Smart Score', 'socialScore');
+    md += getHcFpRow('Liquidity Score', 'liquidityScore');
+    md += getHcFpRow('Holder Dist Score', 'distributionScore');
+    md += getHcFpRow('Late FPR', 'lateFpr');
+    md += getHcFpRow('Wallet Overlap', 'walletOverlap');
+    md += getHcFpRow('Market Momentum', 'marketMomentum');
+    md += `\n`;
+
+    md += `## 8. Análisis de Deriva de Score (Score Drift)\n`;
+    md += `*scoreDelta = best.score - first.score*\n\n`;
+    md += `* **Score Drift Medio de Ganadoras (ROI >= 20%):** \`${avgDriftWinners.toFixed(1)} pts\`\n`;
+    md += `* **Score Drift Medio de Perdedoras (ROI < 0%):** \`${avgDriftLosers.toFixed(1)} pts\`\n\n`;
+
+    md += `## 9. Distribución de Estados Terminales por Alerta\n`;
+    md += `### Early Alpha (Muestras: ${earlyOutcomeStats.total})\n`;
+    md += `| Outcome | Muestras | Porcentaje |\n`;
+    md += `| :--- | :---: | :---: |\n`;
+    for (const key of ['RUG', 'DEAD', 'SURVIVED', 'WINNER', 'MOONSHOT']) {
+      md += `| ${key} | ${earlyOutcomeStats.counts[key] || 0} | ${(earlyOutcomeStats.pcts[key] || 0).toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `### High Conviction (Muestras: ${hcOutcomeStats.total})\n`;
+    md += `| Outcome | Muestras | Porcentaje |\n`;
+    md += `| :--- | :---: | :---: |\n`;
+    for (const key of ['RUG', 'DEAD', 'SURVIVED', 'WINNER', 'MOONSHOT']) {
+      md += `| ${key} | ${hcOutcomeStats.counts[key] || 0} | ${(hcOutcomeStats.pcts[key] || 0).toFixed(1)}% |\n`;
+    }
+    md += `\n`;
+
+    md += `## 10. Oportunidades Perdidas (Missed Opportunities - Top 50)\n`;
+    md += `*Tokens que nunca alcanzaron el estado de alerta pero registraron picos de ROI >= 200% en 24h, ordenados por ROI Máximo.*\n\n`;
+    md += `| Token (Mint) | ROI Máximo | Cap. Máxima | Score Initial | Score Peak | Motivos de Rechazo |\n`;
+    md += `| :--- | :---: | :---: | :---: | :---: | :--- |\n`;
+    for (const m of missedTraces) {
+      const rejectStr = m.best.rejectReasons && m.best.rejectReasons.length > 0
+        ? m.best.rejectReasons.join(', ')
+        : 'NONE';
+      md += `| \`${m.token.slice(0, 6)}...${m.token.slice(-4)}\` | +${m.maxObservedRoi24h.toFixed(0)}% | $${(m.maxObservedMc / 1000).toFixed(1)}K | ${m.first.finalScore} | ${m.best.finalScore} | ${rejectStr} |\n`;
+    }
+    md += `\n`;
+
+    // Persist Report to Disk
+    const reportsDir = path.join(__dirname, '../../reports');
+    if (!fs.existsSync(reportsDir)) {
+      fs.mkdirSync(reportsDir, { recursive: true });
+    }
+    const reportPath = path.join(reportsDir, 'daily_analytics.md');
+    fs.writeFileSync(reportPath, md, 'utf-8');
+    logger.info(`[ANALYTICS_CRON] Daily quant analytics report written to: ${reportPath}`);
+
+    // Persist Report to MongoDB
+    const reportDoc = new AnalyticsReport({
+      timestamp: new Date(),
+      reportContent: md,
+      metrics: {
+        totalTraces,
+        correlations: correlationResults,
+        deciles: deciles.map(d => ({ min: d.min, max: d.max, samples: d.samples, avgRoi: mean(d.rois), wr20: winRate20(d.rois) })),
+        shapAverages,
+        avgDriftWinners,
+        avgDriftLosers
+      }
+    });
+    await reportDoc.save();
+    logger.info(`[ANALYTICS_CRON] Daily report saved to MongoDB with ID: ${reportDoc._id}`);
+
+    return md;
+  }
+}
+
+export const analyticsCron = new AnalyticsCron();

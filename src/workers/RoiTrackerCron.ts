@@ -266,6 +266,60 @@ export class RoiTrackerCron {
             logger.error(`[ROI_TRACKER] Failed to update FeatureSnapshot for alert ${alert._id}: ${snapshotErr.message}`);
           }
 
+          // Sync ROI updates to DecisionTrace
+          try {
+            const DecisionTraceModel = require('../models/DecisionTrace').default;
+            const r24h = alert.roiSnapshots?.roi24h;
+            if (r24h !== undefined) {
+              const tokenDoc = await Token.findOne({ mint: alert.tokenMint }).lean();
+              let maxObservedRoi24h = r24h;
+              let maxObservedMc = alert.marketcapAtAlert || 0;
+              let timeToPeakMs = 0;
+
+              if (tokenDoc && tokenDoc.metrics && tokenDoc.metrics.length > 0) {
+                const initialMc = alert.marketcapAtAlert || 1;
+                for (const m of tokenDoc.metrics) {
+                  const metricAge = m.timestamp.getTime() - alert.createdAt.getTime();
+                  if (metricAge > 0 && metricAge <= 24 * 60 * 60 * 1000) {
+                    const currentRoi = ((m.marketcap - initialMc) / initialMc) * 100;
+                    if (currentRoi > maxObservedRoi24h) {
+                      maxObservedRoi24h = currentRoi;
+                      maxObservedMc = m.marketcap;
+                      timeToPeakMs = metricAge;
+                    }
+                  }
+                }
+              }
+
+              let outcome = 'UNKNOWN';
+              const isRugged = tokenDoc?.status === 'rugged' || r24h <= -90;
+              const isDead = tokenDoc?.status === 'dead_early' || tokenDoc?.status === 'dead' || r24h <= -80;
+
+              if (isRugged) outcome = 'RUG';
+              else if (isDead) outcome = 'DEAD';
+              else if (maxObservedRoi24h >= 300) outcome = 'MOONSHOT';
+              else if (maxObservedRoi24h >= 100) outcome = 'WINNER';
+              else if (r24h >= 20) outcome = 'SURVIVED';
+              else outcome = 'SURVIVED';
+
+              await DecisionTraceModel.updateOne(
+                { alertId: alert._id },
+                {
+                  $set: {
+                    roi24h: r24h,
+                    finalOutcome: outcome,
+                    maxObservedRoi24h,
+                    maxObservedMc,
+                    timeToPeakMs,
+                    needsRoiResolution: false
+                  }
+                }
+              );
+            }
+          } catch (traceErr: any) {
+            logger.error(`[ROI_TRACKER] Failed to sync DecisionTrace for alert ${alert._id}: ${traceErr.message}`);
+          }
+
           // Trigger asynchronous wallet profile updates (Milestone V7B)
           if (alert.roiSnapshots.roi24h !== undefined) {
             try {
@@ -307,6 +361,13 @@ export class RoiTrackerCron {
         logger.warn(`[ROI_TRACKER] Failed to update ROI for ${alert.tokenMint}: ${err.message}`);
       }
     }
+
+    // Resolve ROI for non-alerted traces
+    try {
+      await this.resolveNonAlertedTraces(solPriceUsd);
+    } catch (resErr: any) {
+      logger.error(`[ROI_TRACKER] Failed during non-alerted traces ROI resolution: ${resErr.message}`);
+    }
   }
 
   private async backfillExecutionTrade(alertId: any, r24h: number, exitRoi?: number) {
@@ -338,6 +399,100 @@ export class RoiTrackerCron {
       }
     } catch (err: any) {
       logger.error(`[ROI_TRACKER] Error backfilling execution trade EER: ${err.message}`);
+    }
+  }
+
+  private async getHistoricalMarketCap(mint: string, targetTime: Date, solPriceUsd: number): Promise<number> {
+    const trade = await Trade.findOne({
+      mint,
+      timestamp: { $lte: targetTime }
+    }).sort({ timestamp: -1 });
+
+    if (trade && trade.amountToken > 0) {
+      const priceSol = trade.amountSol / trade.amountToken;
+      const marketcapSol = priceSol * 1000000000;
+      return marketcapSol * solPriceUsd;
+    }
+    return 0;
+  }
+
+  private async resolveNonAlertedTraces(solPriceUsd: number) {
+    const now = Date.now();
+    const twentyFourHoursMs = 24 * 60 * 60 * 1000;
+    const threeDaysMs = 3 * twentyFourHoursMs;
+
+    try {
+      const DecisionTrace = require('../models/DecisionTrace').default;
+      const traces = await DecisionTrace.find({
+        needsRoiResolution: true,
+        highestSignalReached: 'none',
+        'first.timestamp': {
+          $lte: new Date(now - twentyFourHoursMs),
+          $gte: new Date(now - threeDaysMs)
+        }
+      }).limit(50);
+
+      if (traces.length === 0) {
+        return;
+      }
+
+      logger.info(`[ROI_TRACKER] Resolving ROI for ${traces.length} non-alerted decision traces...`);
+
+      for (const trace of traces) {
+        try {
+          const initialMc = trace.marketcapAtDecision || 1000;
+          const targetTime = new Date(trace.first.timestamp.getTime() + twentyFourHoursMs);
+
+          const histMc = await this.getHistoricalMarketCap(trace.token, targetTime, solPriceUsd);
+          let roi24h = 0;
+          if (histMc > 0 && initialMc > 0) {
+            roi24h = ((histMc - initialMc) / initialMc) * 100;
+          }
+
+          let maxObservedRoi24h = roi24h;
+          let maxObservedMc = histMc > 0 ? histMc : initialMc;
+          let timeToPeakMs = 0;
+
+          const tokenDoc = await Token.findOne({ mint: trace.token }, { metrics: 1, status: 1 }).lean();
+          if (tokenDoc && tokenDoc.metrics && tokenDoc.metrics.length > 0) {
+            for (const m of tokenDoc.metrics) {
+              const metricAge = m.timestamp.getTime() - trace.first.timestamp.getTime();
+              if (metricAge > 0 && metricAge <= twentyFourHoursMs) {
+                const currentRoi = ((m.marketcap - initialMc) / initialMc) * 100;
+                if (currentRoi > maxObservedRoi24h) {
+                  maxObservedRoi24h = currentRoi;
+                  maxObservedMc = m.marketcap;
+                  timeToPeakMs = metricAge;
+                }
+              }
+            }
+          }
+
+          let outcome = 'UNKNOWN';
+          const isRugged = tokenDoc?.status === 'rugged' || roi24h <= -90;
+          const isDead = tokenDoc?.status === 'dead_early' || tokenDoc?.status === 'dead' || roi24h <= -80;
+
+          if (isRugged) outcome = 'RUG';
+          else if (isDead) outcome = 'DEAD';
+          else if (maxObservedRoi24h >= 300) outcome = 'MOONSHOT';
+          else if (maxObservedRoi24h >= 100) outcome = 'WINNER';
+          else if (roi24h >= 20) outcome = 'SURVIVED';
+          else outcome = 'SURVIVED';
+
+          trace.roi24h = roi24h;
+          trace.finalOutcome = outcome;
+          trace.maxObservedRoi24h = maxObservedRoi24h;
+          trace.maxObservedMc = maxObservedMc;
+          trace.timeToPeakMs = timeToPeakMs;
+          trace.needsRoiResolution = false;
+
+          await trace.save();
+        } catch (traceErr: any) {
+          logger.warn(`[ROI_TRACKER] Failed to resolve ROI for trace ${trace.token}: ${traceErr.message}`);
+        }
+      }
+    } catch (err: any) {
+      logger.error(`[ROI_TRACKER] Error in resolveNonAlertedTraces: ${err.message}`);
     }
   }
 }

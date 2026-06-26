@@ -32,3 +32,6 @@ pm2.log
 .bun/
 # package-lock.json
 # yarn.lock (si usas npm, si no, comenta package-lock)
+
+# Reportes locales
+reports/

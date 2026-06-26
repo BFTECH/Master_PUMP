@@ -14,6 +14,7 @@ import { RiskShaper } from './RiskShaper';
 import { SignalThrottler } from './SignalThrottler';
 import { HealthMonitor } from '../../shared/HealthMonitor';
 import { MicrostructureAnalyzer } from './MicrostructureAnalyzer';
+import DecisionTrace, { ITraceFeatures, ITraceGates, ITraceThresholds, ISnapshot, RejectReason } from '../../models/DecisionTrace';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dynamic HIGH_CONVICTION threshold per market regime
@@ -59,6 +60,8 @@ export class AlphaScoreEngine {
    *   Output: SignalThrottler enforces HC≤5/day, EA≤15/day
    */
   public async calculateScore(mint: string): Promise<number | null> {
+    const startTime = Date.now();
+    let alertDocSaved: any = null;
     try {
       MetricsCollector.incrementAlphaEvaluated();
       const token = await Token.findOne({ mint });
@@ -967,6 +970,7 @@ export class AlphaScoreEngine {
                 ttpEstimated: TTP,
               });
               await alertDoc.save();
+              alertDocSaved = alertDoc;
 
               // ── Feature Attribution Logging & Persistent Save (Phase 2) ──
               logger.info(
@@ -1027,8 +1031,6 @@ export class AlphaScoreEngine {
               await alertsQueue.add('send-telegram-alert', {
                 alertId: alertDoc._id.toString()
               });
-            } else {
-              logger.info(`[ALPHA_SCORE_ENGINE] [THROTTLE_DISCARD] Alert for ${token.symbol} (${mint}) of type ${alertType} was NOT committed (score did not beat minimum in daily rank)`);
             }
           } else {
             logger.info(`[ALPHA_SCORE_ENGINE] [THROTTLE_DISCARD] Alert for ${token.symbol} (${mint}) of type ${alertType} was throttled (daily cap reached and score did not beat worst ranking)`);
@@ -1037,6 +1039,148 @@ export class AlphaScoreEngine {
           logger.info(`[ALPHA_SCORE_ENGINE] [COOLDOWN_SUPPRESS] Alert for ${token.symbol} (${mint}) of type ${alertType} suppressed due to 5-minute cooldown`);
           MetricsCollector.incrementSignalsCooldown();
         }
+      }
+
+      // Evaluate reject reasons
+      const rejectReasons: RejectReason[] = [];
+      if (absolutelyBlockHC || riskScore > 0.50 || instantReversalCount !== 0) {
+        rejectReasons.push(RejectReason.RUG_RISK);
+      }
+      if (lowerBoundScore < hcThreshold) {
+        rejectReasons.push(RejectReason.LOW_ALPHA);
+      }
+      if (momentumScore < 0.35) {
+        rejectReasons.push(RejectReason.LOW_MOMENTUM);
+      }
+      if (walletDispersionSlope <= 0) {
+        rejectReasons.push(RejectReason.BAD_DISTRIBUTION);
+      }
+      if (!isAgeValid) {
+        rejectReasons.push(RejectReason.AGE_TOO_HIGH);
+      }
+      if (token.liquidity && token.liquidity < 10) {
+        rejectReasons.push(RejectReason.LOW_LIQUIDITY);
+      }
+
+        const features: ITraceFeatures = {
+          walletScore: walletQuality || 0,
+          qualityScore: qualityScore || 0,
+          momentumScore: momentumScore || 0,
+          socialScore: socialFlow || 0,
+          liquidityScore,
+          distributionScore: WalletDiversity || 0,
+          marketCapScore: token.marketcap > 0 ? Math.min(1.0, Math.max(0, Math.log10(token.marketcap / 5000) / 3)) : 0
+        };
+
+        const gates: ITraceGates = {
+          momentumPassed: momentumScore >= 0.35,
+          walletPassed: walletDispersionSlope > 0,
+          rugPassed: riskScore <= 0.50 && !absolutelyBlockHC,
+          liquidityPassed: (!bd.fakeLiquidity || bd.fakeLiquidity < 1.0) && (token.liquidity >= 5.0)
+        };
+
+        const thresholds: ITraceThresholds = {
+          earlyThreshold: eaThreshold,
+          hcThreshold: hcThreshold
+        };
+
+        const currentSnapshot: ISnapshot = {
+          rawScore: Math.round(alphaScore * 100),
+          finalScore: finalScore,
+          timestamp: new Date(),
+          features,
+          gates,
+          thresholds,
+          regime,
+          rejectReasons
+        };
+
+        const analysisLatencyMs = Date.now() - startTime;
+
+        let trace = await DecisionTrace.findOne({ token: mint });
+        if (!trace) {
+          trace = new DecisionTrace({
+            token: mint,
+            timestamp: new Date(),
+            needsRoiResolution: true,
+            first: currentSnapshot,
+            best: currentSnapshot,
+            last: currentSnapshot,
+            firstSignalGenerated: currentSignalGenerated,
+            highestSignalReached: currentSignalGenerated,
+            marketcapAtDecision: token.marketcap || 0,
+            tokenAgeAtDecisionMs: ageMs,
+            liquidityAtDecision: token.liquidity || 0,
+            uniqueBuyersAtDecision: uniqueBuyerWallets.length,
+            crossTokenCorrelation: macroMetrics.crossTokenCorrelation || 0,
+            lateFpr: macroMetrics.lateFpr || 0,
+            walletOverlap: macroMetrics.walletOverlap || 0,
+            marketMomentum: macroMetrics.marketMomentum || 0,
+            riskGamma: sysConfig.riskGamma ?? 2.0,
+            rugProbability: rugScore,
+            riskTier: rugScore > 75 ? 'HIGH' : (rugScore > 40 ? 'MEDIUM' : 'LOW'),
+            analysisLatencyMs,
+            ageAtBestScoreMs: 0
+          });
+
+          if (currentSignalGenerated !== 'none') {
+            trace.timeToFirstAlertMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
+            if (currentSignalGenerated === 'high') {
+              trace.timeToHighConvictionMs = trace.timeToFirstAlertMs;
+            }
+            if (alertDocSaved) {
+              trace.alertId = alertDocSaved._id;
+            }
+          }
+          await trace.save();
+        } else {
+          // Update last state
+          trace.last = currentSnapshot;
+
+          // Update best state if current finalScore is greater than previous best
+          if (finalScore > trace.best.finalScore) {
+            trace.best = currentSnapshot;
+            trace.marketcapAtDecision = token.marketcap || 0;
+            trace.tokenAgeAtDecisionMs = ageMs;
+            trace.liquidityAtDecision = token.liquidity || 0;
+            trace.uniqueBuyersAtDecision = uniqueBuyerWallets.length;
+            trace.crossTokenCorrelation = macroMetrics.crossTokenCorrelation || 0;
+            trace.lateFpr = macroMetrics.lateFpr || 0;
+            trace.walletOverlap = macroMetrics.walletOverlap || 0;
+            trace.marketMomentum = macroMetrics.marketMomentum || 0;
+            trace.riskGamma = sysConfig.riskGamma ?? 2.0;
+            trace.rugProbability = rugScore;
+            trace.riskTier = rugScore > 75 ? 'HIGH' : (rugScore > 40 ? 'MEDIUM' : 'LOW'),
+            trace.ageAtBestScoreMs = Date.now() - trace.first.timestamp.getTime();
+          }
+
+          // Update signals tracking
+          if (currentSignalGenerated !== 'none') {
+            if (trace.firstSignalGenerated === 'none') {
+              trace.firstSignalGenerated = currentSignalGenerated;
+            }
+
+            const currentTier = currentSignalGenerated === 'high' ? 2 : (currentSignalGenerated === 'early' ? 1 : 0);
+            const highestTier = trace.highestSignalReached === 'high' ? 2 : (trace.highestSignalReached === 'early' ? 1 : 0);
+
+            if (currentTier > highestTier) {
+              trace.highestSignalReached = currentSignalGenerated;
+            }
+
+            if (!trace.timeToFirstAlertMs) {
+              trace.timeToFirstAlertMs = Date.now() - trace.first.timestamp.getTime();
+            }
+            if (currentSignalGenerated === 'high' && !trace.timeToHighConvictionMs) {
+              trace.timeToHighConvictionMs = Date.now() - trace.first.timestamp.getTime();
+            }
+            if (alertDocSaved) {
+              trace.alertId = alertDocSaved._id;
+            }
+          }
+          await trace.save();
+        }
+      } catch (traceErr: any) {
+        logger.error(`[ALPHA_SCORE_ENGINE] Failed to persist DecisionTrace: ${traceErr.message}`);
       }
 
       return finalScore;
