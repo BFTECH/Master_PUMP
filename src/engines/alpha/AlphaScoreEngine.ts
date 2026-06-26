@@ -928,6 +928,8 @@ export class AlphaScoreEngine {
         alertType = 'early_alpha';
       }
 
+      const currentSignalGenerated: 'none' | 'early' | 'high' = alertType === 'high_conviction' ? 'high' : (alertType === 'early_alpha' ? 'early' : 'none');
+
       if (alertType) {
         // ── Per-token cooldown: max 1 alert per token per 5 minutes ──────────
         const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
@@ -1063,12 +1065,20 @@ export class AlphaScoreEngine {
       }
 
       try {
+        const macroMetrics = await MarketRegimeManager.getActiveMetrics().catch(() => ({
+          crossTokenCorrelation: 0,
+          lateFpr: 0,
+          walletOverlap: 0,
+          marketMomentum: 0,
+          volumeTrend: 0
+        }));
+
         const features: ITraceFeatures = {
           walletScore: walletQuality || 0,
           qualityScore: qualityScore || 0,
           momentumScore: momentumScore || 0,
           socialScore: socialFlow || 0,
-          liquidityScore,
+          liquidityScore: token.liquidity ? Math.min(1.0, token.liquidity / 100) : 0,
           distributionScore: WalletDiversity || 0,
           marketCapScore: token.marketcap > 0 ? Math.min(1.0, Math.max(0, Math.log10(token.marketcap / 5000) / 3)) : 0
         };
@@ -1077,7 +1087,7 @@ export class AlphaScoreEngine {
           momentumPassed: momentumScore >= 0.35,
           walletPassed: walletDispersionSlope > 0,
           rugPassed: riskScore <= 0.50 && !absolutelyBlockHC,
-          liquidityPassed: (!bd.fakeLiquidity || bd.fakeLiquidity < 1.0) && (token.liquidity >= 5.0)
+          liquidityPassed: (!bd || !bd.fakeLiquidity || bd.fakeLiquidity < 1.0) && (token.liquidity !== undefined && token.liquidity >= 5.0)
         };
 
         const thresholds: ITraceThresholds = {
