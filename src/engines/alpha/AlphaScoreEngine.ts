@@ -568,6 +568,36 @@ export class AlphaScoreEngine {
       }
       const lowerBoundScore = Math.max(0, finalScore01 - 1.96 * sigma);
 
+      // ───────────────────────────────────────────────────────────────────────
+      // CÁLCULO EN PARALELO (SHADOW SCORING ENGINE V2)
+      // ───────────────────────────────────────────────────────────────────────
+      const momentumQuality = momentumScore * (1.0 - clusterToxicityScore);
+
+      const alphaScoreNew = (
+        momentumQuality * 0.20 + 
+        qualityScore * 0.20 + 
+        sustainabilityScore * 0.35 + 
+        devTrustScore * 0.25
+      ) * pressureMultiplier;
+
+      let finalScore01New = alphaScoreNew;
+      finalScore01New = finalScore01New * Math.exp(-k_regime * crossTokenOverlap);
+
+      if (walletQualityDelta < 0) {
+        finalScore01New += walletQualityDelta / 100;
+      }
+
+      if (devTrustScore < 0.15) {
+        finalScore01New -= 0.05;
+      }
+      if (sustainabilityScore < 0.90) {
+        finalScore01New -= 0.05;
+      }
+
+      finalScore01New = Math.max(0, Math.min(1.0, finalScore01New));
+      const lowerBoundScoreNew = Math.max(0, finalScore01New - 0.25 * sigma);
+      const finalScoreNew = Math.round(finalScore01New * 100);
+
       // Convert to 0-100 for legacy compatibility
       const finalScore = Math.round(finalScore01 * 100);
 
@@ -863,6 +893,35 @@ export class AlphaScoreEngine {
 
       const meetsEarlyAlpha = isAgeValid && meetsEaExcludingAge;
 
+      // ── SHADOW_V2 gates (Optimizado Sombra V2) ──
+      // Dynamic maxEntryMarketCap (fallback to 20,000 if not defined globally)
+      const maxEntryMarketCap = (global as any).maxEntryMarketCap ?? 20000;
+      const mcFloorNew = (token.marketcap || 0) <= maxEntryMarketCap;
+
+      const meetsHcNewExcludingAge =
+        !absolutelyBlockHC &&
+        lowerBoundScoreNew >= (regimeParams.thresholdHighConviction ?? 0.40) &&
+        momentumScore >= 0.20 &&
+        devTrustScore >= 0.15 &&
+        mcFloorNew &&
+        riskScore <= 0.50 &&
+        instantReversalCount === 0 &&
+        walletDispersionSlope > 0;
+
+      const meetsHcNew = isAgeValid && meetsHcNewExcludingAge;
+
+      const meetsEaNewExcludingAge =
+        !meetsHcNew &&
+        finalScore01New >= (regimeParams.thresholdEarlyAlpha ?? 0.30) &&
+        momentumScore >= 0.15 &&
+        devTrustScore >= 0.15 &&
+        mcFloorNew &&
+        riskScore <= 0.55 &&
+        instantReversalCount === 0 &&
+        walletDispersionSlope > 0;
+
+      const meetsEaNew = isAgeValid && meetsEaNewExcludingAge;
+
       if (!isAgeValid && (meetsHcExcludingAge || meetsEaExcludingAge)) {
         logger.debug(
           `[AGE_GATE] Token ${token.symbol} (${mint}) would trigger alert but is too young: ` +
@@ -921,55 +980,80 @@ export class AlphaScoreEngine {
         );
       }
 
-      let alertType: 'high_conviction' | 'early_alpha' | null = null;
-      if (meetsHighConviction) {
-        alertType = 'high_conviction';
-      } else if (meetsEarlyAlpha) {
-        alertType = 'early_alpha';
-      }
+      const legacyDecision: 'high_conviction' | 'early_alpha' | 'none' = meetsHighConviction ? 'high_conviction' : (meetsEarlyAlpha ? 'early_alpha' : 'none');
+      const shadowDecision: 'shadow_high_conviction' | 'shadow_early_alpha' | 'none' = meetsHcNew ? 'shadow_high_conviction' : (meetsEaNew ? 'shadow_early_alpha' : 'none');
 
-      const currentSignalGenerated: 'none' | 'early' | 'high' = alertType === 'high_conviction' ? 'high' : (alertType === 'early_alpha' ? 'early' : 'none');
+      const currentSignalGenerated: 'none' | 'early' | 'high' = legacyDecision === 'high_conviction' ? 'high' : (legacyDecision === 'early_alpha' ? 'early' : 'none');
 
-      if (alertType) {
+      if (legacyDecision !== 'none' || shadowDecision !== 'none') {
+        const isShadow = legacyDecision === 'none';
+        const finalAlertType = !isShadow 
+          ? legacyDecision 
+          : (shadowDecision === 'shadow_high_conviction' ? 'shadow_high_conviction' as any : 'shadow_early_alpha' as any);
+        const finalEngineName = isShadow ? 'shadow_v2' : 'legacy';
+
         // ── Per-token cooldown: max 1 alert per token per 5 minutes ──────────
         const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
         const recentAlert = await Alert.findOne({
           tokenMint: mint,
+          isShadow,
           createdAt: { $gte: fiveMinutesAgo }
         });
 
         if (!recentAlert) {
-          // ── Daily throttle check ──────────────────────────────────────────
-          const throttleAllowed = await SignalThrottler.canEmit(mint, finalScore01, alertType);
+          // ── Daily throttle check (Only for real/legacy signals) ──────────────────────────
+          let throttleAllowed = true;
+          if (!isShadow) {
+            throttleAllowed = await SignalThrottler.canEmit(mint, finalScore01, finalAlertType);
+          }
 
           if (throttleAllowed) {
-            const committed = await SignalThrottler.commit(mint, finalScore01, token.symbol || mint.slice(0, 6), alertType);
+            let committed = true;
+            if (!isShadow) {
+              committed = await SignalThrottler.commit(mint, finalScore01, token.symbol || mint.slice(0, 6), finalAlertType);
+            }
 
             if (committed) {
-              logger.info(
-                `[ALPHA_SCORE_ENGINE] 🔔 Alert EMITTED | ${token.symbol} | type=${alertType} | ` +
-                `score=${finalScore01.toFixed(3)} momentum=${momentumScore.toFixed(3)} risk=${riskScore.toFixed(3)} | ` +
-                `regime=${regime}`
-              );
-              MetricsCollector.incrementSignalsGenerated();
+              if (!isShadow) {
+                logger.info(
+                  `[ALPHA_SCORE_ENGINE] 🔔 Alert EMITTED | ${token.symbol} | type=${finalAlertType} | ` +
+                  `score=${finalScore01.toFixed(3)} momentum=${momentumScore.toFixed(3)} risk=${riskScore.toFixed(3)} | ` +
+                  `regime=${regime}`
+                );
+                MetricsCollector.incrementSignalsGenerated();
+              } else {
+                logger.info(
+                  `[SHADOW_ENGINE] 👻 Shadow Alert Triggered | ${token.symbol} | type=${shadowDecision} | ` +
+                  `scoreNew=${finalScoreNew} scoreOld=${finalScore} | MC=${token.marketcap}`
+                );
+              }
 
               const alertDoc = new Alert({
                 tokenMint: mint,
-                alertType,
+                alertType: finalAlertType,
                 scoreSnapshot: {
-                  alphaScore:       finalScore,
+                  alphaScore:       isShadow ? finalScoreNew : finalScore,
                   riskScore:        rugScore,
                   momentumScore:    Math.round(momentumScore * 100),
                   buyVelocity:      token.buyVelocity || 0,
                   smartMoneyCount,
                   regimeConfidence: regimeParams.infoScoreInferred ?? 1.0,
-                  marketScore:      Math.round(alphaScore * 100),
+                  marketScore:      Math.round((isShadow ? alphaScoreNew : alphaScore) * 100),
                   sniperScore:      Math.round(riskScore * 100),
                 },
                 marketcapAtAlert: token.marketcap || 0,
                 telegramSent: false,
                 createdAt: new Date(),
                 ttpEstimated: TTP,
+                
+                // NUEVOS CAMPOS SHADOW E HIGIENE EXPERIMENTAL
+                isShadow,
+                engineVersion: isShadow ? 'shadow_v2' : 'legacy',
+                engineName: finalEngineName,
+                legacyScore: finalScore,
+                shadowScore: finalScoreNew,
+                legacyDecision,
+                shadowDecision
               });
               await alertDoc.save();
               alertDocSaved = alertDoc;
@@ -979,7 +1063,7 @@ export class AlphaScoreEngine {
                 `[FEATURE_ATTRIBUTION] ` +
                 JSON.stringify({
                   mint,
-                  alphaVersion: 'V6',
+                  alphaVersion: isShadow ? 'ShadowV2' : 'V6',
                   tokenAgeMin: Number((ageMs / 60000).toFixed(1)),
                   momentumScore: Number(momentumScore.toFixed(3)),
                   qualityScore: Number(qualityScore.toFixed(3)),
@@ -990,8 +1074,8 @@ export class AlphaScoreEngine {
                   organicGrowth: Number(organicGrowth.toFixed(3)),
                   devScore: Number(devScore.toFixed(3)),
                   smartMoneyCount,
-                  finalScore: Number(finalScore01.toFixed(3)),
-                  alertType
+                  finalScore: Number((isShadow ? finalScore01New : finalScore01).toFixed(3)),
+                  alertType: finalAlertType
                 })
               );
 
@@ -1001,8 +1085,8 @@ export class AlphaScoreEngine {
                   mint,
                   alertId: alertDoc._id,
                   timestamp: new Date(),
-                  finalScore: finalScore,
-                  alertType,
+                  finalScore: isShadow ? finalScoreNew : finalScore,
+                  alertType: finalAlertType,
                   features: {
                     momentumScore,
                     qualityScore,
@@ -1023,22 +1107,26 @@ export class AlphaScoreEngine {
                 logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
               }
 
-              try {
-                const { ExecutionEngine } = await import('./ExecutionEngine');
-                await ExecutionEngine.openTrade(alertDoc, token, M, S, E, regimeParams.regime);
-              } catch (execErr: any) {
-                logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
-              }
+              if (!isShadow) {
+                try {
+                  const { ExecutionEngine } = await import('./ExecutionEngine');
+                  await ExecutionEngine.openTrade(alertDoc, token, M, S, E, regimeParams.regime);
+                } catch (execErr: any) {
+                  logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
+                }
 
-              await alertsQueue.add('send-telegram-alert', {
-                alertId: alertDoc._id.toString()
-              });
+                await alertsQueue.add('send-telegram-alert', {
+                  alertId: alertDoc._id.toString()
+                });
+              } else {
+                logger.info(`[SHADOW_ENGINE] Skipping trade execution and Telegram queue for shadow alert ${alertDoc._id}`);
+              }
             }
           } else {
-            logger.info(`[ALPHA_SCORE_ENGINE] [THROTTLE_DISCARD] Alert for ${token.symbol} (${mint}) of type ${alertType} was throttled (daily cap reached and score did not beat worst ranking)`);
+            logger.info(`[ALPHA_SCORE_ENGINE] [THROTTLE_DISCARD] Alert for ${token.symbol} (${mint}) of type ${finalAlertType} was throttled (daily cap reached and score did not beat worst ranking)`);
           }
         } else {
-          logger.info(`[ALPHA_SCORE_ENGINE] [COOLDOWN_SUPPRESS] Alert for ${token.symbol} (${mint}) of type ${alertType} suppressed due to 5-minute cooldown`);
+          logger.info(`[ALPHA_SCORE_ENGINE] [COOLDOWN_SUPPRESS] Alert for ${token.symbol} (${mint}) of type ${finalAlertType} suppressed due to 5-minute cooldown`);
           MetricsCollector.incrementSignalsCooldown();
         }
       }

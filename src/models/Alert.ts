@@ -2,7 +2,16 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IAlert extends Document {
   tokenMint: string;
-  alertType: 'radar' | 'early_alpha' | 'momentum_surge' | 'smart_money_entry' | 'migration' | 'risk_warning' | 'high_conviction';
+  alertType: 
+    | 'radar' 
+    | 'early_alpha' 
+    | 'momentum_surge' 
+    | 'smart_money_entry' 
+    | 'migration' 
+    | 'risk_warning' 
+    | 'high_conviction'
+    | 'shadow_high_conviction'
+    | 'shadow_early_alpha';
   scoreSnapshot: {
     alphaScore: number;
     riskScore: number;
@@ -31,13 +40,25 @@ export interface IAlert extends Document {
   telegramSent: boolean;
   telegramMessageId?: number;
   createdAt: Date;
+
+  // NUEVOS CAMPOS SHADOW E HIGIENE EXPERIMENTAL
+  isShadow: boolean;
+  engineVersion: 'legacy' | 'shadow_v2';
+  engineName: 'legacy' | 'shadow_v2';
+  legacyScore?: number;
+  shadowScore?: number;
+  legacyDecision?: 'high_conviction' | 'early_alpha' | 'none';
+  shadowDecision?: 'shadow_high_conviction' | 'shadow_early_alpha' | 'none';
 }
 
 const AlertSchema = new Schema<IAlert>({
   tokenMint: { type: String, required: true, index: true },
   alertType: {
     type: String,
-    enum: ['radar', 'early_alpha', 'momentum_surge', 'smart_money_entry', 'migration', 'risk_warning', 'high_conviction'],
+    enum: [
+      'radar', 'early_alpha', 'momentum_surge', 'smart_money_entry', 'migration', 'risk_warning', 'high_conviction',
+      'shadow_high_conviction', 'shadow_early_alpha'
+    ],
     required: true
   },
   scoreSnapshot: {
@@ -67,7 +88,16 @@ const AlertSchema = new Schema<IAlert>({
   ttpError: { type: Number },
   telegramSent: { type: Boolean, default: false },
   telegramMessageId: { type: Number },
-  createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 } // Keep for 30 days to allow long-term tracking
+  createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 }, // Keep for 30 days to allow long-term tracking
+  
+  // NUEVOS CAMPOS SHADOW E HIGIENE EXPERIMENTAL
+  isShadow: { type: Boolean, default: false, index: true },
+  engineVersion: { type: String, enum: ['legacy', 'shadow_v2'], default: 'legacy', index: true },
+  engineName: { type: String, enum: ['legacy', 'shadow_v2'], default: 'legacy', index: true },
+  legacyScore: { type: Number },
+  shadowScore: { type: Number },
+  legacyDecision: { type: String, enum: ['high_conviction', 'early_alpha', 'none'], default: 'none' },
+  shadowDecision: { type: String, enum: ['shadow_high_conviction', 'shadow_early_alpha', 'none'], default: 'none' }
 });
 
 // V3: Compound index for efficient regime-market queries (p_hat calculation)
