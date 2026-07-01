@@ -912,7 +912,7 @@ export class AlphaScoreEngine {
 
       const meetsEaNewExcludingAge =
         !meetsHcNew &&
-        finalScore01New >= (regimeParams.thresholdEarlyAlpha ?? 0.30) &&
+        finalScore01New >= (EA_THRESHOLD_BY_REGIME[regime] ?? 0.30) &&
         momentumScore >= 0.15 &&
         devTrustScore >= 0.15 &&
         mcFloorNew &&
