@@ -23,7 +23,7 @@ let publicRpcStatus: RpcStatus = {
 };
 
 let heliusRpcStatus: RpcStatus = {
-  name: 'RPC Emergencia (Helius)',
+  name: 'RPC Emergencia (QuickNode)',
   url: process.env.HELIUS_RPC_URL || process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com',
   latencyMs: null,
   status: 'ok',
@@ -229,7 +229,7 @@ export async function refreshRpcHealth(): Promise<void> {
 
   if (helEp) {
     heliusRpcStatus = {
-      name: 'Helius',
+      name: 'QuickNode',
       url: helEp.url,
       latencyMs: helEp.isUp ? helEp.latencyMs : null,
       status: helEp.isUp ? classifyLatency(helEp.latencyMs) : 'down',
@@ -288,11 +288,11 @@ export function startRpcHealthPolling(
       );
     }
 
-    // Alert: Helius down
+    // Alert: Helius/QuickNode down
     if (heliusRpcStatus.status === 'down') {
       onAlert(
-        `🔴 *ALERTA CRÍTICA — Helius caído*\n\n` +
-        `❌ El RPC de emergencia (Helius) *no responde*.\n` +
+        `🔴 *ALERTA CRÍTICA — QuickNode caído*\n\n` +
+        `❌ El RPC de emergencia (QuickNode) *no responde*.\n` +
         `🚨 La venta de emergencia podría *fallar*. Actúa de inmediato.`
       );
     }
