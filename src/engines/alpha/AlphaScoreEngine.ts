@@ -508,8 +508,15 @@ export class AlphaScoreEngine {
       
       const sustainabilityScore = (holderRetention_5m + holderRetention_15m + holderRetention_30m) / 3;
 
-      // Iteration 1 weights: Momentum 45%, Quality 30%, Sustainability 25%
-      const alphaScore = (momentumScore * 0.45 + qualityScore * 0.30 + sustainabilityScore * 0.25) * pressureMultiplier;
+      // Incorporar organicGrowth con una ponderación inicial conservadora (20%) como hipótesis experimental,
+      // sujeta a validación mediante Shadow Mode y análisis fuera de muestra.
+      // La ponderación no se considera definitiva y podrá ajustarse según los resultados de la optimización y la validación temporal.
+      const alphaScore = (
+        momentumScore * 0.40 +
+        organicGrowth * 0.20 +
+        qualityScore * 0.20 +
+        sustainabilityScore * 0.20
+      ) * pressureMultiplier;
 
       let finalScore01 = alphaScore;
 
@@ -1128,6 +1135,65 @@ export class AlphaScoreEngine {
         } else {
           logger.info(`[ALPHA_SCORE_ENGINE] [COOLDOWN_SUPPRESS] Alert for ${token.symbol} (${mint}) of type ${finalAlertType} suppressed due to 5-minute cooldown`);
           MetricsCollector.incrementSignalsCooldown();
+        }
+      }
+
+      // ── EVALUAR CONFIGURACIONES SOMBRA EXPERIMENTALES (A, B, C, D) ──
+      const shadowConfigs = [
+        { name: 'A', age: 45 * 1000, liquidity: 1.5 },
+        { name: 'B', age: 90 * 1000, liquidity: 2.5 },
+        { name: 'C', age: 120 * 1000, liquidity: 3.5 },
+        { name: 'D', age: 180 * 1000, liquidity: 5.0 }
+      ];
+
+      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+      for (const configOpt of shadowConfigs) {
+        const isAgeValidConf = ageMs >= configOpt.age;
+        const isLiquidityValidConf = (token.liquidity || 0) >= configOpt.liquidity;
+        const isConfValid = isAgeValidConf && isLiquidityValidConf;
+
+        const meetsHcConf = isConfValid && meetsHcExcludingAge;
+        const meetsEaConf = isConfValid && !meetsHcConf && meetsEaExcludingAge;
+
+        if (meetsHcConf || meetsEaConf) {
+          const recentConfAlert = await Alert.findOne({
+            tokenMint: mint,
+            isShadow: true,
+            shadowConfiguration: configOpt.name,
+            createdAt: { $gte: fiveMinutesAgo }
+          });
+
+          if (!recentConfAlert) {
+            const confAlertType = meetsHcConf ? 'shadow_high_conviction' : 'shadow_early_alpha';
+            const alertDoc = new Alert({
+              tokenMint: mint,
+              alertType: confAlertType as any,
+              scoreSnapshot: {
+                alphaScore:       finalScore,
+                riskScore:        rugScore,
+                momentumScore:    Math.round(momentumScore * 100),
+                buyVelocity:      token.buyVelocity || 0,
+                smartMoneyCount,
+                regimeConfidence: regimeParams.infoScoreInferred ?? 1.0,
+                marketScore:      Math.round(alphaScore * 100),
+                sniperScore:      Math.round(riskScore * 100),
+              },
+              marketcapAtAlert: token.marketcap || 0,
+              telegramSent: false,
+              createdAt: new Date(),
+              ttpEstimated: TTP,
+              isShadow: true,
+              engineVersion: 'shadow_v2',
+              engineName: 'shadow_v2',
+              legacyScore: finalScore,
+              shadowScore: finalScore,
+              legacyDecision: meetsHcConf ? 'high_conviction' : 'early_alpha',
+              shadowDecision: meetsHcConf ? 'shadow_high_conviction' as any : 'shadow_early_alpha' as any,
+              shadowConfiguration: configOpt.name
+            });
+            await alertDoc.save();
+            logger.info(`[SHADOW_ENGINE] 👻 Shadow Configuration ${configOpt.name} Alert Saved | ${token.symbol} | type=${confAlertType}`);
+          }
         }
       }
 

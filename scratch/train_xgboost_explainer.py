@@ -72,7 +72,7 @@ def train_explainer():
 
     X = df[feature_cols]
     
-    artifacts_dir = "/root/.gemini/antigravity-ide/brain/2628adac-e9d9-4976-aaf3-568ff7f1e0e4"
+    artifacts_dir = "/root/.gemini/antigravity-ide/brain/a671c643-cc3b-48db-a011-96a97414975b"
     os.makedirs(artifacts_dir, exist_ok=True)
 
     # 1. MODEL A: Target (roi24h > 0)
