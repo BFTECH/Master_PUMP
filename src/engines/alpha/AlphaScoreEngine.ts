@@ -876,14 +876,17 @@ export class AlphaScoreEngine {
       // formula was halved (riskScore * 0.5), so we can afford a wider gate.
       // momentumScore gate lowered from 0.45 → 0.35 to match EA gate breadth.
       // ── Emission-Only Age Gate (Phase 2) ──────────────────────────────────
-      const MIN_EVALUATION_AGE_MS = 3 * 60 * 1000; // 3 minutes
+      const MIN_EVALUATION_AGE_MS = 75 * 1000; // Calibrated: 75 seconds (maximizes EV)
       const ageMs = Date.now() - (token.firstSeenAt || token.lastUpdatedAt || new Date()).getTime();
       const isAgeValid = ageMs >= MIN_EVALUATION_AGE_MS;
+
+      const tokenLiquiditySol = (token.liquidity || 0) / 150; // Normalize USD liquidity to SOL
 
       const meetsHcExcludingAge =
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
         lowerBoundScore >= hcThreshold &&
-        momentumScore >= 0.35 &&
+        momentumScore >= 0.20 &&            // Calibrated momentum gate
+        tokenLiquiditySol >= 1.5 &&         // Calibrated liquidity gate (1.5 SOL)
         riskScore <= 0.50 &&
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
@@ -894,6 +897,7 @@ export class AlphaScoreEngine {
         !meetsHighConviction &&              // Don't double-emit
         finalScore01 >= eaThreshold &&
         momentumScore >= 0.20 &&
+        tokenLiquiditySol >= 1.0 &&         // Permissive liquidity gate for EA
         riskScore <= 0.55 &&
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
@@ -1149,7 +1153,7 @@ export class AlphaScoreEngine {
       const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
       for (const configOpt of shadowConfigs) {
         const isAgeValidConf = ageMs >= configOpt.age;
-        const isLiquidityValidConf = (token.liquidity || 0) >= configOpt.liquidity;
+        const isLiquidityValidConf = ((token.liquidity || 0) / 150) >= configOpt.liquidity;
         const isConfValid = isAgeValidConf && isLiquidityValidConf;
 
         const meetsHcConf = isConfValid && meetsHcExcludingAge;

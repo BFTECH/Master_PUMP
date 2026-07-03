@@ -53,7 +53,7 @@ def run_optimization():
             "timestamp": snap.get("timestamp"),
             "roi24h": snap.get("roi24h"),
             "age_ms": trace.get("tokenAgeAtDecisionMs", 0),
-            "liquidity": trace.get("liquidityAtDecision", 0),
+            "liquidity": trace.get("liquidityAtDecision", 0) / 150.0,
             "devTrustScore": features.get("devTrustScore", 0.5),
             "clusterTrustScore": features.get("clusterTrustScore", 0),
             "momentumScore": features.get("momentumScore", 0),
