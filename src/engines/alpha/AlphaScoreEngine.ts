@@ -612,6 +612,7 @@ export class AlphaScoreEngine {
         }
       }
       const lowerBoundScore = Math.max(0, finalScore01 - 1.96 * sigma);
+      const lowerBoundScoreOrganic = Math.max(0, finalScore01Organic - 1.96 * sigma);
 
       // ───────────────────────────────────────────────────────────────────────
       // CÁLCULO EN PARALELO (SHADOW SCORING ENGINE V2)
