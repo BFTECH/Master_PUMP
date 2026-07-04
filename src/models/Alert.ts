@@ -49,7 +49,7 @@ export interface IAlert extends Document {
   shadowScore?: number;
   legacyDecision?: 'high_conviction' | 'early_alpha' | 'none';
   shadowDecision?: 'shadow_high_conviction' | 'shadow_early_alpha' | 'none';
-  shadowConfiguration?: 'A' | 'B' | 'C' | 'D';
+  shadowConfiguration?: 'A' | 'B' | 'C' | 'C1' | 'C2' | 'D';
 }
 
 const AlertSchema = new Schema<IAlert>({
@@ -99,7 +99,7 @@ const AlertSchema = new Schema<IAlert>({
   shadowScore: { type: Number },
   legacyDecision: { type: String, enum: ['high_conviction', 'early_alpha', 'none'], default: 'none' },
   shadowDecision: { type: String, enum: ['shadow_high_conviction', 'shadow_early_alpha', 'none'], default: 'none' },
-  shadowConfiguration: { type: String, enum: ['A', 'B', 'C', 'D'], index: true }
+  shadowConfiguration: { type: String, enum: ['A', 'B', 'C', 'C1', 'C2', 'D'], index: true }
 });
 
 // V3: Compound index for efficient regime-market queries (p_hat calculation)

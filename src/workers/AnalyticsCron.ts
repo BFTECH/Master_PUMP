@@ -4,6 +4,7 @@ import path from 'path';
 import { logger } from '../shared/logger';
 import DecisionTrace, { TokenOutcome, RejectReason } from '../models/DecisionTrace';
 import AnalyticsReport from '../models/AnalyticsReport';
+import Alert from '../models/Alert';
 
 export class AnalyticsCron {
   private isRunning = false;
@@ -464,7 +465,224 @@ export class AnalyticsCron {
     await reportDoc.save();
     logger.info(`[ANALYTICS_CRON] Daily report saved to MongoDB with ID: ${reportDoc._id}`);
 
+    try {
+      await this.generateShadowDashboard();
+    } catch (shadowErr: any) {
+      logger.error(`[ANALYTICS_CRON] Error during shadow dashboard generation: ${shadowErr.stack || shadowErr.message}`);
+    }
+
     return md;
+  }
+
+  public async generateShadowDashboard(): Promise<void> {
+    logger.info('[ANALYTICS_CRON] Generating shadow dashboard stats...');
+    try {
+      const resolvedAlerts = await Alert.find({
+        $or: [
+          { isShadow: true },
+          { isShadow: false },
+          { isShadow: { $exists: false } }
+        ]
+      }).lean();
+
+      // Separate baseline and shadow configs
+      const activeAlerts = resolvedAlerts.filter(a => !a.isShadow);
+      const shadowAlerts = resolvedAlerts.filter(a => a.isShadow);
+
+      const configs = ['A', 'B', 'C1', 'C2', 'D'];
+      const statsMap = new Map<string, any>();
+
+      const getStats = (alertsSubset: any[]) => {
+        const rois = alertsSubset
+          .map(a => a.roiSnapshots?.roi24h)
+          .filter((v): v is number => v !== undefined && v !== null);
+
+        const trades = rois.length;
+        if (trades === 0) {
+          return {
+            trades: 0,
+            winRate: 0,
+            expectancy: 0,
+            profitFactor: 1.0,
+            maxDd: 0,
+            p2_5: 0,
+            p97_5: 0,
+            daysActive: 0
+          };
+        }
+
+        const wins = rois.filter(r => r >= 20.0);
+        const losses = rois.filter(r => r < 20.0);
+        const winRate = (wins.length / trades) * 100;
+        const lossRate = (losses.length / trades) * 100;
+        const avgWin = wins.length > 0 ? wins.reduce((sum, val) => sum + val, 0) / wins.length : 0;
+        const avgLoss = losses.length > 0 ? Math.abs(losses.reduce((sum, val) => sum + val, 0) / losses.length) : 0;
+        const expectancy = (winRate / 100 * avgWin) - (lossRate / 100 * avgLoss);
+        
+        let profitFactor = 0;
+        const sumWins = wins.reduce((sum, val) => sum + val, 0);
+        const sumLosses = losses.reduce((sum, val) => sum + val, 0);
+        if (sumLosses !== 0) {
+          profitFactor = sumWins / Math.abs(sumLosses);
+        } else {
+          profitFactor = sumWins;
+        }
+
+        // Max Drawdown calculation
+        let cumSum = 0;
+        const cumRet: number[] = [];
+        for (const r of rois) {
+          cumSum += r;
+          cumRet.push(cumSum);
+        }
+        let maxPeak = -999999;
+        let maxDd = 0;
+        for (const r of cumRet) {
+          if (r > maxPeak) maxPeak = r;
+          const dd = maxPeak - r;
+          if (dd > maxDd) maxDd = dd;
+        }
+
+        // Bootstrap EV calculation (1000 trials)
+        const bootstrapEvs: number[] = [];
+        const n_mc = 1000;
+        for (let i = 0; i < n_mc; i++) {
+          const sample: number[] = [];
+          for (let j = 0; j < trades; j++) {
+            const idx = Math.floor(Math.random() * trades);
+            sample.push(rois[idx]);
+          }
+          const w = sample.filter(r => r >= 20.0);
+          const l = sample.filter(r => r < 20.0);
+          const wr = w.length / trades;
+          const lr = l.length / trades;
+          const aw = w.length > 0 ? w.reduce((sum, val) => sum + val, 0) / w.length : 0;
+          const al = l.length > 0 ? Math.abs(l.reduce((sum, val) => sum + val, 0) / l.length) : 0;
+          const ev = (wr * aw) - (lr * al);
+          bootstrapEvs.push(ev);
+        }
+        bootstrapEvs.sort((a, b) => a - b);
+        const p2_5 = bootstrapEvs[Math.floor(n_mc * 0.025)] || 0;
+        const p97_5 = bootstrapEvs[Math.floor(n_mc * 0.975)] || 0;
+
+        // Days active calculation
+        let daysActive = 0;
+        if (alertsSubset.length > 0) {
+          const dates = alertsSubset.map(a => new Date(a.createdAt).getTime());
+          const minDate = Math.min(...dates);
+          const maxDate = Math.max(...dates);
+          daysActive = Math.ceil((maxDate - minDate) / (1000 * 60 * 60 * 24));
+        }
+
+        return {
+          trades,
+          winRate,
+          expectancy,
+          profitFactor: isNaN(profitFactor) ? 1.0 : profitFactor,
+          maxDd,
+          p2_5,
+          p97_5,
+          daysActive
+        };
+      };
+
+      const baselineStats = getStats(activeAlerts);
+      statsMap.set('Baseline', baselineStats);
+
+      for (const config of configs) {
+        const configAlerts = shadowAlerts.filter(a => a.shadowConfiguration === config);
+        const stats = getStats(configAlerts);
+        statsMap.set(config, stats);
+      }
+
+      // Generate dashboard content
+      let md = '';
+      md += `# Dashboard de Rendimiento de Shadow Mode y Estado de Promoción\n\n`;
+      md += `**Generado el**: ${new Date().toISOString()}\n`;
+      md += `*Este reporte compara los resultados acumulados de las lógicas en modo sombra con producción activa y evalúa los criterios para su promoción de forma cuantitativa.*\n\n`;
+
+      md += `## 1. Tabla Comparativa de Rendimiento\n\n`;
+      md += `| Configuración | Descripción | Trades | Win Rate | Expectancy / Trade | Profit Factor | Max Drawdown | IC95% Bootstrap EV | Estado de Promoción |\n`;
+      md += `| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n`;
+      
+      const formatRow = (name: string, desc: string, stats: any, isProd = false) => {
+        const pfStr = stats.profitFactor.toFixed(2);
+        const evStr = `${stats.expectancy.toFixed(2)}%`;
+        const wrStr = `${stats.winRate.toFixed(1)}%`;
+        const ddStr = `${stats.maxDd.toFixed(1)}%`;
+        const ciStr = `[${stats.p2_5.toFixed(2)}%, ${stats.p97_5.toFixed(2)}%]`;
+        
+        let promoStatus = '⚠️ EXPERIMENTAL';
+        if (isProd) promoStatus = '✅ **ACTIVO**';
+        else if (name === 'D') promoStatus = '👻 **BASELINE**';
+        else {
+          // Check promotion
+          const passesDays = stats.daysActive >= 14;
+          const passesTrades = stats.trades >= 300;
+          const passesExpectancy = stats.expectancy > baselineStats.expectancy;
+          const passesPf = stats.profitFactor > 1.3;
+          const passesCi = stats.p2_5 > 0;
+          const passesDd = stats.maxDd < baselineStats.maxDd;
+          
+          if (passesDays && passesTrades && passesExpectancy && passesPf && passesCi && passesDd) {
+            promoStatus = '🚀 **APROBADO**';
+          } else {
+            const fails: string[] = [];
+            if (!passesDays) fails.push(`días (${stats.daysActive}/14)`);
+            if (!passesTrades) fails.push(`trades (${stats.trades}/300)`);
+            if (!passesExpectancy) fails.push('Expectancy');
+            if (!passesPf) fails.push('PF');
+            if (!passesCi) fails.push('IC95%');
+            if (!passesDd) fails.push('Drawdown');
+            promoStatus = `❌ RECHAZADO (${fails.join(', ')})`;
+          }
+        }
+
+        return `| **${name}** | ${desc} | ${stats.trades} | ${wrStr} | ${evStr} | ${pfStr} | ${ddStr} | ${ciStr} | ${promoStatus} |\n`;
+      };
+
+      md += formatRow('Producción (Active)', 'Baseline de producción activo en tiempo real', baselineStats, true);
+      md += formatRow('Sombra A', 'Agresiva Clásica (45s, 1.5 SOL, 0.35 mom, Classic)', statsMap.get('A'));
+      md += formatRow('Sombra B', 'Moderada Clásica (90s, 2.5 SOL, 0.35 mom, Classic)', statsMap.get('B'));
+      md += formatRow('Sombra C1', 'Candidato Clásico (75s, 1.5 SOL, 0.20 mom, Classic)', statsMap.get('C1'));
+      md += formatRow('Sombra C2', 'Candidato Orgánico (75s, 1.5 SOL, 0.20 mom, Organic)', statsMap.get('C2'));
+      md += formatRow('Sombra D', 'Baseline Sombra (180s, 5.0 SOL, 0.35 mom, Classic)', statsMap.get('D'));
+      md += `\n`;
+
+      md += `## 2. Evaluación Detallada de Criterios de Promoción\n\n`;
+
+      const formatDetail = (name: string, title: string, stats: any) => {
+        const passesDays = stats.daysActive >= 14;
+        const passesTrades = stats.trades >= 300;
+        const passesExpectancy = stats.expectancy > baselineStats.expectancy;
+        const passesPf = stats.profitFactor > 1.3;
+        const passesCi = stats.p2_5 > 0;
+        const passesDd = stats.maxDd < baselineStats.maxDd;
+
+        let detail = `### ${title}\n`;
+        detail += `- [${passesDays ? 'x' : ' '}] Tiempo mínimo (14 días): ${stats.daysActive} días transcurridos\n`;
+        detail += `- [${passesTrades ? 'x' : ' '}] Mínimo de trades (300): ${stats.trades} / 300\n`;
+        detail += `- [${passesExpectancy ? 'x' : ' '}] Expectancy > Baseline (${stats.expectancy.toFixed(2)}% > ${baselineStats.expectancy.toFixed(2)}%)\n`;
+        detail += `- [${passesPf ? 'x' : ' '}] Profit Factor > 1.3 (${stats.profitFactor.toFixed(2)} > 1.3)\n`;
+        detail += `- [${passesCi ? 'x' : ' '}] IC95% EV > 0 (Límite inferior: ${stats.p2_5.toFixed(2)}%)\n`;
+        detail += `- [${passesDd ? 'x' : ' '}] Max Drawdown < Baseline (${stats.maxDd.toFixed(1)}% < ${baselineStats.maxDd.toFixed(1)}%)\n\n`;
+        return detail;
+      };
+
+      md += formatDetail('C1', 'Sombra C1 (Candidato Clásico)', statsMap.get('C1'));
+      md += formatDetail('C2', 'Sombra C2 (Candidato Orgánico)', statsMap.get('C2'));
+
+      // Write to reports directory
+      const reportsDir = path.join(__dirname, '../../reports');
+      if (!fs.existsSync(reportsDir)) {
+        fs.mkdirSync(reportsDir, { recursive: true });
+      }
+      const dashboardPath = path.join(reportsDir, 'shadow_dashboard.md');
+      fs.writeFileSync(dashboardPath, md, 'utf-8');
+      logger.info(`[ANALYTICS_CRON] Shadow dashboard report written to: ${dashboardPath}`);
+    } catch (err: any) {
+      logger.error(`[ANALYTICS_CRON] Failed to generate shadow dashboard: ${err.message}`);
+    }
   }
 }
 

@@ -15,6 +15,7 @@ import { SignalThrottler } from './SignalThrottler';
 import { HealthMonitor } from '../../shared/HealthMonitor';
 import { MicrostructureAnalyzer } from './MicrostructureAnalyzer';
 import DecisionTrace, { ITraceFeatures, ITraceGates, ITraceThresholds, ISnapshot, RejectReason } from '../../models/DecisionTrace';
+import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dynamic HIGH_CONVICTION threshold per market regime
@@ -48,6 +49,32 @@ const ORGANIC_GROWTH_CONFIG = {
 };
 
 export class AlphaScoreEngine {
+  private static cachedSolPrice = 150;
+  private static lastSolPriceFetch = 0;
+  private static isFetchingSolPrice = false;
+
+  private static async getCachedSolPrice(): Promise<number> {
+    const now = Date.now();
+    if (now - this.lastSolPriceFetch > 60 * 1000 && !this.isFetchingSolPrice) {
+      this.isFetchingSolPrice = true;
+      DefiLlamaStub.getMarketConditions()
+        .then(conditions => {
+          if (conditions && conditions.solPriceUsd) {
+            this.cachedSolPrice = conditions.solPriceUsd;
+            this.lastSolPriceFetch = Date.now();
+            logger.info(`[ALPHA_SCORE_ENGINE] SOL price cache updated in background: $${this.cachedSolPrice}`);
+          }
+        })
+        .catch(err => {
+          logger.error(`[ALPHA_SCORE_ENGINE] Failed to update SOL price cache: ${err.message}`);
+        })
+        .finally(() => {
+          this.isFetchingSolPrice = false;
+        });
+    }
+    return this.cachedSolPrice;
+  }
+
   /**
    * Calculate the final Alpha Score (0-100) for a token and trigger alerts.
    * Version 6.0: 3-Layer Architecture (MomentumDetector → RiskShaper → ConvictionEngine)
@@ -508,17 +535,24 @@ export class AlphaScoreEngine {
       
       const sustainabilityScore = (holderRetention_5m + holderRetention_15m + holderRetention_30m) / 3;
 
-      // Incorporar organicGrowth con una ponderación inicial conservadora (20%) como hipótesis experimental,
-      // sujeta a validación mediante Shadow Mode y análisis fuera de muestra.
-      // La ponderación no se considera definitiva y podrá ajustarse según los resultados de la optimización y la validación temporal.
-      const alphaScore = (
+      // Classic V6.0 formula (no organic growth)
+      const alphaScoreClassic = (
+        momentumScore * 0.45 +
+        qualityScore * 0.30 +
+        sustainabilityScore * 0.25
+      ) * pressureMultiplier;
+
+      // Organic V6.0 formula (experimental 20% organic growth)
+      const alphaScoreOrganic = (
         momentumScore * 0.40 +
         organicGrowth * 0.20 +
         qualityScore * 0.20 +
         sustainabilityScore * 0.20
       ) * pressureMultiplier;
 
-      let finalScore01 = alphaScore;
+      const alphaScore = alphaScoreClassic;
+      let finalScore01 = alphaScoreClassic;
+      let finalScore01Organic = alphaScoreOrganic;
 
       // Soft Overlap Penalty
       let crossTokenOverlap = 0;
@@ -529,9 +563,12 @@ export class AlphaScoreEngine {
       }
 
       const k_regime = (regimeParams.regime === 'CHOP' || regimeParams.regime === 'MANIPULATION_CHOP' || regimeParams.regime === 'MANIPULATION') ? 3.5 : 1.5;
+      
       finalScore01 = finalScore01 * Math.exp(-k_regime * crossTokenOverlap);
-
       finalScore01 = Math.max(0, Math.min(1.0, finalScore01));
+
+      finalScore01Organic = finalScore01Organic * Math.exp(-k_regime * crossTokenOverlap);
+      finalScore01Organic = Math.max(0, Math.min(1.0, finalScore01Organic));
 
       // V7 Cluster Reputation Overlay
       let clusterQualityScore = 0.20;
@@ -558,6 +595,7 @@ export class AlphaScoreEngine {
       // Apply the V7 reputation overlay
       const finalDelta01 = walletQualityDelta / 100;
       finalScore01 = Math.max(0, Math.min(1.0, finalScore01 + finalDelta01));
+      finalScore01Organic = Math.max(0, Math.min(1.0, finalScore01Organic + finalDelta01));
 
       // ── Uncertainty modeling: Confidence Interval ────────────────────────
       let sigma = 0.05; // Desviación típica por defecto para tokens nuevos
@@ -876,17 +914,18 @@ export class AlphaScoreEngine {
       // formula was halved (riskScore * 0.5), so we can afford a wider gate.
       // momentumScore gate lowered from 0.45 → 0.35 to match EA gate breadth.
       // ── Emission-Only Age Gate (Phase 2) ──────────────────────────────────
-      const MIN_EVALUATION_AGE_MS = 75 * 1000; // Calibrated: 75 seconds (maximizes EV)
+      const MIN_EVALUATION_AGE_MS = 180 * 1000; // Baseline: 180 seconds (3 minutes)
       const ageMs = Date.now() - (token.firstSeenAt || token.lastUpdatedAt || new Date()).getTime();
       const isAgeValid = ageMs >= MIN_EVALUATION_AGE_MS;
 
-      const tokenLiquiditySol = (token.liquidity || 0) / 150; // Normalize USD liquidity to SOL
+      const solPriceUsd = await AlphaScoreEngine.getCachedSolPrice();
+      const tokenLiquiditySol = (token.liquidity || 0) / solPriceUsd; // Normalize USD liquidity using cached SOL price
 
       const meetsHcExcludingAge =
         !absolutelyBlockHC &&               // Global hard constraint: riskScore > 0.6 → never HC
         lowerBoundScore >= hcThreshold &&
-        momentumScore >= 0.20 &&            // Calibrated momentum gate
-        tokenLiquiditySol >= 1.5 &&         // Calibrated liquidity gate (1.5 SOL)
+        momentumScore >= 0.35 &&            // Baseline momentum gate
+        tokenLiquiditySol >= 5.0 &&         // Baseline liquidity gate (5.0 SOL)
         riskScore <= 0.50 &&
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
@@ -896,8 +935,8 @@ export class AlphaScoreEngine {
       const meetsEaExcludingAge =
         !meetsHighConviction &&              // Don't double-emit
         finalScore01 >= eaThreshold &&
-        momentumScore >= 0.20 &&
-        tokenLiquiditySol >= 1.0 &&         // Permissive liquidity gate for EA
+        momentumScore >= 0.20 &&            // Baseline momentum gate for EA
+        tokenLiquiditySol >= 2.0 &&         // Baseline liquidity gate for EA (2.0 SOL)
         riskScore <= 0.55 &&
         instantReversalCount === 0 &&
         walletDispersionSlope > 0;
@@ -1142,28 +1181,51 @@ export class AlphaScoreEngine {
         }
       }
 
-      // ── EVALUAR CONFIGURACIONES SOMBRA EXPERIMENTALES (A, B, C, D) ──
+      // ── EVALUAR CONFIGURACIONES SOMBRA EXPERIMENTALES (A, B, C1, C2, D) ──
       const shadowConfigs = [
-        { name: 'A', age: 45 * 1000, liquidity: 1.5 },
-        { name: 'B', age: 90 * 1000, liquidity: 2.5 },
-        { name: 'C', age: 120 * 1000, liquidity: 3.5 },
-        { name: 'D', age: 180 * 1000, liquidity: 5.0 }
+        { name: 'A', age: 45 * 1000, liquidity: 1.5, momentum: 0.35 },
+        { name: 'B', age: 90 * 1000, liquidity: 2.5, momentum: 0.35 },
+        { name: 'C1', age: 75 * 1000, liquidity: 1.5, momentum: 0.20 },
+        { name: 'C2', age: 75 * 1000, liquidity: 1.5, momentum: 0.20 },
+        { name: 'D', age: 180 * 1000, liquidity: 5.0, momentum: 0.35 }
       ];
 
       const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
       for (const configOpt of shadowConfigs) {
         const isAgeValidConf = ageMs >= configOpt.age;
-        const isLiquidityValidConf = ((token.liquidity || 0) / 150) >= configOpt.liquidity;
-        const isConfValid = isAgeValidConf && isLiquidityValidConf;
+        const isLiquidityValidConf = tokenLiquiditySol >= configOpt.liquidity;
+        const isMomentumValidConf = momentumScore >= configOpt.momentum;
 
-        const meetsHcConf = isConfValid && meetsHcExcludingAge;
-        const meetsEaConf = isConfValid && !meetsHcConf && meetsEaExcludingAge;
+        const currentScore01 = configOpt.name === 'C2' ? finalScore01Organic : finalScore01;
+        const currentLowerBound = configOpt.name === 'C2' ? lowerBoundScoreOrganic : lowerBoundScore;
+
+        const meetsHcConf =
+          !absolutelyBlockHC &&
+          currentLowerBound >= hcThreshold &&
+          isMomentumValidConf &&
+          isLiquidityValidConf &&
+          riskScore <= 0.50 &&
+          instantReversalCount === 0 &&
+          walletDispersionSlope > 0 &&
+          isAgeValidConf;
+
+        const minEaLiq = configOpt.name === 'D' ? 2.0 : 1.0;
+        const meetsEaConf =
+          !meetsHcConf &&
+          currentScore01 >= eaThreshold &&
+          momentumScore >= 0.20 &&
+          tokenLiquiditySol >= minEaLiq &&
+          riskScore <= 0.55 &&
+          instantReversalCount === 0 &&
+          walletDispersionSlope > 0 &&
+          isAgeValidConf &&
+          isLiquidityValidConf;
 
         if (meetsHcConf || meetsEaConf) {
           const recentConfAlert = await Alert.findOne({
             tokenMint: mint,
             isShadow: true,
-            shadowConfiguration: configOpt.name,
+            shadowConfiguration: configOpt.name as any,
             createdAt: { $gte: fiveMinutesAgo }
           });
 
@@ -1173,13 +1235,13 @@ export class AlphaScoreEngine {
               tokenMint: mint,
               alertType: confAlertType as any,
               scoreSnapshot: {
-                alphaScore:       finalScore,
+                alphaScore:       Math.round(currentScore01 * 100),
                 riskScore:        rugScore,
                 momentumScore:    Math.round(momentumScore * 100),
                 buyVelocity:      token.buyVelocity || 0,
                 smartMoneyCount,
                 regimeConfidence: regimeParams.infoScoreInferred ?? 1.0,
-                marketScore:      Math.round(alphaScore * 100),
+                marketScore:      Math.round((configOpt.name === 'C2' ? alphaScoreOrganic : alphaScoreClassic) * 100),
                 sniperScore:      Math.round(riskScore * 100),
               },
               marketcapAtAlert: token.marketcap || 0,
@@ -1190,10 +1252,10 @@ export class AlphaScoreEngine {
               engineVersion: 'shadow_v2',
               engineName: 'shadow_v2',
               legacyScore: finalScore,
-              shadowScore: finalScore,
-              legacyDecision: meetsHcConf ? 'high_conviction' : 'early_alpha',
+              shadowScore: Math.round(currentScore01 * 100),
+              legacyDecision,
               shadowDecision: meetsHcConf ? 'shadow_high_conviction' as any : 'shadow_early_alpha' as any,
-              shadowConfiguration: configOpt.name
+              shadowConfiguration: configOpt.name as any
             });
             await alertDoc.save();
             logger.info(`[SHADOW_ENGINE] 👻 Shadow Configuration ${configOpt.name} Alert Saved | ${token.symbol} | type=${confAlertType}`);
