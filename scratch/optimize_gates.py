@@ -35,6 +35,20 @@ def calculate_portfolio_drawdown(rois):
     drawdowns = (peaks - equity_curve) / peaks * 100.0
     return min(100.0, np.max(drawdowns))
 
+def calculate_ece(y_true, y_prob, n_bins=10):
+    bin_boundaries = np.linspace(0, 1, n_bins + 1)
+    ece = 0.0
+    for m in range(n_bins):
+        bin_lower = bin_boundaries[m]
+        bin_upper = bin_boundaries[m + 1]
+        in_bin = (y_prob >= bin_lower) & (y_prob < bin_upper)
+        prop_in_bin = np.mean(in_bin)
+        if prop_in_bin > 0:
+            accuracy_in_bin = np.mean(y_true[in_bin])
+            confidence_in_bin = np.mean(y_prob[in_bin])
+            ece += prop_in_bin * np.abs(accuracy_in_bin - confidence_in_bin)
+    return ece
+
 def run_optimization():
     experiment_id = f"EXP_{datetime.datetime.now().strftime('%Y_%m_%d_%H%M%S')}"
     print(f"=======================================================")
@@ -310,8 +324,36 @@ def run_optimization():
         
         std_val = np.std(all_alerted_rois)
         sharpe = np.mean(all_alerted_rois) / std_val if std_val > 0 else 0.0
-        
         max_dd = calculate_portfolio_drawdown(all_alerted_rois)
+        
+        # Extended percentiles
+        p25_roi = np.percentile(all_alerted_rois, 25)
+        median_roi = np.median(all_alerted_rois)
+        p75_roi = np.percentile(all_alerted_rois, 75)
+        p90_roi = np.percentile(all_alerted_rois, 90)
+        p95_roi = np.percentile(all_alerted_rois, 95)
+        p99_roi = np.percentile(all_alerted_rois, 99)
+        
+        # Winners-only percentiles
+        median_win = np.median(wins) if len(wins) > 0 else 0.0
+        p75_win = np.percentile(wins, 75) if len(wins) > 0 else 0.0
+        p90_win = np.percentile(wins, 90) if len(wins) > 0 else 0.0
+        
+        # Concentration metrics
+        positives = all_alerted_rois[all_alerted_rois > 0]
+        if len(positives) > 0:
+            positives = np.sort(positives)[::-1]
+            sum_pos = np.sum(positives)
+            top1_share = np.sum(positives[:max(1, int(len(positives) * 0.01))]) / sum_pos * 100.0
+            top5_share = np.sum(positives[:max(1, int(len(positives) * 0.05))]) / sum_pos * 100.0
+            top10_share = np.sum(positives[:max(1, int(len(positives) * 0.10))]) / sum_pos * 100.0
+        else:
+            top1_share = top5_share = top10_share = 0.0
+            
+        # Expected Shortfall (CVaR)
+        sorted_rois = np.sort(all_alerted_rois)
+        cvar95 = np.mean(sorted_rois[:max(1, int(len(sorted_rois) * 0.05))])
+        cvar99 = np.mean(sorted_rois[:max(1, int(len(sorted_rois) * 0.01))])
     else:
         win_rate = 0.0
         avg_win = 0.0
@@ -320,6 +362,10 @@ def run_optimization():
         profit_factor = 1.0
         sharpe = 0.0
         max_dd = 0.0
+        p25_roi = median_roi = p75_roi = p90_roi = p95_roi = p99_roi = 0.0
+        median_win = p75_win = p90_win = 0.0
+        top1_share = top5_share = top10_share = 0.0
+        cvar95 = cvar99 = 0.0
 
     print(f"\nResultados Financieros Finales (Walk-Forward):")
     print(f"  - Numero de Operaciones Emitidas: {num_trades}")
@@ -329,12 +375,18 @@ def run_optimization():
     print(f"  - Expectancy por trade: {expectancy:.2f}%")
     print(f"  - Profit Factor: {profit_factor:.2f}")
     print(f"  - Sharpe Simple: {sharpe:.2f}")
-    print(f"  - Max Drawdown: {max_dd:.2f}%")
+    print(f"  - Synthetic Fixed Risk Drawdown: {max_dd:.2f}%")
+    print(f"  - Robustness Percentiles: P25={p25_roi:.1f}% | Median={median_roi:.1f}% | P75={p75_roi:.1f}% | P90={p90_roi:.1f}% | P95={p95_roi:.1f}% | P99={p99_roi:.1f}%")
+    print(f"  - Winners Percentiles: Median Win={median_win:.1f}% | P75 Win={p75_win:.1f}% | P90 Win={p90_win:.1f}%")
+    print(f"  - Return Concentration Share: Top 1%={top1_share:.1f}% | Top 5%={top5_share:.1f}% | Top 10%={top10_share:.1f}%")
+    print(f"  - Tail Risk (Expected Shortfall): CVaR95={cvar95:.2f}% | CVaR99={cvar99:.2f}%")
 
     # 7. Probability Calibration Curve & Brier Score
     brier = brier_score_loss(all_y_test, all_pred_probs)
+    ece = calculate_ece(all_y_test, all_pred_probs)
     print(f"\nMétricas de Calibración Probabilística:")
     print(f"  - Brier Score: {brier:.4f}")
+    print(f"  - Expected Calibration Error (ECE): {ece:.4f}")
     
     # Generate Calibration Curve Plot
     try:
@@ -541,15 +593,39 @@ def run_optimization():
         psi = np.sum((p1 - p2) * np.log(p1 / p2))
         return psi
 
-    psi_og = calculate_psi(d1["organicGrowth"].values, d2["organicGrowth"].values)
-    psi_mom = calculate_psi(d1["momentumScore"].values, d2["momentumScore"].values)
+    features_to_check = [
+        'momentumScore', 'qualityScore', 'sustainabilityScore', 
+        'retention', 'sellPressure', 'churn', 'organicGrowth', 
+        'devScore', 'smartMoneyCount', 'age_ms', 'liquidity'
+    ]
+    psi_results = {}
+    for f in features_to_check:
+        arr1 = d1[f].values if f in d1 else np.array([])
+        arr2 = d2[f].values if f in d2 else np.array([])
+        if len(arr1) > 0 and len(arr2) > 0:
+            psi_results[f] = calculate_psi(arr1, arr2)
+            
+    # Sort and pick top 5
+    sorted_psi = sorted(psi_results.items(), key=lambda x: x[1], reverse=True)
+    top_5_drift = sorted_psi[:5]
     
-    print(f"  - PSI organicGrowth (1ra mitad vs 2da mitad): {psi_og:.4f}")
-    print(f"  - PSI momentumScore (1ra mitad vs 2da mitad): {psi_mom:.4f}")
-    if psi_og > 0.25 or psi_mom > 0.25:
-        print("  ⚠️ Alerta de deriva (Drift Alert): Se detecta una deriva importante en las variables de mercado. Se recomienda reentrenar.")
+    max_psi = sorted_psi[0][1] if sorted_psi else 0.0
+    if max_psi < 0.20:
+        drift_status = "VERDE (Operación normal)"
+    elif max_psi < 0.30:
+        drift_status = "VERDE-LOG (Registrar deriva)"
+    elif max_psi < 0.50:
+        drift_status = "AMARILLO (Alerta: Advertencia de recalibración)"
+    elif max_psi < 0.70:
+        drift_status = "NARANJA (Reducir tamaño de posición a la mitad)"
     else:
-        print("  ✅ Estabilidad de variables confirmada (Sin Deriva Significativa).")
+        drift_status = "ROJO (Modo sombra únicamente: shadow-only)"
+        
+    print(f"\nAnálisis de Deriva Poblacional (Data Drift):")
+    print(f"  - Máximo PSI detectado: {max_psi:.4f} (Estado: {drift_status})")
+    print(f"  - Top 5 Features con mayor Drift:")
+    for feat, val in top_5_drift:
+        print(f"    * {feat}: {val:.4f}")
 
     # 13. Auto-generate final summary report file
     report_file_path = os.path.join(artifacts_dir, f"report_{experiment_id}.txt")
@@ -577,14 +653,26 @@ def run_optimization():
         rf.write(f"  - Expectancy/trade   : {expectancy:.2f}%\n")
         rf.write(f"  - Profit Factor      : {profit_factor:.2f}\n")
         rf.write(f"  - Sharpe Simple      : {sharpe:.2f}\n")
-        rf.write(f"  - Max Drawdown       : {max_dd:.2f}%\n")
+        rf.write(f"  - Synthetic Fixed Risk DD: {max_dd:.2f}%\n")
+        rf.write(f"  - P25 ROI            : {p25_roi:.1f}%\n")
+        rf.write(f"  - Median ROI         : {median_roi:.1f}%\n")
+        rf.write(f"  - P75 ROI            : {p75_roi:.1f}%\n")
+        rf.write(f"  - P90 ROI            : {p90_roi:.1f}%\n")
+        rf.write(f"  - P95 ROI            : {p95_roi:.1f}%\n")
+        rf.write(f"  - P99 ROI            : {p99_roi:.1f}%\n")
+        rf.write(f"  - Median Win ROI     : {median_win:.1f}%\n")
+        rf.write(f"  - P75 Win ROI        : {p75_win:.1f}%\n")
+        rf.write(f"  - P90 Win ROI        : {p90_win:.1f}%\n")
+        rf.write(f"  - Return Conc. (Top1/5/10): {top1_share:.1f}% / {top5_share:.1f}% / {top10_share:.1f}%\n")
+        rf.write(f"  - Expected Shortfall (CVaR95/99): {cvar95:.2f}% / {cvar99:.2f}%\n")
         rf.write(f"-------------------------------------------------------\n")
         rf.write(f"MÉTRICAS PROBABILÍSTICAS & SIMULACIÓN MC:\n")
         rf.write(f"  - Brier Score        : {brier:.4f}\n")
+        rf.write(f"  - Expected Calib. Error (ECE): {ece:.4f}\n")
         rf.write(f"  - Mediana Max Streak : {median_streak:.0f} consecutivas\n")
         rf.write(f"  - P95 Max Streak     : {p95_streak:.0f} consecutivas\n")
         rf.write(f"  - Bootstrap return CI: [{p5_return:.2f}%, {p95_return:.2f}%]\n")
-        rf.write(f"  - PSI organicGrowth  : {psi_og:.4f}\n")
+        rf.write(f"  - Máximo PSI Features: {max_psi:.4f} ({drift_status})\n")
         rf.write(f"=======================================================\n")
         
     print(f"\nReporte final del experimento escrito con éxito en: {report_file_path}")
@@ -654,7 +742,22 @@ def run_optimization():
         valid_trials = sorted(valid_trials, key=lambda t: t.user_attrs.get("global_expectancy", 0), reverse=True)[:10]
         
     for t in valid_trials:
-        print(f"  - Trial {t.number}: Score={t.value:.2f} | Params={t.params} | Trades={t.user_attrs.get('total_trades')} | Wins={t.user_attrs.get('total_wins')} | Exp={t.user_attrs.get('global_expectancy'):.2f}% | PF={t.user_attrs.get('profit_factor'):.2f} | DD={t.user_attrs.get('max_dd'):.2f}%")
+        trades_val = t.user_attrs.get('total_trades', 0)
+        wins_val = t.user_attrs.get('total_wins', 0)
+        exp_val = t.user_attrs.get('global_expectancy', 0.0)
+        pf_val = t.user_attrs.get('profit_factor', 1.0)
+        dd_val = t.user_attrs.get('max_dd', 0.0)
+        
+        # fallback for None
+        if trades_val is None: trades_val = 0
+        if wins_val is None: wins_val = 0
+        if exp_val is None: exp_val = 0.0
+        if pf_val is None: pf_val = 1.0
+        if dd_val is None: dd_val = 0.0
+        
+        val_score = t.value if t.value is not None else 0.0
+        
+        print(f"  - Trial {t.number}: Score={val_score:.2f} | Params={t.params} | Trades={trades_val} | Wins={wins_val} | Exp={exp_val:.2f}% | PF={pf_val:.2f} | DD={dd_val:.2f}%")
 
 if __name__ == "__main__":
     run_optimization()

@@ -576,6 +576,47 @@ export class AnalyticsCron {
           daysActive = Math.ceil((maxDate - minDate) / (1000 * 60 * 60 * 24));
         }
 
+        // Calculate return percentiles (Robustness Diagnostics)
+        const sortedRois = [...rois].sort((a, b) => a - b);
+        const getPercentile = (arr: number[], p: number) => {
+          if (arr.length === 0) return 0.0;
+          const idx = Math.floor(arr.length * (p / 100.0));
+          return arr[Math.min(arr.length - 1, idx)];
+        };
+        
+        // Global distribution
+        const p25 = getPercentile(sortedRois, 25);
+        const medianRoi = getPercentile(sortedRois, 50);
+        const p75 = getPercentile(sortedRois, 75);
+        const p90 = getPercentile(sortedRois, 90);
+        const p95 = getPercentile(sortedRois, 95);
+        const p99 = getPercentile(sortedRois, 99);
+
+        // Winners distribution (ROI >= 20%)
+        const sortedWinners = [...wins].sort((a, b) => a - b);
+        const medianWin = getPercentile(sortedWinners, 50);
+        const p75Win = getPercentile(sortedWinners, 75);
+        const p90Win = getPercentile(sortedWinners, 90);
+
+        // Profit concentration metrics (top contribution)
+        const positiveRois = rois.filter(r => r > 0).sort((a, b) => b - a); // descending order
+        const sumPos = positiveRois.reduce((sum, val) => sum + val, 0);
+        let top1Share = 0.0, top5Share = 0.0, top10Share = 0.0;
+        if (sumPos > 0) {
+          const top1Count = Math.max(1, Math.floor(positiveRois.length * 0.01));
+          const top5Count = Math.max(1, Math.floor(positiveRois.length * 0.05));
+          const top10Count = Math.max(1, Math.floor(positiveRois.length * 0.10));
+          top1Share = (positiveRois.slice(0, top1Count).reduce((sum, val) => sum + val, 0) / sumPos) * 100.0;
+          top5Share = (positiveRois.slice(0, top5Count).reduce((sum, val) => sum + val, 0) / sumPos) * 100.0;
+          top10Share = (positiveRois.slice(0, top10Count).reduce((sum, val) => sum + val, 0) / sumPos) * 100.0;
+        }
+
+        // Expected Shortfall (CVaR)
+        const worst5Count = Math.max(1, Math.floor(sortedRois.length * 0.05));
+        const worst1Count = Math.max(1, Math.floor(sortedRois.length * 0.01));
+        const cvar95 = sortedRois.length > 0 ? sortedRois.slice(0, worst5Count).reduce((sum, val) => sum + val, 0) / worst5Count : 0.0;
+        const cvar99 = sortedRois.length > 0 ? sortedRois.slice(0, worst1Count).reduce((sum, val) => sum + val, 0) / worst1Count : 0.0;
+
         return {
           trades,
           winRate,
@@ -584,7 +625,22 @@ export class AnalyticsCron {
           maxDd,
           p2_5,
           p97_5,
-          daysActive
+          daysActive,
+          p25,
+          medianRoi,
+          p75,
+          p90,
+          p95,
+          p99,
+          avgWin,
+          medianWin,
+          p75Win,
+          p90Win,
+          top1Share,
+          top5Share,
+          top10Share,
+          cvar95,
+          cvar99
         };
       };
 
@@ -667,7 +723,11 @@ export class AnalyticsCron {
         detail += `- [${passesExpectancy ? 'x' : ' '}] Expectancy > Baseline (${stats.expectancy.toFixed(2)}% > ${baselineStats.expectancy.toFixed(2)}%)\n`;
         detail += `- [${passesPf ? 'x' : ' '}] Profit Factor > 1.3 (${stats.profitFactor.toFixed(2)} > 1.3)\n`;
         detail += `- [${passesCi ? 'x' : ' '}] IC95% EV > 0 (Límite inferior: ${stats.p2_5.toFixed(2)}%)\n`;
-        detail += `- [${passesDd ? 'x' : ' '}] Max Drawdown < Baseline (${stats.maxDd.toFixed(1)}% < ${baselineStats.maxDd.toFixed(1)}%)\n\n`;
+        detail += `- [${passesDd ? 'x' : ' '}] Max Drawdown < Baseline (${stats.maxDd.toFixed(1)}% < ${baselineStats.maxDd.toFixed(1)}%)\n`;
+        detail += `- **Distribución Global ROIs**: P25: **${stats.p25.toFixed(1)}%** | Mediana: **${stats.medianRoi.toFixed(1)}%** | P75: **${stats.p75.toFixed(1)}%** | P90: **${stats.p90.toFixed(1)}%** | P95: **${stats.p95.toFixed(1)}%** | P99: **${stats.p99.toFixed(1)}%**\n`;
+        detail += `- **Distribución de Ganadores**: Avg Win: **${stats.avgWin.toFixed(1)}%** | Mediana Win: **${stats.medianWin.toFixed(1)}%** | P75 Win: **${stats.p75Win.toFixed(1)}%** | P90 Win: **${stats.p90Win.toFixed(1)}%**\n`;
+        detail += `- **Concentración de Retorno**: Top 1% contribuye al **${stats.top1Share.toFixed(1)}%** | Top 5%: **${stats.top5Share.toFixed(1)}%** | Top 10%: **${stats.top10Share.toFixed(1)}%** del beneficio total.\n`;
+        detail += `- **Métricas de Riesgo de Cola**: CVaR95 (Expected Shortfall): **${stats.cvar95.toFixed(2)}%** | CVaR99: **${stats.cvar99.toFixed(2)}%**\n\n`;
         return detail;
       };
 
