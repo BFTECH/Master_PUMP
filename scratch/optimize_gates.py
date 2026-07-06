@@ -16,6 +16,25 @@ from sklearn.isotonic import IsotonicRegression
 # Prevent optuna logs from spamming stdout
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
+# Constantes de configuración de restricciones cuantitativas
+MIN_COVERAGE = 0.10
+MIN_PROFIT_FACTOR = 1.3
+MAX_DRAWDOWN = 35.0
+MIN_WINS = 5
+
+def calculate_portfolio_drawdown(rois):
+    if len(rois) == 0:
+        return 0.0
+    capital = 100.0
+    equity_curve = [capital]
+    for r in rois:
+        capital += r / 100.0
+        equity_curve.append(capital)
+    equity_curve = np.array(equity_curve)
+    peaks = np.maximum.accumulate(equity_curve)
+    drawdowns = (peaks - equity_curve) / peaks * 100.0
+    return min(100.0, np.max(drawdowns))
+
 def run_optimization():
     experiment_id = f"EXP_{datetime.datetime.now().strftime('%Y_%m_%d_%H%M%S')}"
     print(f"=======================================================")
@@ -30,7 +49,8 @@ def run_optimization():
     # 1. Fetch snapshots and traces
     print("Recuperando colecciones...")
     snaps = list(db["featuresnapshots"].find({"roi24h": {"$ne": None}}))
-    traces = list(db["decisiontraces"].find())
+    mints = [s.get("mint") for s in snaps if s.get("mint")]
+    traces = list(db["decisiontraces"].find({"token": {"$in": mints}}))
     
     if len(snaps) == 0:
         print("❌ Error: No se encontraron featuresnapshots con roi24h en MongoDB.")
@@ -91,7 +111,7 @@ def run_optimization():
     X = df[feature_cols]
     y = (df['roi24h'] >= 20.0).astype(int) # Target variable
     
-    artifacts_dir = "/root/.gemini/antigravity-ide/brain/a671c643-cc3b-48db-a011-96a97414975b"
+    artifacts_dir = "/root/.gemini/antigravity-ide/brain/eeb7c81b-5e47-4d69-b203-697f69e598a6"
     os.makedirs(artifacts_dir, exist_ok=True)
 
     # 3. Time Series Walk-Forward validation setup (5 folds)
@@ -119,7 +139,8 @@ def run_optimization():
         min_momentum = trial.suggest_float("min_momentum", 0.15, 0.45)
         min_prob_threshold = trial.suggest_float("min_prob_threshold", 0.10, 0.70)
         
-        fold_scores = []
+        fold_expectancies = []
+        all_alerted_rois = []
         
         for train_end, test_end in folds:
             X_train, X_test = X.iloc[0:train_end], X.iloc[train_end:test_end]
@@ -131,7 +152,7 @@ def run_optimization():
                 
             # Train model
             model = xgb.XGBClassifier(
-                n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42, eval_metric="logloss"
+                n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42, eval_metric="logloss", n_jobs=1
             )
             model.fit(X_train, y_train)
             
@@ -153,70 +174,72 @@ def run_optimization():
             )
             
             alerted_rois = test_roi[matches]
-            total_test = len(df_test)
+            all_alerted_rois.extend(alerted_rois)
             
-            # Evaluate financial metrics
-            if len(alerted_rois) == 0:
-                fold_scores.append(-2.0) # Penalty for no trades
-                continue
+            # Evaluate financial metrics for this fold
+            if len(alerted_rois) > 0:
+                w = alerted_rois[alerted_rois >= 20.0]
+                l = alerted_rois[alerted_rois < 20.0]
+                wr = len(w) / len(alerted_rois)
+                lr = len(l) / len(alerted_rois)
+                aw = np.mean(w) if len(w) > 0 else 0.0
+                al = abs(np.mean(l)) if len(l) > 0 else 0.0
+                expectancy = (wr * aw) - (lr * al)
+                fold_expectancies.append(expectancy)
+            else:
+                fold_expectancies.append(0.0)
                 
-            wins = alerted_rois[alerted_rois >= 20.0]
-            losses = alerted_rois[alerted_rois < 20.0]
-            
-            win_rate = len(wins) / len(alerted_rois)
-            loss_rate = len(losses) / len(alerted_rois)
-            avg_win = np.mean(wins) if len(wins) > 0 else 0.0
-            avg_loss = abs(np.mean(losses)) if len(losses) > 0 else 0.0
-            
-            expectancy = (win_rate * avg_win) - (loss_rate * avg_loss)
-            
-            # Profit Factor
-            sum_losses = sum(losses)
-            profit_factor = sum(wins) / abs(sum_losses) if sum_losses != 0 else (sum(wins) if sum(wins) > 0 else 1.0)
-            profit_factor = min(5.0, profit_factor) # Cap to avoid single outlier dominance
-            
-            # Sharpe Simple
-            std_roi = np.std(alerted_rois)
-            sharpe = np.mean(alerted_rois) / std_roi if std_roi > 0 else 0.0
-            
-            # Max Drawdown
-            cum_ret = np.cumsum(alerted_rois)
-            peaks = np.maximum.accumulate(cum_ret)
-            max_dd = np.max(peaks - cum_ret) if len(cum_ret) > 0 else 0.0
-            
-            # Alert rate penalty
-            alert_rate = len(alerted_rois) / total_test
-            alert_penalty = 0.0
-            if alert_rate < 0.03:
-                alert_penalty = (0.03 - alert_rate) * 30.0
-                
-            # Composite Fold Score
-            fold_score = (
-                0.45 * expectancy + 
-                0.25 * profit_factor + 
-                0.15 * sharpe - 
-                0.10 * max_dd - 
-                0.05 * alert_penalty
-            )
-            fold_scores.append(fold_score)
-            
-        if len(fold_scores) == 0:
-            return -5.0
-            
-        mean_score = np.mean(fold_scores)
-        std_score = np.std(fold_scores)
+        all_alerted_rois = np.array(all_alerted_rois)
+        total_trades = len(all_alerted_rois)
         
-        # Regularization / Complexity Penalty (drift from baseline 180s, 5 SOL, 0.35 mom, 0.40 prob)
-        complexity_penalty = (
-            abs(min_age_seconds - 180) / 180 * 0.05 + 
-            abs(min_liquidity_sol - 5.0) / 5.0 * 0.05 +
-            abs(min_momentum - 0.35) / 0.35 * 0.05 +
-            abs(min_prob_threshold - 0.40) / 0.40 * 0.05
-        )
+        if total_trades == 0:
+            return -50.0
+            
+        # 1. Global Expectancy
+        wins_global = all_alerted_rois[all_alerted_rois >= 20.0]
+        losses_global = all_alerted_rois[all_alerted_rois < 20.0]
+        total_wins = len(wins_global)
         
-        # Penalize fold variance
-        final_objective = mean_score - 0.5 * std_score - complexity_penalty
-        return final_objective
+        global_wr = total_wins / total_trades
+        global_lr = len(losses_global) / total_trades
+        global_aw = np.mean(wins_global) if len(wins_global) > 0 else 0.0
+        global_al = abs(np.mean(losses_global)) if len(losses_global) > 0 else 0.0
+        global_expectancy = (global_wr * global_aw) - (global_lr * global_al)
+        
+        # 2. Temporal Stability (std of expectancies across folds)
+        std_expectancy = np.std(fold_expectancies)
+        stability_penalty = std_expectancy * 0.40
+        
+        # 3. Global Metrics for Constraints
+        coverage = total_trades / total_len
+        max_dd = calculate_portfolio_drawdown(all_alerted_rois)
+        sum_wins = sum(wins_global)
+        sum_losses = sum(losses_global)
+        profit_factor = sum_wins / abs(sum_losses) if sum_losses != 0 else (sum_wins if sum_wins > 0 else 1.0)
+        
+        # 4. Quadratic Soft Penalties for Constraints
+        penalty = 0.0
+        if coverage < MIN_COVERAGE:
+            penalty += ((MIN_COVERAGE - coverage) / MIN_COVERAGE) ** 2 * 50.0
+        if total_wins < MIN_WINS:
+            penalty += ((MIN_WINS - total_wins) / MIN_WINS) ** 2 * 25.0
+        if max_dd > MAX_DRAWDOWN:
+            penalty += ((max_dd - MAX_DRAWDOWN) / MAX_DRAWDOWN) ** 2 * 50.0
+        if profit_factor < MIN_PROFIT_FACTOR:
+            penalty += ((MIN_PROFIT_FACTOR - profit_factor) / MIN_PROFIT_FACTOR) ** 2 * 30.0
+            
+        final_score = global_expectancy - stability_penalty - penalty
+        
+        # Log trial attributes for diagnostics
+        trial.set_user_attr("coverage", coverage)
+        trial.set_user_attr("total_trades", total_trades)
+        trial.set_user_attr("total_wins", total_wins)
+        trial.set_user_attr("global_expectancy", global_expectancy)
+        trial.set_user_attr("profit_factor", profit_factor)
+        trial.set_user_attr("max_dd", max_dd)
+        trial.set_user_attr("stability_std", std_expectancy)
+        
+        return final_score
 
     study = optuna.create_study(direction="maximize")
     study.optimize(objective, n_trials=300)
@@ -246,7 +269,7 @@ def run_optimization():
             continue
             
         model = xgb.XGBClassifier(
-            n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42, eval_metric="logloss"
+            n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42, eval_metric="logloss", n_jobs=1
         )
         model.fit(X_train, y_train)
         probs = model.predict_proba(X_test)[:, 1]
@@ -288,9 +311,7 @@ def run_optimization():
         std_val = np.std(all_alerted_rois)
         sharpe = np.mean(all_alerted_rois) / std_val if std_val > 0 else 0.0
         
-        cum_ret = np.cumsum(all_alerted_rois)
-        peaks = np.maximum.accumulate(cum_ret)
-        max_dd = np.max(peaks - cum_ret) if len(cum_ret) > 0 else 0.0
+        max_dd = calculate_portfolio_drawdown(all_alerted_rois)
     else:
         win_rate = 0.0
         avg_win = 0.0
@@ -354,7 +375,7 @@ def run_optimization():
     # 9. SHAP Dependence Plot & SHAP Interactions
     print("\nGenerando explicabilidad SHAP...")
     try:
-        final_model = xgb.XGBClassifier(n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42)
+        final_model = xgb.XGBClassifier(n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42, n_jobs=1)
         final_model.fit(X, y)
         explainer = shap.TreeExplainer(final_model)
         shap_values = explainer.shap_values(X)
@@ -567,6 +588,73 @@ def run_optimization():
         rf.write(f"=======================================================\n")
         
     print(f"\nReporte final del experimento escrito con éxito en: {report_file_path}")
+
+    # 14. Pareto Frontier Calculation and Plotting
+    completed_trials = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+    
+    # Extraer métricas para análisis de Pareto
+    trial_data = []
+    for t in completed_trials:
+        trial_data.append({
+            "number": t.number,
+            "expectancy": t.user_attrs.get("global_expectancy", 0.0),
+            "drawdown": t.user_attrs.get("max_dd", 100.0),
+            "coverage": t.user_attrs.get("coverage", 0.0),
+            "trades": t.user_attrs.get("total_trades", 0),
+            "wins": t.user_attrs.get("total_wins", 0),
+            "pf": t.user_attrs.get("profit_factor", 1.0),
+            "params": t.params
+        })
+    df_trials = pd.DataFrame(trial_data)
+    
+    if len(df_trials) > 0:
+        # Identificar soluciones no dominadas (Pareto-eficientes)
+        # Queremos Maximizar Expectancy y Cobertura, y Minimizar Drawdown.
+        costs = df_trials[["expectancy", "coverage"]].copy()
+        costs["negative_dd"] = -df_trials["drawdown"]
+        
+        is_efficient = np.ones(len(df_trials), dtype=bool)
+        for i, row in enumerate(costs.values):
+            if is_efficient[i]:
+                is_efficient[is_efficient] = np.any(costs.values[is_efficient] >= row, axis=1)
+                is_efficient[i] = True
+        df_trials["pareto_efficient"] = is_efficient
+        
+        # Guardar gráfico de dispersión
+        try:
+            plt.figure(figsize=(10, 6))
+            sc = plt.scatter(df_trials["drawdown"], df_trials["expectancy"], c=df_trials["coverage"]*100, cmap='viridis', alpha=0.6, label='Todos los Trials')
+            efficient_pts = df_trials[df_trials["pareto_efficient"]]
+            plt.scatter(efficient_pts["drawdown"], efficient_pts["expectancy"], color='red', edgecolor='black', s=80, marker='*', label='Frontera de Pareto')
+            plt.colorbar(sc, label='Cobertura (%)')
+            plt.title('Frontera Eficiente de Pareto: Expectancy vs Max Drawdown')
+            plt.xlabel('Max Drawdown (%)')
+            plt.ylabel('Expectancy por Trade (%)')
+            plt.legend()
+            plt.tight_layout()
+            plt.savefig(os.path.join(artifacts_dir, "pareto_frontier.png"))
+            plt.close()
+            print("Gráfico de la frontera eficiente de Pareto guardado con éxito.")
+        except Exception as e:
+            print(f"Error generando gráfico de Pareto: {e}")
+            
+        print("\nSoluciones Eficientes (Frontera de Pareto):")
+        efficient_pts = df_trials[df_trials["pareto_efficient"]]
+        for _, t in efficient_pts.sort_values(by="expectancy", ascending=False).iterrows():
+            print(f"  - Trial {int(t['number'])}: Exp={t['expectancy']:.2f}% | DD={t['drawdown']:.2f}% | Cobertura={t['coverage']*100:.1f}% | Trades={int(t['trades'])} | PF={t['pf']:.2f} | Params={t['params']}")
+
+    # 15. Detalle de los mejores 10 trials ordenados por Expectancy
+    print("\nDetalle de los mejores 10 trials ordenados por Expectancy:")
+    valid_trials = [t for t in completed_trials if t.user_attrs.get("coverage", 0) >= MIN_COVERAGE and t.user_attrs.get("max_dd", 100) <= MAX_DRAWDOWN and t.user_attrs.get("profit_factor", 0) >= MIN_PROFIT_FACTOR]
+    
+    if not valid_trials:
+        print("Ningún trial cumplió con todas las restricciones estrictas. Mostrando mejores por score de optimización:")
+        valid_trials = sorted(completed_trials, key=lambda t: t.value, reverse=True)[:10]
+    else:
+        valid_trials = sorted(valid_trials, key=lambda t: t.user_attrs.get("global_expectancy", 0), reverse=True)[:10]
+        
+    for t in valid_trials:
+        print(f"  - Trial {t.number}: Score={t.value:.2f} | Params={t.params} | Trades={t.user_attrs.get('total_trades')} | Wins={t.user_attrs.get('total_wins')} | Exp={t.user_attrs.get('global_expectancy'):.2f}% | PF={t.user_attrs.get('profit_factor'):.2f} | DD={t.user_attrs.get('max_dd'):.2f}%")
 
 if __name__ == "__main__":
     run_optimization()

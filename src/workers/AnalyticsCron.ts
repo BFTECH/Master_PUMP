@@ -528,20 +528,22 @@ export class AnalyticsCron {
           profitFactor = sumWins;
         }
 
-        // Max Drawdown calculation
-        let cumSum = 0;
-        const cumRet: number[] = [];
+        // Max Drawdown calculation (Portfolio Equity Curve Simulation)
+        // Start with 100 units of capital, allocate 1 unit of capital per trade.
+        let capital = 100.0;
+        const equityCurve: number[] = [capital];
         for (const r of rois) {
-          cumSum += r;
-          cumRet.push(cumSum);
+          capital += (r / 100.0); // r is in percent (e.g. -100% is -1.0 units)
+          equityCurve.push(capital);
         }
-        let maxPeak = -999999;
-        let maxDd = 0;
-        for (const r of cumRet) {
-          if (r > maxPeak) maxPeak = r;
-          const dd = maxPeak - r;
-          if (dd > maxDd) maxDd = dd;
+        let maxPeak = 100.0;
+        let maxDdPercent = 0.0;
+        for (const cap of equityCurve) {
+          if (cap > maxPeak) maxPeak = cap;
+          const ddPercent = ((maxPeak - cap) / maxPeak) * 100.0;
+          if (ddPercent > maxDdPercent) maxDdPercent = ddPercent;
         }
+        const maxDd = Math.min(100.0, Math.max(0.0, maxDdPercent));
 
         // Bootstrap EV calculation (1000 trials)
         const bootstrapEvs: number[] = [];
@@ -671,6 +673,9 @@ export class AnalyticsCron {
 
       md += formatDetail('C1', 'Sombra C1 (Candidato Clásico)', statsMap.get('C1'));
       md += formatDetail('C2', 'Sombra C2 (Candidato Orgánico)', statsMap.get('C2'));
+
+      md += `> [!NOTE]\n`;
+      md += `> **Metodología de Drawdown**: El Max Drawdown se calcula sobre una cartera sintética con riesgo fijo de 1 unidad por operación. No representa el drawdown real de una estrategia con capital variable ni reinversión compuesta.\n\n`;
 
       // Write to reports directory
       const reportsDir = path.join(__dirname, '../../reports');
