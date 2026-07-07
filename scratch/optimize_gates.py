@@ -99,6 +99,22 @@ def run_optimization():
             "organicGrowth": features.get("organicGrowth", 0),
             "devScore": features.get("devScore", 0),
             "smartMoneyCount": features.get("smartMoneyCount", 0),
+            # Momentum V2 features
+            "velocity_30s_pct": features.get("velocity_30s_pct", 0.5),
+            "velocity_50swaps_pct": features.get("velocity_50swaps_pct", 0.5),
+            "acceleration_30s_pct": features.get("acceleration_30s_pct", 0.5),
+            "sell_acceleration_30s": features.get("sell_acceleration_30s", 0.0),
+            "ewma_10": features.get("ewma_10", 0.0),
+            "ewma_30": features.get("ewma_30", 0.0),
+            "ewma_60": features.get("ewma_60", 0.0),
+            "ewma_120": features.get("ewma_120", 0.0),
+            "shannon_entropy": features.get("shannon_entropy", 0.0),
+            "hhi_holdings": features.get("hhi_holdings", 0.0),
+            "ofi_30s_pct": features.get("ofi_30s_pct", 0.5),
+            "ofi_100swaps_pct": features.get("ofi_100swaps_pct", 0.5),
+            "avg_holder_bayesian_score": features.get("avg_holder_bayesian_score", 0.0),
+            "median_holder_survival_days": features.get("median_holder_survival_days", 0.0),
+            "smart_money_ratio": features.get("smart_money_ratio", 0.0),
         }
         data.append(row)
 
@@ -115,7 +131,11 @@ def run_optimization():
     feature_cols = [
         'momentumScore', 'qualityScore', 'sustainabilityScore', 
         'retention', 'sellPressure', 'churn', 
-        'organicGrowth', 'devScore', 'smartMoneyCount'
+        'organicGrowth', 'devScore', 'smartMoneyCount',
+        'velocity_30s_pct', 'velocity_50swaps_pct', 'acceleration_30s_pct',
+        'sell_acceleration_30s', 'ewma_10', 'ewma_30', 'ewma_60', 'ewma_120',
+        'shannon_entropy', 'hhi_holdings', 'ofi_30s_pct', 'ofi_100swaps_pct',
+        'avg_holder_bayesian_score', 'median_holder_survival_days', 'smart_money_ratio'
     ]
     
     # Clean features
@@ -125,7 +145,7 @@ def run_optimization():
     X = df[feature_cols]
     y = (df['roi24h'] >= 20.0).astype(int) # Target variable
     
-    artifacts_dir = "/root/.gemini/antigravity-ide/brain/eeb7c81b-5e47-4d69-b203-697f69e598a6"
+    artifacts_dir = "/root/.gemini/antigravity-ide/brain/d88c6b2e-cde9-4bdd-8815-71b34771758d"
     os.makedirs(artifacts_dir, exist_ok=True)
 
     # 3. Time Series Walk-Forward validation setup (5 folds)
@@ -256,7 +276,7 @@ def run_optimization():
         return final_score
 
     study = optuna.create_study(direction="maximize")
-    study.optimize(objective, n_trials=300)
+    study.optimize(objective, n_trials=100)
     
     best_params = study.best_params
     print(f"Optimizacion completada. Mejor combinacion de parametros:")
@@ -593,11 +613,7 @@ def run_optimization():
         psi = np.sum((p1 - p2) * np.log(p1 / p2))
         return psi
 
-    features_to_check = [
-        'momentumScore', 'qualityScore', 'sustainabilityScore', 
-        'retention', 'sellPressure', 'churn', 'organicGrowth', 
-        'devScore', 'smartMoneyCount', 'age_ms', 'liquidity'
-    ]
+    features_to_check = feature_cols + ['age_ms', 'liquidity']
     psi_results = {}
     for f in features_to_check:
         arr1 = d1[f].values if f in d1 else np.array([])

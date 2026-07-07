@@ -1132,6 +1132,9 @@ export class AlphaScoreEngine {
 
               try {
                 const FeatureSnapshot = require('../../models/FeatureSnapshot').default;
+                const { MomentumV2Engine } = require('./MomentumV2Engine');
+                const v2Features = await MomentumV2Engine.calculate(token, trades, new Date());
+
                 const featureSnap = new FeatureSnapshot({
                   mint,
                   alertId: alertDoc._id,
@@ -1149,11 +1152,13 @@ export class AlphaScoreEngine {
                     devScore,
                     smartMoneyCount,
                     devTrustScore,
-                    clusterTrustScore: walletQualityDelta
+                    clusterTrustScore: walletQualityDelta,
+                    // Momentum V2 features
+                    ...v2Features
                   }
                 });
                 await featureSnap.save();
-                logger.info(`[ALPHA_SCORE_ENGINE] Feature snapshot persisted for alert ${alertDoc._id}`);
+                logger.info(`[ALPHA_SCORE_ENGINE] Feature snapshot persisted for alert ${alertDoc._id} (including Momentum V2 features)`);
               } catch (snapErr: any) {
                 logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
               }

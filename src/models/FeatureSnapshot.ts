@@ -21,6 +21,22 @@ export interface IFeatureSnapshot extends Document {
     smartMoneyCount: number;
     devTrustScore: number;
     clusterTrustScore: number;
+    // Momentum V2 embedding features
+    velocity_30s_pct?: number;
+    velocity_50swaps_pct?: number;
+    acceleration_30s_pct?: number;
+    sell_acceleration_30s?: number;
+    ewma_10?: number;
+    ewma_30?: number;
+    ewma_60?: number;
+    ewma_120?: number;
+    shannon_entropy?: number;
+    hhi_holdings?: number;
+    ofi_30s_pct?: number;
+    ofi_100swaps_pct?: number;
+    avg_holder_bayesian_score?: number;
+    median_holder_survival_days?: number;
+    smart_money_ratio?: number;
   };
 }
 
@@ -44,7 +60,23 @@ const FeatureSnapshotSchema = new Schema<IFeatureSnapshot>({
     devScore: { type: Number, required: true },
     smartMoneyCount: { type: Number, required: true },
     devTrustScore: { type: Number, default: 0 },
-    clusterTrustScore: { type: Number, default: 0 }
+    clusterTrustScore: { type: Number, default: 0 },
+    // Momentum V2 embedding schema definitions (optional)
+    velocity_30s_pct: { type: Number },
+    velocity_50swaps_pct: { type: Number },
+    acceleration_30s_pct: { type: Number },
+    sell_acceleration_30s: { type: Number },
+    ewma_10: { type: Number },
+    ewma_30: { type: Number },
+    ewma_60: { type: Number },
+    ewma_120: { type: Number },
+    shannon_entropy: { type: Number },
+    hhi_holdings: { type: Number },
+    ofi_30s_pct: { type: Number },
+    ofi_100swaps_pct: { type: Number },
+    avg_holder_bayesian_score: { type: Number },
+    median_holder_survival_days: { type: Number },
+    smart_money_ratio: { type: Number }
   }
 });
 
