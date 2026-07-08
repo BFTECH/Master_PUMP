@@ -337,6 +337,65 @@ def run_optimization():
 
     prediction_psi = calculate_psi(probs_holdout_prior, probs_holdout)
 
+    # Calculate Accepted Trade PSI (Opportunity Drift)
+    matches_prior = (
+        (holdout_ages >= best_age) & 
+        (holdout_liq >= best_liq) & 
+        (holdout_mom >= best_mom) & 
+        (probs_holdout_prior >= best_prob)
+    )
+    prior_accepted_probs = probs_holdout_prior[matches_prior]
+    current_accepted_probs = probs_holdout[holdout_matches]
+    if len(prior_accepted_probs) > 2 and len(current_accepted_probs) > 2:
+        accepted_trade_psi = calculate_psi(prior_accepted_probs, current_accepted_probs)
+    else:
+        accepted_trade_psi = 0.0
+
+    # Estimate EV Decay and Model Half-Life
+    h_chunk_size = len(df_holdout) // 4
+    block_evs = []
+    block_days = []
+    half_life_val = "Stable (No decay)"
+    try:
+        holdout_times = pd.to_datetime(df_holdout["timestamp"])
+        start_time = holdout_times.iloc[0]
+        
+        for idx_b in range(4):
+            b_start = idx_b * h_chunk_size
+            b_end = (idx_b + 1) * h_chunk_size if idx_b < 3 else len(df_holdout)
+            
+            b_df = df_holdout.iloc[b_start:b_end]
+            b_probs = probs_holdout[b_start:b_end]
+            b_ages = b_df["age_ms"] / 1000.0
+            b_liq = b_df["liquidity"]
+            b_mom = b_df["momentumScore"]
+            b_roi = b_df["net_roi"].values
+            
+            b_matches = (
+                (b_ages >= best_age) & 
+                (b_liq >= best_liq) & 
+                (b_mom >= best_mom) & 
+                (b_probs >= best_prob)
+            )
+            
+            b_rois = b_roi[b_matches]
+            b_ev = np.mean(b_rois) if len(b_rois) > 0 else 0.0
+            block_evs.append(b_ev)
+            
+            b_mean_time = holdout_times.iloc[b_start:b_end].mean()
+            days_offset = (b_mean_time - start_time).total_seconds() / 86400.0
+            block_days.append(days_offset)
+            
+        if len(block_evs) >= 2:
+            m_slope, c_intercept = np.polyfit(block_days, block_evs, 1)
+            if m_slope < 0:
+                cross_zero_day = -c_intercept / m_slope
+                half_life_val = f"{cross_zero_day:.2f} days"
+            else:
+                half_life_val = "Stable / Increasing EV"
+    except Exception as e:
+        print(f"Error computing Half-Life: {e}")
+
     # Entropy of predicted probabilities (10 bins)
     counts, _ = np.histogram(probs_holdout, bins=np.linspace(0, 1, 11))
     p = counts / len(probs_holdout)
@@ -354,6 +413,8 @@ def run_optimization():
     print(f"  - ECE Holdout        : {holdout_ece:.4f}")
     print(f"  - Brier Holdout      : {holdout_brier:.4f}")
     print(f"  - Prediction PSI     : {prediction_psi:.4f}")
+    print(f"  - Accepted Trade PSI : {accepted_trade_psi:.4f}")
+    print(f"  - Model Half-Life    : {half_life_val}")
     print(f"  - Preds Entropy      : {pred_entropy:.4f}")
     
     # Automated Rejection Criteria
@@ -740,6 +801,8 @@ def run_optimization():
         rf.write(f"  - Model Stability Index (MSI): {msi_pct:.2f}% (Brier={holdout_brier:.4f}, ECE={holdout_ece:.4f}, Max PSI={max_psi:.4f})\n")
         rf.write(f"  - SHAP Rank Correlation (Spearman): {spearman_corr:.4f}\n")
         rf.write(f"  - Prediction PSI (prob output drift): {prediction_psi:.4f}\n")
+        rf.write(f"  - Accepted Trade PSI (opportunity drift): {accepted_trade_psi:.4f}\n")
+        rf.write(f"  - Model Half-Life (EV decay horizon)  : {half_life_val}\n")
         rf.write(f"  - Probabilities Entropy (10 bins)   : {pred_entropy:.4f}\n")
         rf.write(f"  - DECISIÓN DE PROMOVER MODELO : {decision_status}\n")
         if rejected:
