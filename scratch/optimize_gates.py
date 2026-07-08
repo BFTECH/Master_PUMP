@@ -53,12 +53,31 @@ def run_optimization():
     print(f"          INICIANDO EXPERIMENTO ROBUSTO: {experiment_id}        ")
     print("=======================================================")
     
+    feature_cols = [
+        'momentumScore', 'qualityScore', 'sustainabilityScore', 
+        'retention', 'sellPressure', 'churn', 
+        'organicGrowth', 'devScore', 'smartMoneyCount',
+        'velocity_30s_pct', 'velocity_50swaps_pct', 'acceleration_30s_pct',
+        'sell_acceleration_30s', 'ewma_10', 'ewma_30', 'ewma_60', 'ewma_120',
+        'shannon_entropy', 'hhi_holdings', 'ofi_30s_pct', 'ofi_100swaps_pct',
+        'avg_holder_bayesian_score', 'median_holder_survival_days', 'smart_money_ratio'
+    ]
+
     print("Conectando a MongoDB...")
     client = pymongo.MongoClient("mongodb://127.0.0.1:27017/")
     db = client["master_pump"]
     
-    print("Recuperando colecciones...")
-    snapshots_cursor = db.featuresnapshots.find({})
+    print("Recuperando colecciones con proyección de memoria eficiente...")
+    # Restrict projection to save RAM
+    snap_projection = {
+        "_id": 0,
+        "mint": 1,
+        "timestamp": 1
+    }
+    for col in feature_cols:
+        snap_projection[f"features.{col}"] = 1
+
+    snapshots_cursor = db.featuresnapshots.find({}, snap_projection)
     traces_cursor = db.decisiontraces.find(
         {"needsRoiResolution": False}, 
         {"_id": 0, "token": 1, "roi24h": 1, "tokenAgeAtDecisionMs": 1, "liquidityAtDecision": 1}
@@ -108,16 +127,6 @@ def run_optimization():
     df["slippage"] = np.minimum(slippage * 100.0, 100.0)
     df["net_roi"] = df["roi24h"] - df["slippage"] - 1.0 # 1.0% Fixed commission (gas/tips/fees)
     
-    feature_cols = [
-        'momentumScore', 'qualityScore', 'sustainabilityScore', 
-        'retention', 'sellPressure', 'churn', 
-        'organicGrowth', 'devScore', 'smartMoneyCount',
-        'velocity_30s_pct', 'velocity_50swaps_pct', 'acceleration_30s_pct',
-        'sell_acceleration_30s', 'ewma_10', 'ewma_30', 'ewma_60', 'ewma_120',
-        'shannon_entropy', 'hhi_holdings', 'ofi_30s_pct', 'ofi_100swaps_pct',
-        'avg_holder_bayesian_score', 'median_holder_survival_days', 'smart_money_ratio'
-    ]
-    
     # Clean features
     for col in feature_cols:
         df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0.0)
@@ -125,7 +134,7 @@ def run_optimization():
     X = df[feature_cols]
     y = (df['net_roi'] >= 20.0).astype(int) # Win defined on NET ROI
     
-    artifacts_dir = "/root/.gemini/antigravity-ide/brain/d88c6b2e-cde9-4bdd-8815-71b34771758d"
+    artifacts_dir = "/root/.gemini/antigravity-ide/brain/aeebbd9d-2492-49dd-b923-7c2153b74de7"
     os.makedirs(artifacts_dir, exist_ok=True)
 
     # 2. Split Data: Train (60%) / Validation (20%) / Holdout (20%)
@@ -143,7 +152,7 @@ def run_optimization():
     
     print(f"Data Split: Train={len(df_train)} | Val={len(df_val)} | Holdout={len(df_holdout)}")
     
-    # Train model once on Train Set
+    # Train current model
     model = xgb.XGBClassifier(
         n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42, eval_metric="logloss", n_jobs=1
     )
@@ -152,6 +161,18 @@ def run_optimization():
     # Predict probabilities for Validation and Holdout Sets
     probs_val = model.predict_proba(X_val)[:, 1]
     probs_holdout = model.predict_proba(X_holdout)[:, 1]
+
+    # Calculate validation and holdout Brier Score
+    val_brier = brier_score_loss(y_val, probs_val)
+    holdout_brier = brier_score_loss(y_holdout, probs_holdout)
+
+    # Train a prior model (on first 799 training samples) to compute previous SHAP ranks
+    prior_train_size = min(799, len(X_train))
+    prior_model = xgb.XGBClassifier(
+        n_estimators=50, max_depth=3, learning_rate=0.08, random_state=42, eval_metric="logloss", n_jobs=1
+    )
+    prior_model.fit(X_train.iloc[0:prior_train_size], y_train.iloc[0:prior_train_size])
+    probs_holdout_prior = prior_model.predict_proba(X_holdout)[:, 1]
 
     # 3. Optuna Study on Validation Set
     print("\nIniciando optimización de Optuna...")
@@ -184,7 +205,6 @@ def run_optimization():
         std_roi = np.std(alerted_rois)
         
         # Calculate Lower Bound of 95% Confidence Interval
-        # SE = std / sqrt(N)
         se = std_roi / np.sqrt(num_trades) if num_trades > 1 else std_roi
         score = mean_roi - 1.96 * se
         
@@ -215,8 +235,34 @@ def run_optimization():
         
         return final_score
 
+    class EarlyStoppingCallback:
+        def __init__(self, patience=50, min_delta=1e-4):
+            self.patience = patience
+            self.min_delta = min_delta
+            self.best_value = None
+            self.no_improve_trials = 0
+
+        def __call__(self, study, trial):
+            if study.best_value is None:
+                return
+            if self.best_value is None:
+                self.best_value = study.best_value
+                return
+            
+            if study.best_value > self.best_value + self.min_delta:
+                self.best_value = study.best_value
+                self.no_improve_trials = 0
+            else:
+                self.no_improve_trials += 1
+                if self.no_improve_trials >= self.patience:
+                    study.stop()
+
+    n_trials = 300
+    patience = max(30, int(0.15 * n_trials))
+    early_stopping = EarlyStoppingCallback(patience=patience)
+
     study = optuna.create_study(direction="maximize")
-    study.optimize(objective, n_trials=100)
+    study.optimize(objective, n_trials=n_trials, callbacks=[early_stopping])
     
     best_params = study.best_params
     print(f"Optimizacion completada. Mejor combinacion de parametros:")
@@ -274,6 +320,29 @@ def run_optimization():
     holdout_dd = calculate_portfolio_drawdown(holdout_alerted_rois)
     holdout_ece = calculate_ece(y_holdout, probs_holdout)
     
+    # Calculate Prediction PSI
+    def calculate_psi(arr1, arr2, num_bins=10):
+        percentiles = np.linspace(0, 100, num_bins + 1)
+        bins = np.percentile(np.concatenate([arr1, arr2]), percentiles)
+        bins = np.unique(bins)
+        if len(bins) < 2:
+            return 0.0
+        cnt1, _ = np.histogram(arr1, bins=bins)
+        cnt2, _ = np.histogram(arr2, bins=bins)
+        p1 = cnt1 / len(arr1)
+        p2 = cnt2 / len(arr2)
+        p1 = np.where(p1 == 0, 0.0001, p1)
+        p2 = np.where(p2 == 0, 0.0001, p2)
+        return np.sum((p1 - p2) * np.log(p1 / p2))
+
+    prediction_psi = calculate_psi(probs_holdout_prior, probs_holdout)
+
+    # Entropy of predicted probabilities (10 bins)
+    counts, _ = np.histogram(probs_holdout, bins=np.linspace(0, 1, 11))
+    p = counts / len(probs_holdout)
+    p = p[p > 0]
+    pred_entropy = -np.sum(p * np.log2(p))
+    
     print("\n=======================================================")
     print("                EVALUACIÓN EN HOLDOUT (OUT-OF-SAMPLE)   ")
     print("=======================================================")
@@ -283,6 +352,9 @@ def run_optimization():
     print(f"  - Profit Factor      : {holdout_pf:.2f}")
     print(f"  - Drawdown Holdout   : {holdout_dd:.2f}%")
     print(f"  - ECE Holdout        : {holdout_ece:.4f}")
+    print(f"  - Brier Holdout      : {holdout_brier:.4f}")
+    print(f"  - Prediction PSI     : {prediction_psi:.4f}")
+    print(f"  - Preds Entropy      : {pred_entropy:.4f}")
     
     # Automated Rejection Criteria
     rejected = False
@@ -342,7 +414,7 @@ def run_optimization():
         capital_runs = []
         print("Muestras insuficientes para simulación Monte Carlo.")
 
-    # 7. Charting: Equity Curve & Moonshot Recall Curve
+    # 7. Charting
     # A. Equity Curve Plot
     try:
         plt.figure(figsize=(10, 6))
@@ -360,13 +432,12 @@ def run_optimization():
         plt.legend()
         plt.tight_layout()
         plt.savefig(os.path.join(artifacts_dir, "equity_curve.png"))
-        plt.close()
+        plt.close('all')
         print("Equity Curve guardada en los artefactos.")
     except Exception as e:
         print(f"Error graficando Equity Curve: {e}")
 
     # B. Moonshot Recall Curve Plot
-    # Sweep min_prob_threshold from 0.05 to 0.95
     try:
         prob_steps = np.linspace(0.05, 0.95, 30)
         recalls = []
@@ -421,7 +492,7 @@ def run_optimization():
         
         plt.tight_layout()
         plt.savefig(os.path.join(artifacts_dir, "moonshot_recall.png"))
-        plt.close()
+        plt.close('all')
         print("Curva de Moonshot Recall guardada en los artefactos.")
     except Exception as e:
         print(f"Error generando curva Moonshot: {e}")
@@ -438,7 +509,7 @@ def run_optimization():
         plt.legend()
         plt.tight_layout()
         plt.savefig(os.path.join(artifacts_dir, "calibration_curve.png"))
-        plt.close()
+        plt.close('all')
     except Exception as e:
         pass
 
@@ -454,11 +525,70 @@ def run_optimization():
         plt.legend()
         plt.tight_layout()
         plt.savefig(os.path.join(artifacts_dir, "precision_recall_curve.png"))
-        plt.close()
+        plt.close('all')
     except Exception as e:
         pass
 
-    # 8. SHAP
+    # E. Pareto Frontier (Coverage vs Expectancy)
+    try:
+        trial_points = []
+        for t in study.trials:
+            if t.state == optuna.trial.TrialState.COMPLETE:
+                cov = t.user_attrs.get("coverage", 0.0) * 100.0
+                exp = t.user_attrs.get("global_expectancy", 0.0)
+                trial_points.append((cov, exp))
+        
+        trial_points = np.array(trial_points)
+        if len(trial_points) > 0:
+            pareto_front = []
+            for i in range(len(trial_points)):
+                c_i, e_i = trial_points[i]
+                dominated = False
+                for j in range(len(trial_points)):
+                    c_j, e_j = trial_points[j]
+                    if (c_j > c_i and e_j >= e_i) or (c_j >= c_i and e_j > e_i):
+                        dominated = True
+                        break
+                if not dominated:
+                    pareto_front.append(trial_points[i])
+            
+            pareto_front = sorted(pareto_front, key=lambda x: x[0])
+            pareto_front = np.array(pareto_front)
+            
+            plt.figure(figsize=(10, 6))
+            plt.scatter(trial_points[:, 0], trial_points[:, 1], color='lightgray', alpha=0.7, label='Trials (Todos)')
+            plt.plot(pareto_front[:, 0], pareto_front[:, 1], color='red', marker='o', linewidth=2.5, label='Frontera de Pareto')
+            plt.title('Frontera de Pareto: Cobertura vs Expectativa de Retorno')
+            plt.xlabel('Cobertura del Set de Validación (%)')
+            plt.ylabel('Expectancy por Trade (%)')
+            plt.legend()
+            plt.grid(True, linestyle='--', alpha=0.5)
+            plt.tight_layout()
+            plt.savefig(os.path.join(artifacts_dir, "pareto_frontier.png"))
+            plt.close('all')
+            print("Gráfico de Frontera de Pareto guardado.")
+    except Exception as e:
+        print(f"Error generando Pareto Frontier: {e}")
+
+    # F. Probability Distribution Plot
+    try:
+        plt.figure(figsize=(10, 6))
+        plt.hist(probs_holdout, bins=15, edgecolor='black', color='skyblue', alpha=0.8, density=True)
+        plt.axvline(best_prob, color='red', linestyle='--', linewidth=2.5, label=f'Threshold Óptimo ({best_prob:.2f})')
+        plt.title(f'Distribución de Probabilidad Predicha (Holdout) - Entropía: {pred_entropy:.4f}')
+        plt.xlabel('Probabilidad Predicha')
+        plt.ylabel('Densidad')
+        plt.legend()
+        plt.grid(True, linestyle='--', alpha=0.5)
+        plt.tight_layout()
+        plt.savefig(os.path.join(artifacts_dir, "probability_distribution.png"))
+        plt.close('all')
+        print("Gráfico de distribución de probabilidad guardado.")
+    except Exception as e:
+        print(f"Error generando distribución de probabilidad: {e}")
+
+    # 8. SHAP Rank Stability (Spearman Rank Correlation)
+    spearman_corr = 0.0
     try:
         explainer = shap.TreeExplainer(model)
         shap_values = explainer.shap_values(X_holdout)
@@ -468,38 +598,49 @@ def run_optimization():
         plt.title("SHAP Dependence (Holdout): organicGrowth")
         plt.tight_layout()
         plt.savefig(os.path.join(artifacts_dir, "shap_dependence_plot.png"))
-        plt.close()
+        plt.close('all')
         
         plt.figure(figsize=(10, 6))
         shap.summary_plot(shap_values, X_holdout, show=False)
         plt.title("SHAP Summary Plot (Holdout)")
         plt.tight_layout()
         plt.savefig(os.path.join(artifacts_dir, "shap_summary_plot.png"))
-        plt.close()
+        plt.close('all')
+
+        # SHAP Spearman Rank
+        prior_explainer = shap.TreeExplainer(prior_model)
+        prior_shap_val = prior_explainer.shap_values(X_holdout)
+        
+        prior_imp = np.abs(prior_shap_val).mean(axis=0)
+        current_imp = np.abs(shap_values).mean(axis=0)
+        
+        prior_ranks = pd.Series(prior_imp, index=feature_cols).rank(ascending=False)
+        current_ranks = pd.Series(current_imp, index=feature_cols).rank(ascending=False)
+        
+        df_ranks = pd.DataFrame({'prior': prior_ranks, 'current': current_ranks})
+        spearman_corr = df_ranks['prior'].corr(df_ranks['current'], method='spearman')
+        print(f"SHAP Rank Stability (Spearman Correlation): {spearman_corr:.4f}")
     except Exception as e:
-        pass
+        print(f"Error en SHAP o Spearman Correlation: {e}")
 
     # 9. Drift Analysis (PSI)
-    half = len(df) // 2
-    d1 = df.iloc[0:half]
-    d2 = df.iloc[half:]
-    
-    def calculate_psi(arr1, arr2, num_bins=10):
-        percentiles = np.linspace(0, 100, num_bins + 1)
-        bins = np.percentile(np.concatenate([arr1, arr2]), percentiles)
-        bins = np.unique(bins)
-        if len(bins) < 2:
-            return 0.0
-        cnt1, _ = np.histogram(arr1, bins=bins)
-        cnt2, _ = np.histogram(arr2, bins=bins)
-        p1 = cnt1 / len(arr1)
-        p2 = cnt2 / len(arr2)
-        p1 = np.where(p1 == 0, 0.0001, p1)
-        p2 = np.where(p2 == 0, 0.0001, p2)
-        return np.sum((p1 - p2) * np.log(p1 / p2))
+    # Temporal drift: 4 equal chronological blocks
+    n_samples = len(df)
+    chunk_size = n_samples // 4
+    blocks = [
+        df.iloc[0:chunk_size],
+        df.iloc[chunk_size:2*chunk_size],
+        df.iloc[2*chunk_size:3*chunk_size],
+        df.iloc[3*chunk_size:]
+    ]
 
     features_to_check = feature_cols + ['age_ms', 'liquidity']
     psi_results = {}
+    
+    # Calculate general PSI (first half vs second half)
+    half = len(df) // 2
+    d1 = df.iloc[0:half]
+    d2 = df.iloc[half:]
     for f in features_to_check:
         arr1 = d1[f].values if f in d1 else np.array([])
         arr2 = d2[f].values if f in d2 else np.array([])
@@ -507,14 +648,81 @@ def run_optimization():
             psi_results[f] = calculate_psi(arr1, arr2)
             
     sorted_psi = sorted(psi_results.items(), key=lambda x: x[1], reverse=True)
-    top_5_drift = sorted_psi[:5]
     max_psi = sorted_psi[0][1] if sorted_psi else 0.0
+
+    # Calculate temporal PSI (consecutive and cumulative)
+    temporal_psi = {}
+    for f in features_to_check:
+        t_psi_1_2 = calculate_psi(blocks[0][f].values, blocks[1][f].values) if f in df else 0.0
+        t_psi_2_3 = calculate_psi(blocks[1][f].values, blocks[2][f].values) if f in df else 0.0
+        t_psi_3_4 = calculate_psi(blocks[2][f].values, blocks[3][f].values) if f in df else 0.0
+        t_psi_1_4 = calculate_psi(blocks[0][f].values, blocks[3][f].values) if f in df else 0.0
+        temporal_psi[f] = {
+            '1->2': t_psi_1_2,
+            '2->3': t_psi_2_3,
+            '3->4': t_psi_3_4,
+            '1->4': t_psi_1_4
+        }
+
+    # Calculate normalized MSI (Model Stability Index)
+    psi_score = np.clip(1.0 - max_psi / 0.50, 0.0, 1.0)
+    ece_score = np.clip(1.0 - holdout_ece / 0.10, 0.0, 1.0)
+    brier_score = np.clip(1.0 - holdout_brier / 0.10, 0.0, 1.0)
+    msi = 0.40 * psi_score + 0.30 * ece_score + 0.30 * brier_score
+    msi_pct = msi * 100.0
+
+    # 10. Decile Calibration Error on Holdout
+    holdout_df = pd.DataFrame({
+        'prob': probs_holdout,
+        'y': y_holdout,
+        'roi': holdout_roi
+    })
+    holdout_df = holdout_df.sort_values(by='prob', ascending=False).reset_index(drop=True)
+    n_holdout = len(holdout_df)
+    decile_size = max(1, n_holdout // 10)
     
-    # 10. Write final summary report
+    decile_rows = []
+    for i in range(10):
+        start_idx = i * decile_size
+        end_idx = (i + 1) * decile_size if i < 9 else n_holdout
+        chunk = holdout_df.iloc[start_idx:end_idx]
+        n_trades = len(chunk)
+        if n_trades == 0:
+            continue
+        mean_prob = chunk['prob'].mean()
+        real_wr = chunk['y'].mean()
+        mean_r = chunk['roi'].mean()
+        med_r = chunk['roi'].median()
+        cal_err = abs(mean_prob - real_wr)
+        decile_rows.append({
+            'decile': f"{(9-i)*10}-{(10-i)*10}",
+            'trades': n_trades,
+            'mean_prob': mean_prob,
+            'real_wr': real_wr,
+            'cal_err': cal_err,
+            'mean_roi': mean_r,
+            'median_roi': med_r
+        })
+
+    # Define features classifications
+    v2_feature_names = [
+        'velocity_30s_pct', 'velocity_50swaps_pct', 'acceleration_30s_pct',
+        'sell_acceleration_30s', 'median_holder_survival_days', 'hhi_holdings',
+        'shannon_entropy', 'ofi_30s_pct', 'ofi_100swaps_pct',
+        'avg_holder_bayesian_score', 'smart_money_ratio'
+    ]
+    v1_feature_names = [
+        'momentumScore', 'qualityScore', 'sustainabilityScore', 
+        'retention', 'sellPressure', 'churn', 
+        'organicGrowth', 'devScore', 'smartMoneyCount'
+    ]
+    gate_feature_names = ['age_ms', 'liquidity']
+
+    # 11. Write final summary report
     report_file_path = os.path.join(artifacts_dir, f"report_{experiment_id}.txt")
     with open(report_file_path, "w") as rf:
         rf.write("=======================================================\n")
-        rf.write("         REPORTE DE EXPERIMENTO CUANTITATIVO V5         \n")
+        rf.write("         REPORTE DE ESTABILIDAD Y DERIVA DEL MODELO     \n")
         rf.write("=======================================================\n")
         rf.write(f"ID del Experimento     : {experiment_id}\n")
         rf.write(f"Fecha de Ejecución     : {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -528,7 +736,12 @@ def run_optimization():
         rf.write(f"  - Momentum Mínimo    : {best_mom:.2f}\n")
         rf.write(f"  - Threshold Prob HC  : {best_prob:.2f}\n")
         rf.write(f"-------------------------------------------------------\n")
-        rf.write(f"DECISIÓN DE PROMOVER MODELO : {decision_status}\n")
+        rf.write(f"ESTADO DE ESTABILIDAD DEL MODELO:\n")
+        rf.write(f"  - Model Stability Index (MSI): {msi_pct:.2f}% (Brier={holdout_brier:.4f}, ECE={holdout_ece:.4f}, Max PSI={max_psi:.4f})\n")
+        rf.write(f"  - SHAP Rank Correlation (Spearman): {spearman_corr:.4f}\n")
+        rf.write(f"  - Prediction PSI (prob output drift): {prediction_psi:.4f}\n")
+        rf.write(f"  - Probabilities Entropy (10 bins)   : {pred_entropy:.4f}\n")
+        rf.write(f"  - DECISIÓN DE PROMOVER MODELO : {decision_status}\n")
         if rejected:
             rf.write(f"Razones de Rechazo:\n")
             for r in rejection_reasons:
@@ -541,6 +754,7 @@ def run_optimization():
         rf.write(f"  - Profit Factor      : {val_pf:.2f}\n")
         rf.write(f"  - Drawdown           : {val_dd:.2f}%\n")
         rf.write(f"  - ECE                : {val_ece:.4f}\n")
+        rf.write(f"  - Brier Score        : {val_brier:.4f}\n")
         rf.write(f"-------------------------------------------------------\n")
         rf.write(f"MÉTRICAS EN SET DE HOLDOUT (Out-of-Sample):\n")
         rf.write(f"  - Operaciones        : {holdout_num_trades}\n")
@@ -549,14 +763,40 @@ def run_optimization():
         rf.write(f"  - Profit Factor      : {holdout_pf:.2f}\n")
         rf.write(f"  - Drawdown           : {holdout_dd:.2f}%\n")
         rf.write(f"  - ECE                : {holdout_ece:.4f}\n")
+        rf.write(f"  - Brier Score        : {holdout_brier:.4f}\n")
         rf.write(f"  - Mediana Max Streak : {median_streak:.0f} consecutivas\n")
         rf.write(f"  - P95 Max Streak     : {p95_streak:.0f} consecutivas\n")
         rf.write(f"  - Bootstrap return CI: [{p5_return:.2f}%, {p95_return:.2f}%]\n")
         rf.write(f"-------------------------------------------------------\n")
-        rf.write(f"ANÁLISIS DE DATA DRIFT (Top 5 features):\n")
-        rf.write(f"  - Máximo PSI         : {max_psi:.4f}\n")
-        for feat, val in top_5_drift:
-            rf.write(f"    * {feat}: {val:.4f}\n")
+        rf.write(f"CALIBRACIÓN POR DECILES EN HOLDOUT:\n")
+        rf.write(f"  Decil | Trades | Pred Prob | Real WR | Calib Err | Mean ROI | Med ROI\n")
+        for dr in decile_rows:
+            rf.write(f"  {dr['decile']:<5} | {dr['trades']:<6} | {dr['mean_prob']*100:9.2f}% | {dr['real_wr']*100:7.2f}% | {dr['cal_err']*100:9.2f}% | {dr['mean_roi']:8.2f}% | {dr['median_roi']:7.2f}%\n")
+        rf.write(f"-------------------------------------------------------\n")
+        rf.write(f"TABLA DE DATA DRIFT PSI (Momentum V2, V1 y Gates):\n")
+        rf.write(f"  Feature | PSI General | PSI 1->2 | PSI 2->3 | PSI 3->4 | PSI 1->4 | Status\n")
+        
+        # Write tables by group
+        all_features_grouped = [
+            ("MOMENTUM V2", v2_feature_names),
+            ("V1 ORIGINAL", v1_feature_names),
+            ("GATES", gate_feature_names)
+        ]
+        for group_name, f_list in all_features_grouped:
+            rf.write(f"  --- GRUPO: {group_name} ---\n")
+            for f in f_list:
+                gen_psi = psi_results.get(f, 0.0)
+                t_psi = temporal_psi.get(f, {'1->2': 0.0, '2->3': 0.0, '3->4': 0.0, '1->4': 0.0})
+                
+                status_char = "🟢"
+                if gen_psi >= 0.50:
+                    status_char = "🔴"
+                elif gen_psi >= 0.20:
+                    status_char = "🟠"
+                elif gen_psi >= 0.10:
+                    status_char = "🟡"
+                
+                rf.write(f"  {f:<30} | {gen_psi:11.4f} | {t_psi['1->2']:8.4f} | {t_psi['2->3']:8.4f} | {t_psi['3->4']:8.4f} | {t_psi['1->4']:8.4f} | {status_char}\n")
         rf.write("=======================================================\n")
         
     print(f"\nReporte final de robustez escrito en: {report_file_path}")
