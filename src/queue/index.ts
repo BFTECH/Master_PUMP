@@ -2,6 +2,7 @@ import { connectDB } from '../utils/db';
 import { logger } from '../shared/logger';
 import { MetricsCollector } from '../shared/metrics';
 import { QueueManager } from './QueueManager';
+import { startMemoryMonitoring } from '../shared/memMonitor';
 
 import { closeTokenAnalysisWorkers } from './workers/tokenAnalysisWorker';
 import { closeSmartMoneyWorker } from './workers/smartMoneyWorker';
@@ -19,6 +20,7 @@ import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
 
 async function startWorkers() {
+  startMemoryMonitoring('pulse-workers');
   logger.info('Starting SolSwap Pulse AI Workers process...');
 
   // Connect to DB

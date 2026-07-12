@@ -108,18 +108,61 @@ export class MetricsCollector {
       const marketcapSol = priceSol * 1000000000;
       const marketcapUsd = marketcapSol * solPriceUsd;
 
-      // Actual Holders Count — reconstruct balances from trades to count only wallets with positive balance
-      const allTrades = await Trade.find({ mint }).sort({ timestamp: 1 });
-      const balances: Record<string, number> = {};
-      for (const t of allTrades) {
-        if (!balances[t.wallet]) balances[t.wallet] = 0;
-        if (t.side === 'buy') {
-          balances[t.wallet] += t.amountToken;
+      // Actual Holders Count — O(1) incremental tracking with Redis hash & set, fall back to DB aggregation when cold
+      const holdersSetKey = `pulse:token:${mint}:holders`;
+      const balancesHashKey = `pulse:token:${mint}:balances`;
+      let holdersCount = 0;
+
+      const cacheExists = await redis.exists(holdersSetKey);
+      if (!cacheExists) {
+        // Cold cache: populate via MongoDB aggregation
+        const holdersData = await Trade.aggregate([
+          { $match: { mint } },
+          { $group: {
+              _id: "$wallet",
+              balance: {
+                $sum: {
+                  $cond: [{ $eq: ["$side", "buy"] }, "$amountToken", { $subtract: [0, "$amountToken"] }]
+                }
+              }
+            }
+          },
+          { $match: { balance: { $gt: 0.01 } } }
+        ]);
+
+        if (holdersData.length > 0) {
+          const pipeline = redis.pipeline();
+          for (const h of holdersData) {
+            pipeline.hset(balancesHashKey, h._id, h.balance.toString());
+            pipeline.sadd(holdersSetKey, h._id);
+          }
+          pipeline.expire(balancesHashKey, 7200); // 2 hours TTL
+          pipeline.expire(holdersSetKey, 7200);
+          await pipeline.exec();
+          holdersCount = holdersData.length;
         } else {
-          balances[t.wallet] -= t.amountToken;
+          // Initialize empty cache with short TTL to prevent DB hammering
+          await redis.sadd(holdersSetKey, '__init__');
+          await redis.expire(holdersSetKey, 60);
+          holdersCount = 0;
         }
+      } else {
+        // Warm cache: increment balance and update holder set
+        const change = event.side === 'buy' ? event.amountToken : -event.amountToken;
+        const newBalStr = await redis.hincrbyfloat(balancesHashKey, event.wallet, change);
+        const newBal = parseFloat(newBalStr);
+        
+        if (newBal > 0.01) {
+          await redis.sadd(holdersSetKey, event.wallet);
+        } else {
+          await redis.srem(holdersSetKey, event.wallet);
+        }
+        
+        // Clean up dummy initialization key
+        await redis.srem(holdersSetKey, '__init__');
+        
+        holdersCount = await redis.scard(holdersSetKey);
       }
-      const holdersCount = Object.values(balances).filter(b => b > 0.01).length;
 
       // 7. Update Token document in DB
       token.marketcap = marketcapUsd;

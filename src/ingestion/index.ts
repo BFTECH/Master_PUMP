@@ -10,6 +10,7 @@ import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import IORedis from 'ioredis';
+import { startMemoryMonitoring } from '../shared/memMonitor';
 
 let trackedWallets = new Set<string>();
 let refreshInterval: NodeJS.Timeout | null = null;
@@ -44,6 +45,7 @@ async function loadTrackedWallets(pumpPortalClient: PumpPortalClient) {
 }
 
 async function startIngestion() {
+  startMemoryMonitoring('pulse-ingestion');
   logger.info('Starting SolSwap Pulse Hyrbrid Ingestion Service...');
 
   // 1. Connect to MongoDB

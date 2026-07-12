@@ -20,6 +20,7 @@ import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import { MetricsCollector } from '../shared/metrics';
 import { getPublicRpcStatus, getHeliusRpcStatus, getGetblockRpcStatus, getValidationCloudRpcStatus, getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { HealthMonitor } from '../shared/HealthMonitor';
+import { startMemoryMonitoring } from '../shared/memMonitor';
 
 if (!config.telegramToken) {
   logger.error('TELEGRAM_TOKEN is missing from environment. Bot cannot start.');
@@ -736,6 +737,7 @@ bot.on('text', async (ctx) => {
 
 // Entry Point
 async function startBot() {
+  startMemoryMonitoring('pulse-bot');
   logger.info('Connecting to Database for Pulse Bot...');
   await connectDB();
   
