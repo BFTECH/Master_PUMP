@@ -5,6 +5,7 @@ import Alert from '../../models/Alert';
 import { logger } from '../../shared/logger';
 import { getSystemConfig } from '../../models/SystemConfig';
 import { alertsQueue } from '../../queue/queues';
+import { QueueManager } from '../../queue/QueueManager';
 import { PollingScheduler } from '../pollingScheduler/PollingScheduler';
 import { MetricsCollector } from '../../shared/metrics';
 import { MarketRegimeManager } from './MarketRegimeManager';
@@ -168,83 +169,112 @@ export class AlphaScoreEngine {
       const isAgeValid = ageMs >= 180 * 1000; // 180s evaluation age limit
 
       if (execute && ev > 0.04 && isAgeValid) {
-        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-        const recentAlert = await Alert.findOne({
-          tokenMint: mint,
-          isShadow: false,
-          createdAt: { $gte: fiveMinutesAgo }
-        });
+        let redisLockAcquired = false;
+        const lockKey = `lock:alert:${mint}`;
+        let shouldCheckAlert = true;
+        try {
+          const redis = QueueManager.getRedisConnection();
+          const lockVal = await redis.set(lockKey, 'locked', 'PX', 5000, 'NX');
+          if (lockVal === 'OK') {
+            redisLockAcquired = true;
+          } else {
+            shouldCheckAlert = false;
+            logger.info(`[ALPHA_SCORE_ENGINE] Alert check locked for token ${mint} due to concurrency.`);
+          }
+        } catch (lockErr: any) {
+          logger.warn(`[ALPHA_SCORE_ENGINE] Redis lock acquisition failed, falling back without lock: ${lockErr.message}`);
+        }
 
-        if (!recentAlert) {
-          logger.info(
-            `[ALPHA_SCORE_ENGINE] 🔔 ML Signal Triggered | ${token.symbol} (${mint}) | ` +
-            `SurvivalProb=${pSurvival.toFixed(3)} expectedRoi=${expectedRoi.toFixed(3)} EV=${ev.toFixed(3)} Kelly=${positionSize.toFixed(3)}`
-          );
-
-          const alertDoc = new Alert({
-            tokenMint: mint,
-            alertType: 'high_conviction',
-            scoreSnapshot: {
-              alphaScore: finalScore,
-              riskScore: token.riskScore,
-              buyVelocity: token.buyVelocity || 0,
-              smartMoneyCount: smartWallets.length,
-              positionSize: positionSize,
-              marketScore: Math.round(expectedRoi * 100)
-            },
-            marketcapAtAlert: token.marketcap || 0,
-            telegramSent: false,
-            createdAt: new Date(),
-            isShadow: false,
-            engineVersion: 'shadow_v2', // Tag V3.1
-            engineName: 'shadow_v2'
-          });
-          await alertDoc.save();
-          alertDocSaved = alertDoc;
-
-          // Save Feature Snapshot for Offline Attribution & Metrics
+        if (shouldCheckAlert) {
           try {
-            const FeatureSnapshot = require('../../models/FeatureSnapshot').default;
-            const featureSnap = new FeatureSnapshot({
-              mint,
-              alertId: alertDoc._id,
-              timestamp: new Date(),
-              finalScore: finalScore,
-              alertType: 'high_conviction',
-              features: {
-                momentumScore: featuresResult.velocity_final / 15,
-                qualityScore: featuresResult.smart_money_ratio_final,
-                sustainabilityScore: featuresResult.entropy_slope,
-                retention: featuresResult.smart_money_ratio_final,
-                sellPressure: 0,
-                churn: 0,
-                organicGrowth: featuresResult.mc_slope,
-                devScore: featuresResult.smart_money_ratio_final,
-                smartMoneyCount: smartWallets.length,
-                devTrustScore: featuresResult.smart_money_ratio_final,
-                clusterTrustScore: 0,
-                velocity_30s_pct: featuresResult.velocity_final,
-                shannon_entropy: featuresResult.snapshots[12]?.entropy || 0,
-                smart_money_ratio: featuresResult.smart_money_ratio_final
-              }
+            const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+            const recentAlert = await Alert.findOne({
+              tokenMint: mint,
+              engineVersion: 'shadow_v2',
+              createdAt: { $gte: fiveMinutesAgo }
             });
-            await featureSnap.save();
-          } catch (snapErr: any) {
-            logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
-          }
 
-          // Trigger dynamic purchase in ExecutionEngine
-          try {
-            const { ExecutionEngine } = await import('./ExecutionEngine');
-            // ExecutionEngine internally checks alertDoc.scoreSnapshot.positionSize
-            await ExecutionEngine.openTrade(alertDoc, token, 0.5, 0.5, 0.2, 'NORMAL');
-          } catch (execErr: any) {
-            logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
-          }
+            if (!recentAlert) {
+              logger.info(
+                `[ALPHA_SCORE_ENGINE] 🔔 ML Signal Triggered | ${token.symbol} (${mint}) | ` +
+                `SurvivalProb=${pSurvival.toFixed(3)} expectedRoi=${expectedRoi.toFixed(3)} EV=${ev.toFixed(3)} Kelly=${positionSize.toFixed(3)}`
+              );
 
-          await alertsQueue.add('send-telegram-alert', {
-            alertId: alertDoc._id.toString()
-          });
+              const alertDoc = new Alert({
+                tokenMint: mint,
+                alertType: 'high_conviction',
+                scoreSnapshot: {
+                  alphaScore: finalScore,
+                  riskScore: token.riskScore,
+                  buyVelocity: token.buyVelocity || 0,
+                  smartMoneyCount: smartWallets.length,
+                  positionSize: positionSize,
+                  marketScore: Math.round(expectedRoi * 100)
+                },
+                marketcapAtAlert: token.marketcap || 0,
+                telegramSent: false,
+                createdAt: new Date(),
+                isShadow: false,
+                engineVersion: 'shadow_v2', // Tag V3.1
+                engineName: 'shadow_v2'
+              });
+              await alertDoc.save();
+              alertDocSaved = alertDoc;
+
+              // Save Feature Snapshot for Offline Attribution & Metrics
+              try {
+                const FeatureSnapshot = require('../../models/FeatureSnapshot').default;
+                const featureSnap = new FeatureSnapshot({
+                  mint,
+                  alertId: alertDoc._id,
+                  timestamp: new Date(),
+                  finalScore: finalScore,
+                  alertType: 'high_conviction',
+                  features: {
+                    momentumScore: featuresResult.velocity_final / 15,
+                    qualityScore: featuresResult.smart_money_ratio_final,
+                    sustainabilityScore: featuresResult.entropy_slope,
+                    retention: featuresResult.smart_money_ratio_final,
+                    sellPressure: 0,
+                    churn: 0,
+                    organicGrowth: featuresResult.mc_slope,
+                    devScore: featuresResult.smart_money_ratio_final,
+                    smartMoneyCount: smartWallets.length,
+                    devTrustScore: featuresResult.smart_money_ratio_final,
+                    clusterTrustScore: 0,
+                    velocity_30s_pct: featuresResult.velocity_final,
+                    shannon_entropy: featuresResult.snapshots[12]?.entropy || 0,
+                    smart_money_ratio: featuresResult.smart_money_ratio_final
+                  }
+                });
+                await featureSnap.save();
+              } catch (snapErr: any) {
+                logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
+              }
+
+              // Trigger dynamic purchase in ExecutionEngine
+              try {
+                const { ExecutionEngine } = await import('./ExecutionEngine');
+                // ExecutionEngine internally checks alertDoc.scoreSnapshot.positionSize
+                await ExecutionEngine.openTrade(alertDoc, token, 0.5, 0.5, 0.2, 'NORMAL');
+              } catch (execErr: any) {
+                logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
+              }
+
+              await alertsQueue.add('send-telegram-alert', {
+                alertId: alertDoc._id.toString()
+              });
+            }
+          } finally {
+            if (redisLockAcquired) {
+              try {
+                const redis = QueueManager.getRedisConnection();
+                await redis.del(lockKey);
+              } catch (unlockErr: any) {
+                logger.error(`[ALPHA_SCORE_ENGINE] Failed to release Redis lock: ${unlockErr.message}`);
+              }
+            }
+          }
         }
       }
 

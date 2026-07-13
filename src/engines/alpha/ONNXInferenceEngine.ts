@@ -21,6 +21,8 @@ export class ONNXInferenceEngine {
   private static modelBLow: TreeModel | null = null;
   private static modelBHigh: TreeModel | null = null;
   private static modelC: TreeModel | null = null;
+  private static intervalStarted = false;
+  private static isLoadingFromDb = false;
 
   public static initialize() {
     const modelsDir = path.join(__dirname, 'models');
@@ -46,7 +48,56 @@ export class ONNXInferenceEngine {
     this.modelBHigh = loadModel('model_b_roi_q90.json');
     this.modelC = loadModel('model_c_meta.json');
     
-    logger.info('[INFERENCE_ENGINE] Tree inference models successfully loaded.');
+    logger.info('[INFERENCE_ENGINE] Tree inference models successfully loaded from local files.');
+
+    if (!this.intervalStarted) {
+      this.intervalStarted = true;
+      // Trigger initial background load from DB
+      this.loadFromDbAsync().catch(() => {});
+      // Setup periodic refresh every 10 minutes
+      setInterval(() => {
+        this.loadFromDbAsync().catch(() => {});
+      }, 10 * 60 * 1000);
+    }
+  }
+
+  public static async loadFromDbAsync(): Promise<void> {
+    if (this.isLoadingFromDb) return;
+    this.isLoadingFromDb = true;
+    try {
+      const SystemModel = require('../../models/SystemModels').default;
+      
+      const loadDbModel = async (key: string): Promise<TreeModel | null> => {
+        const doc = await SystemModel.findOne({ modelKey: key }).lean();
+        if (doc && doc.trees && doc.trees.length > 0) {
+          return {
+            base_score: doc.baseScore ?? 0.0,
+            trees: doc.trees as TreeNode[]
+          };
+        }
+        return null;
+      };
+
+      const mA = await loadDbModel('model_a_survival');
+      const mB = await loadDbModel('model_b_roi_q50');
+      const mBLow = await loadDbModel('model_b_roi_q10');
+      const mBHigh = await loadDbModel('model_b_roi_q90');
+      const mC = await loadDbModel('model_c_meta');
+
+      if (mA) this.modelA = mA;
+      if (mB) this.modelB = mB;
+      if (mBLow) this.modelBLow = mBLow;
+      if (mBHigh) this.modelBHigh = mBHigh;
+      if (mC) this.modelC = mC;
+
+      if (mA || mB || mBLow || mBHigh || mC) {
+        logger.info('[INFERENCE_ENGINE] Decision models hot-reloaded from MongoDB.');
+      }
+    } catch (err: any) {
+      logger.error(`[INFERENCE_ENGINE] Failed to hot-reload models from MongoDB: ${err.message}`);
+    } finally {
+      this.isLoadingFromDb = false;
+    }
   }
 
   private static createMockModel(): TreeModel {
