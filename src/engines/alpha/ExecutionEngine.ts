@@ -71,17 +71,18 @@ export class ExecutionEngineService {
         baseMultiplier = 0.2;
       }
 
-      const P_conviction = alert.scoreSnapshot?.alphaScore ? alert.scoreSnapshot.alphaScore / 100.0 : 0.5;
-      const ETV = P_conviction * S * (1.0 - E) * regimeFactor;
-
       // 2. Position Sizing Engine (PSE)
-      let positionSize = 0.0;
-      if (ETV < 0.3) {
-        positionSize = 0.2 * Math.pow(ETV / 0.3, 2);
-      } else if (ETV <= 0.7) {
-        positionSize = 0.2 + 0.6 * ((ETV - 0.3) / 0.4);
-      } else {
-        positionSize = 0.8 + 0.2 * Math.tanh((ETV - 0.7) / 0.3);
+      let positionSize = alert.scoreSnapshot?.positionSize || 0.0;
+      if (positionSize === 0.0) {
+        const P_conviction = alert.scoreSnapshot?.alphaScore ? alert.scoreSnapshot.alphaScore / 100.0 : 0.5;
+        const ETV = P_conviction * S * (1.0 - E) * regimeFactor;
+        if (ETV < 0.3) {
+          positionSize = 0.2 * Math.pow(ETV / 0.3, 2);
+        } else if (ETV <= 0.7) {
+          positionSize = 0.2 + 0.6 * ((ETV - 0.3) / 0.4);
+        } else {
+          positionSize = 0.8 + 0.2 * Math.tanh((ETV - 0.7) / 0.3);
+        }
       }
 
       // 3. Liquidity stability penalty

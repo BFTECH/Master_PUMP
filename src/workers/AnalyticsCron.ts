@@ -511,8 +511,8 @@ export class AnalyticsCron {
           };
         }
 
-        const wins = rois.filter(r => r >= 20.0);
-        const losses = rois.filter(r => r < 20.0);
+        const wins = rois.filter(r => r > 0.0);
+        const losses = rois.filter(r => r < 0.0);
         const winRate = (wins.length / trades) * 100;
         const lossRate = (losses.length / trades) * 100;
         const avgWin = wins.length > 0 ? wins.reduce((sum, val) => sum + val, 0) / wins.length : 0;
@@ -554,8 +554,8 @@ export class AnalyticsCron {
             const idx = Math.floor(Math.random() * trades);
             sample.push(rois[idx]);
           }
-          const w = sample.filter(r => r >= 20.0);
-          const l = sample.filter(r => r < 20.0);
+          const w = sample.filter(r => r > 0.0);
+          const l = sample.filter(r => r < 0.0);
           const wr = w.length / trades;
           const lr = l.length / trades;
           const aw = w.length > 0 ? w.reduce((sum, val) => sum + val, 0) / w.length : 0;

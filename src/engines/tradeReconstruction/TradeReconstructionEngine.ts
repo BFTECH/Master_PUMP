@@ -102,7 +102,7 @@ export class TradeReconstructionEngine {
         if (tokenDoc && tokenDoc.lastProcessedSignature === latestSig) {
           logger.info(`[TRADE_RECON_ENGINE] Early exit for ${tokenDoc.symbol || mint}: latest signature matches last processed (${latestSig})`);
           await MetricsCollector.incrementRpcAvoidedSigCheck();
-          const existingTrades = await Trade.find({ mint }).sort({ timestamp: 1 });
+          const existingTrades = await Trade.find({ mint }).sort({ timestamp: 1 }).lean();
           CacheManager.tradeReconstructionCache.set(mint, existingTrades);
           return existingTrades;
         }
@@ -447,7 +447,7 @@ export class TradeReconstructionEngine {
       return;
     }
 
-    const allTrades = await Trade.find({ mint }).sort({ timestamp: 1 });
+    const allTrades = await Trade.find({ mint }).sort({ timestamp: 1 }).lean();
     if (allTrades.length === 0) return;
 
     // Fetch dynamic SOL price instead of hardcoding

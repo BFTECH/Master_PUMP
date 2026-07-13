@@ -11,6 +11,7 @@ import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/q
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import IORedis from 'ioredis';
 import { startMemoryMonitoring } from '../shared/memMonitor';
+import { EventLakeCollector } from './EventLakeCollector';
 
 let trackedWallets = new Set<string>();
 let refreshInterval: NodeJS.Timeout | null = null;
@@ -102,6 +103,9 @@ async function startIngestion() {
   // Handler for Candidate Token routing
   const handleNewTokenCandidate = async (event: any) => {
     try {
+      // 1. Collect in raw, immutable Event Lake
+      await EventLakeCollector.collect('NEW_TOKEN', event.mint, event);
+
       // Pass candidate to the HybridRequestManager to lock, filter, and analyze
       await HybridRequestManager.handleCandidate(event);
     } catch (err: any) {
@@ -115,13 +119,19 @@ async function startIngestion() {
 
   pumpPortalClient.on('TRADE', async (event) => {
     try {
-      // Only route if the trader is a tracked smart wallet
+      // 1. Collect in raw, immutable Event Lake
+      await EventLakeCollector.collect('TRADE', event.mint, event);
+
+      // 2. Only route if the trader is a tracked smart wallet
       if (trackedWallets.has(event.wallet)) {
         logger.debug(`[INGESTION] [PumpPortal] Smart wallet trade: ${event.wallet} traded ${event.mint}`);
         await accountTradesQueue.add('account-trade', event);
       }
+
+      // 3. Enqueue trade for real-time metrics collection
+      await tokenTradesQueue.add('token-trade', event);
     } catch (err: any) {
-      logger.error('[INGESTION] Failed to enqueue smart wallet TRADE event:', err.message);
+      logger.error('[INGESTION] Failed to process TRADE event:', err.message);
       MetricsCollector.incrementError('INGESTION_QUEUE');
     }
   });
@@ -129,6 +139,10 @@ async function startIngestion() {
   pumpPortalClient.on('MIGRATION', async (event) => {
     try {
       logger.info(`[INGESTION] [PumpPortal] Token migrated to Raydium: ${event.mint} -> Pool: ${event.pool}`);
+      
+      // Collect raw MIGRATION event
+      await EventLakeCollector.collect('MIGRATION', event.mint, event);
+
       await tokenTradesQueue.add('migration', event);
     } catch (err: any) {
       logger.error('[INGESTION] Failed to enqueue MIGRATION event:', err.message);
@@ -142,6 +156,10 @@ async function startIngestion() {
   pumpDevClient.on('MIGRATION', async (event) => {
     try {
       logger.info(`[INGESTION] [PumpDev] Token migrated to Raydium: ${event.mint} -> Pool: ${event.pool}`);
+
+      // Collect raw MIGRATION event
+      await EventLakeCollector.collect('MIGRATION', event.mint, event);
+
       await tokenTradesQueue.add('migration', event);
     } catch (err: any) {
       logger.error('[INGESTION] Failed to enqueue MIGRATION event:', err.message);

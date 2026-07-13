@@ -21,6 +21,7 @@ export interface IAlert extends Document {
     regimeConfidence?: number;
     marketScore?: number;
     sniperScore?: number;
+    positionSize?: number;
   };
   priceAtAlert?: number;
   marketcapAtAlert?: number;
@@ -70,7 +71,8 @@ const AlertSchema = new Schema<IAlert>({
     smartMoneyCount: { type: Number, default: 0 },
     regimeConfidence: { type: Number, default: 0 },
     marketScore: { type: Number, default: 0 },
-    sniperScore: { type: Number, default: 0 }
+    sniperScore: { type: Number, default: 0 },
+    positionSize: { type: Number, default: 0 }
   },
   priceAtAlert: { type: Number },
   marketcapAtAlert: { type: Number },

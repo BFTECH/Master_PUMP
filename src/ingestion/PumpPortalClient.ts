@@ -12,7 +12,7 @@ export class PumpPortalClient extends EventEmitter {
   private subscribedTokens = new Set<string>();
   private subscribedAccounts = new Set<string>();
 
-  private maxTokenSubscriptions = 50;
+  private maxTokenSubscriptions = 200;
   private maxAccountSubscriptions = 100;
 
   constructor() {

@@ -9,7 +9,7 @@ export class RugDetectors {
    * Total supply is assumed to be 1,000,000,000 (1 billion).
    */
   private static async getTraderBalances(mint: string): Promise<Record<string, number>> {
-    const trades = await Trade.find({ mint }).sort({ timestamp: 1 });
+    const trades = await Trade.find({ mint }).select({ wallet: 1, side: 1, amountToken: 1 }).sort({ timestamp: 1 }).lean();
     const balances: Record<string, number> = {};
 
     for (const trade of trades) {
@@ -62,7 +62,7 @@ export class RugDetectors {
    */
   public static async fakeLiquidity(mint: string): Promise<number> {
     try {
-      const trades = await Trade.find({ mint }).sort({ timestamp: 1 });
+      const trades = await Trade.find({ mint }).select({ wallet: 1, side: 1, amountSol: 1, timestamp: 1 }).sort({ timestamp: 1 }).lean();
       if (trades.length < 2) return 0;
 
       let score = 0;
@@ -137,7 +137,7 @@ export class RugDetectors {
    */
   public static async washTrading(mint: string): Promise<number> {
     try {
-      const trades = await Trade.find({ mint });
+      const trades = await Trade.find({ mint }).select({ wallet: 1 }).lean();
       if (trades.length < 5) return 0;
 
       const walletTradeCounts: Record<string, number> = {};
@@ -162,7 +162,7 @@ export class RugDetectors {
    */
   public static async sniperOnlyActivity(mint: string): Promise<number> {
     try {
-      const trades = await Trade.find({ mint, side: 'buy' });
+      const trades = await Trade.find({ mint, side: 'buy' }).select({ wallet: 1 }).lean();
       if (trades.length === 0) return 0;
 
       // Batch query instead of N+1 individual queries
@@ -193,7 +193,7 @@ export class RugDetectors {
    */
   public static async fakeMomentum(mint: string): Promise<number> {
     try {
-      const trades = await Trade.find({ mint, side: 'buy' }).sort({ timestamp: -1 }).limit(30);
+      const trades = await Trade.find({ mint, side: 'buy' }).select({ wallet: 1 }).sort({ timestamp: -1 }).limit(30).lean();
       if (trades.length < 5) return 0;
 
       const uniqueWallets = new Set(trades.map(t => t.wallet));
@@ -259,7 +259,7 @@ export class RugDetectors {
    */
   public static async sameFundingWallets(mint: string): Promise<number> {
     try {
-      const trades = await Trade.find({ mint, side: 'buy' }).limit(20);
+      const trades = await Trade.find({ mint, side: 'buy' }).select({ wallet: 1 }).limit(20).lean();
       if (trades.length === 0) return 0;
 
       // Batch query instead of N+1 individual queries
