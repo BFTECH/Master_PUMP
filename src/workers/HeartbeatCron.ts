@@ -214,21 +214,15 @@ export class HeartbeatCron {
       }
 
       const message = `
-${severityEmoji} <b>${severityHeader}</b>
+🌑 <b>MOON RADAR STATUS</b>
 
-<b>Regime:</b> ${regime === 'MANIPULATION_CHOP' ? 'MANIPULATION-CHOP HYBRID' : regime}
+No se han detectado señales MOON recientes.
 
-<b>Explicación:</b>
-${explanation}
+<i>Las señales MOON aparecen con una frecuencia promedio de 1 a 2 verdaderos Moons diarios (aprox. 1 por cada 99 señales gatilladas). Mantén la paciencia, el francotirador sigue apuntando.</i>
 
 ⏱ <b>Silence Duration:</b> ${silenceText}
-📊 <b>Tokens Analysed (15m):</b> ${tokensAnalyzed15m}
-🚨 <b>Alerts Generated (15m):</b> ${alertsGenerated15m}
-⚡ <b>Queue Lag:</b> ${queueLag}
 🔌 <b>RPC Status:</b> ${rpcStatus}
 🧠 <b>Alpha Engine:</b> ONLINE
-
-<i>${severityNotice}</i>
       `.trim();
 
       // 8. Fetch Telegram channel destination from DB/config
