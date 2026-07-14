@@ -51,13 +51,19 @@ class RpcPoolManagerService {
     setInterval(() => {
       for (const endpoint of this.endpoints) {
         if (!endpoint.isUp || endpoint.state !== 'HEALTHY') {
-          logger.info(`[RpcPoolManager] 🔄 Circuit breaker reset/cooldown check for ${endpoint.name}`);
-          endpoint.isUp = true;
-          endpoint.consecutiveFailures = 0;
-          endpoint.recentResults = [];
-          endpoint.failureRate = 0;
-          endpoint.state = 'HEALTHY';
-          endpoint.lastStateTransition = Date.now();
+          // BUG-5 FIX: Ensure we respect the quarantine cooldown of at least 60 seconds
+          const timeSinceTransition = Date.now() - (endpoint.lastStateTransition || 0);
+          if (timeSinceTransition >= 60000) {
+            logger.info(`[RpcPoolManager] 🔄 Circuit breaker reset/cooldown expired for ${endpoint.name}`);
+            endpoint.isUp = true;
+            endpoint.consecutiveFailures = 0;
+            endpoint.recentResults = [];
+            endpoint.failureRate = 0;
+            endpoint.state = 'HEALTHY';
+            endpoint.lastStateTransition = Date.now();
+          } else {
+            logger.debug(`[RpcPoolManager] ⏳ Skipping reset for ${endpoint.name}, still in quarantine cooldown`);
+          }
         }
       }
     }, 60000);
@@ -357,7 +363,10 @@ class RpcPoolManagerService {
     const candidates = this.getCandidatesForTier(tier);
 
     if (candidates.length === 0) {
-      return this.endpoints[0]?.connection || new Connection('https://api.mainnet-beta.solana.com');
+      if (this.endpoints.length === 0) {
+        throw new Error(`[RpcPoolManager] FATAL: No RPC endpoints available in pool for tier '${tier}'.`);
+      }
+      return this.endpoints[0].connection;
     }
 
     const statsList = candidates.map(cand => ({

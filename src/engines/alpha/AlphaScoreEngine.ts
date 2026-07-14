@@ -204,8 +204,8 @@ export class AlphaScoreEngine {
             });
 
             if (!recentAlert) {
-              const canEmit = await SignalThrottler.canEmit(mint, finalScore, 'high_conviction');
-              if (!canEmit) {
+              const attemptCommit = await SignalThrottler.attemptCommit(mint, finalScore, token.symbol, 'high_conviction');
+              if (!attemptCommit) {
                 logger.info(`[ALPHA_SCORE_ENGINE] 🛑 Signal Throttled | ${token.symbol} (${mint}) | Score=${finalScore}`);
               } else {
                 logger.info(
@@ -233,9 +233,6 @@ export class AlphaScoreEngine {
                 });
                 await alertDoc.save();
                 alertDocSaved = alertDoc;
-
-                // Commit the slot in throttler
-                await SignalThrottler.commit(mint, finalScore, token.symbol, 'high_conviction');
               }
 
               if (alertDocSaved) {

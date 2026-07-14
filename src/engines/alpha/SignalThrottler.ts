@@ -45,110 +45,77 @@ export class SignalThrottler {
   }
 
   /**
-   * Returns true if this signal can be emitted given the daily cap.
-   * This is read-only — does NOT persist anything.
+   * Atomically checks if the signal can be emitted and, if so, commits it to the daily ranking.
+   * This uses a spinlock to handle high concurrency.
    *
-   * If the slot is available OR the score beats the current minimum,
-   * canEmit returns true. Call commit() after actually sending the alert.
+   * Returns true if the signal was successfully committed (i.e., slot acquired).
    */
-  public static async canEmit(
-    mint: string,
-    finalScore: number,
-    type: SignalType
-  ): Promise<boolean> {
-    try {
-      const redis = QueueManager.getRedisConnection();
-      const key = type === 'high_conviction' ? this.HC_KEY : this.EA_KEY;
-      const max = type === 'high_conviction' ? this.MAX_HC : this.MAX_EA;
-
-      const raw = await redis.get(key);
-      const ranking: ThrottleSlot[] = raw ? JSON.parse(raw) : [];
-
-      // Slot available — no cap reached yet
-      if (ranking.length < max) {
-        return true;
-      }
-
-      // Cap reached — check if new score beats the current worst
-      const minScore = Math.min(...ranking.map(s => s.finalScore));
-      return finalScore > minScore;
-    } catch (err: any) {
-      // On Redis failure, allow signal through (fail-open)
-      logger.warn(`[SIGNAL_THROTTLER] Redis read failed for canEmit (${type}): ${err.message}. Allowing signal.`);
-      return true;
-    }
-  }
-
-  /**
-   * Commits an emitted signal to the daily ranking.
-   * If cap is reached and score beats the minimum, silently displaces the worst.
-   * If cap is reached and score does NOT beat the minimum, does nothing.
-   *
-   * Returns true if the signal was committed (i.e., was actually added to ranking).
-   */
-  public static async commit(
+  public static async attemptCommit(
     mint: string,
     finalScore: number,
     symbol: string,
     type: SignalType
   ): Promise<boolean> {
-    try {
-      const redis = QueueManager.getRedisConnection();
-      const key     = type === 'high_conviction' ? this.HC_KEY      : this.EA_KEY;
-      const lockKey = type === 'high_conviction' ? this.HC_LOCK_KEY : this.EA_LOCK_KEY;
-      const max     = type === 'high_conviction' ? this.MAX_HC       : this.MAX_EA;
+    const redis = QueueManager.getRedisConnection();
+    const key     = type === 'high_conviction' ? this.HC_KEY      : this.EA_KEY;
+    const lockKey = type === 'high_conviction' ? this.HC_LOCK_KEY : this.EA_LOCK_KEY;
+    const max     = type === 'high_conviction' ? this.MAX_HC       : this.MAX_EA;
 
-      // Lightweight mutex via Redis SET NX PX (non-blocking, 2s TTL)
-      const locked = await redis.set(lockKey, '1', 'EX', 2, 'NX');
-      if (!locked) {
-        // Another process is writing — skip commit this cycle; canEmit already returned true
-        logger.debug(`[SIGNAL_THROTTLER] Lock contention for ${type}, commit deferred`);
-        return false;
-      }
+    const maxRetries = 10;
+    const retryDelayMs = 50;
 
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
       try {
-        const raw = await redis.get(key);
-        let ranking: ThrottleSlot[] = raw ? JSON.parse(raw) : [];
+        const locked = await redis.set(lockKey, '1', 'EX', 2, 'NX');
+        if (!locked) {
+          await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+          continue; // Spinlock retry
+        }
 
-        // Already in ranking (dedup by mint)
-        const existing = ranking.find(s => s.mint === mint);
-        if (existing) {
-          if (finalScore > existing.finalScore) {
-            existing.finalScore = finalScore;
+        try {
+          const raw = await redis.get(key);
+          let ranking: ThrottleSlot[] = raw ? JSON.parse(raw) : [];
+
+          // Already in ranking (dedup by mint)
+          const existing = ranking.find(s => s.mint === mint);
+          if (existing) {
+            if (finalScore > existing.finalScore) {
+              existing.finalScore = finalScore;
+              const ttl = this.secondsUntilMidnightUTC();
+              await redis.set(key, JSON.stringify(ranking), 'EX', ttl);
+            }
+            return true;
           }
-          // Persist updated ranking
+
+          if (ranking.length < max) {
+            ranking.push({ mint, finalScore, symbol });
+          } else {
+            const minIdx = ranking.reduce(
+              (minI, s, i, arr) => s.finalScore < arr[minI].finalScore ? i : minI,
+              0
+            );
+            if (finalScore > ranking[minIdx].finalScore) {
+              ranking[minIdx] = { mint, finalScore, symbol };
+            } else {
+              // Cap reached and score didn't beat minimum
+              return false;
+            }
+          }
+
           const ttl = this.secondsUntilMidnightUTC();
           await redis.set(key, JSON.stringify(ranking), 'EX', ttl);
           return true;
+        } finally {
+          await redis.del(lockKey);
         }
-
-        if (ranking.length < max) {
-          // Slot available
-          ranking.push({ mint, finalScore, symbol });
-        } else {
-          // Cap reached — displace worst if we beat it (silent)
-          const minIdx = ranking.reduce(
-            (minI, s, i, arr) => s.finalScore < arr[minI].finalScore ? i : minI,
-            0
-          );
-          if (finalScore > ranking[minIdx].finalScore) {
-            ranking[minIdx] = { mint, finalScore, symbol };
-          } else {
-            // Score didn't beat minimum — do not emit
-            return false;
-          }
-        }
-
-        const ttl = this.secondsUntilMidnightUTC();
-        await redis.set(key, JSON.stringify(ranking), 'EX', ttl);
+      } catch (err: any) {
+        logger.warn(`[SIGNAL_THROTTLER] Redis write failed for attemptCommit (${type}): ${err.message}. Fail-open.`);
         return true;
-      } finally {
-        await redis.del(lockKey);
       }
-    } catch (err: any) {
-      logger.warn(`[SIGNAL_THROTTLER] Redis write failed for commit (${type}): ${err.message}. Signal treated as committed.`);
-      return true;
     }
+
+    logger.warn(`[SIGNAL_THROTTLER] Max retries reached acquiring lock for ${type}. Fail-open.`);
+    return true; // Fail open if Redis is extremely congested
   }
 
   /**
