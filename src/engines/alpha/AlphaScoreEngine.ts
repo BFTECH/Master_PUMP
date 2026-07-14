@@ -167,8 +167,15 @@ export class AlphaScoreEngine {
       // Execution / Alert Triggering
       // ───────────────────────────────────────────────────────────────────────
       const ageMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
-      // Firma MOON: Alpha 62, Risk 38, y edad <= 6 segundos (Sniper)
-      const isMoonSignal = finalScore === 62 && token.riskScore === 38 && ageMs <= 6000;
+      const entropy = featuresResult.snapshots[featuresResult.snapshots.length - 1]?.entropy || 0;
+      const currentLiquidity = token.liquidity || 0;
+      
+      // Firma MOON (Refinada): Alpha 62, Risk 38, edad <= 6s, Entropy > 1.0, Liquidity == 0
+      const isMoonSignal = finalScore === 62 && 
+                           token.riskScore === 38 && 
+                           ageMs <= 6000 && 
+                           entropy > 1.0 && 
+                           currentLiquidity === 0;
 
       if (isMoonSignal) {
         let redisLockAcquired = false;
