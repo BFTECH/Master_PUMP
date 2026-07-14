@@ -29,8 +29,8 @@ export class SignalThrottler {
   private static readonly HC_LOCK_KEY = 'pulse:throttle:hc:lock';
   private static readonly EA_LOCK_KEY = 'pulse:throttle:ea:lock';
 
-  private static readonly MAX_HC = 5;
-  private static readonly MAX_EA = 15;
+  private static readonly MAX_HC = 9999; // Límite removido a petición del usuario
+  private static readonly MAX_EA = 9999;
 
   // TTL in seconds until midnight UTC
   private static secondsUntilMidnightUTC(): number {
