@@ -13,6 +13,7 @@ import DecisionTrace, { ISnapshot } from '../../models/DecisionTrace';
 import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
 import { TimeSeriesFeatureExtractor } from './TimeSeriesFeatureExtractor';
 import { ONNXInferenceEngine } from './ONNXInferenceEngine';
+import { SignalThrottler } from './SignalThrottler';
 
 export class AlphaScoreEngine {
   private static cachedSolPrice = 150;
@@ -166,9 +167,10 @@ export class AlphaScoreEngine {
       // Execution / Alert Triggering
       // ───────────────────────────────────────────────────────────────────────
       const ageMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
-      const isAgeValid = ageMs >= 180 * 1000; // 180s evaluation age limit
+      // Firma MOON: Alpha 62, Risk 38, y edad <= 6 segundos (Sniper)
+      const isMoonSignal = finalScore === 62 && token.riskScore === 38 && ageMs <= 6000;
 
-      if (execute && ev > 0.04 && isAgeValid) {
+      if (isMoonSignal) {
         let redisLockAcquired = false;
         const lockKey = `lock:alert:${mint}`;
         let shouldCheckAlert = true;
@@ -195,75 +197,85 @@ export class AlphaScoreEngine {
             });
 
             if (!recentAlert) {
-              logger.info(
-                `[ALPHA_SCORE_ENGINE] 🔔 ML Signal Triggered | ${token.symbol} (${mint}) | ` +
-                `SurvivalProb=${pSurvival.toFixed(3)} expectedRoi=${expectedRoi.toFixed(3)} EV=${ev.toFixed(3)} Kelly=${positionSize.toFixed(3)}`
-              );
+              const canEmit = await SignalThrottler.canEmit(mint, finalScore, 'high_conviction');
+              if (!canEmit) {
+                logger.info(`[ALPHA_SCORE_ENGINE] 🛑 Signal Throttled | ${token.symbol} (${mint}) | Score=${finalScore}`);
+              } else {
+                logger.info(
+                  `[ALPHA_SCORE_ENGINE] 🔔 ML Signal Triggered | ${token.symbol} (${mint}) | ` +
+                  `SurvivalProb=${pSurvival.toFixed(3)} expectedRoi=${expectedRoi.toFixed(3)} EV=${ev.toFixed(3)} Kelly=${positionSize.toFixed(3)}`
+                );
 
-              const alertDoc = new Alert({
-                tokenMint: mint,
-                alertType: 'high_conviction',
-                scoreSnapshot: {
-                  alphaScore: finalScore,
-                  riskScore: token.riskScore,
-                  buyVelocity: token.buyVelocity || 0,
-                  smartMoneyCount: smartWallets.length,
-                  positionSize: positionSize,
-                  marketScore: Math.round(expectedRoi * 100)
-                },
-                marketcapAtAlert: token.marketcap || 0,
-                telegramSent: false,
-                createdAt: new Date(),
-                isShadow: false,
-                engineVersion: 'shadow_v2', // Tag V3.1
-                engineName: 'shadow_v2'
-              });
-              await alertDoc.save();
-              alertDocSaved = alertDoc;
-
-              // Save Feature Snapshot for Offline Attribution & Metrics
-              try {
-                const FeatureSnapshot = require('../../models/FeatureSnapshot').default;
-                const featureSnap = new FeatureSnapshot({
-                  mint,
-                  alertId: alertDoc._id,
-                  timestamp: new Date(),
-                  finalScore: finalScore,
+                const alertDoc = new Alert({
+                  tokenMint: mint,
                   alertType: 'high_conviction',
-                  features: {
-                    momentumScore: featuresResult.velocity_final / 15,
-                    qualityScore: featuresResult.smart_money_ratio_final,
-                    sustainabilityScore: featuresResult.entropy_slope,
-                    retention: featuresResult.smart_money_ratio_final,
-                    sellPressure: 0,
-                    churn: 0,
-                    organicGrowth: featuresResult.mc_slope,
-                    devScore: featuresResult.smart_money_ratio_final,
+                  scoreSnapshot: {
+                    alphaScore: finalScore,
+                    riskScore: token.riskScore,
+                    buyVelocity: token.buyVelocity || 0,
                     smartMoneyCount: smartWallets.length,
-                    devTrustScore: featuresResult.smart_money_ratio_final,
-                    clusterTrustScore: 0,
-                    velocity_30s_pct: featuresResult.velocity_final,
-                    shannon_entropy: featuresResult.snapshots[12]?.entropy || 0,
-                    smart_money_ratio: featuresResult.smart_money_ratio_final
-                  }
+                    positionSize: positionSize,
+                    marketScore: Math.round(expectedRoi * 100)
+                  },
+                  marketcapAtAlert: token.marketcap || 0,
+                  telegramSent: false,
+                  createdAt: new Date(),
+                  isShadow: false,
+                  engineVersion: 'shadow_v2', // Tag V3.1
+                  engineName: 'shadow_v2'
                 });
-                await featureSnap.save();
-              } catch (snapErr: any) {
-                logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
+                await alertDoc.save();
+                alertDocSaved = alertDoc;
+
+                // Commit the slot in throttler
+                await SignalThrottler.commit(mint, finalScore, token.symbol, 'high_conviction');
               }
 
-              // Trigger dynamic purchase in ExecutionEngine
-              try {
-                const { ExecutionEngine } = await import('./ExecutionEngine');
-                // ExecutionEngine internally checks alertDoc.scoreSnapshot.positionSize
-                await ExecutionEngine.openTrade(alertDoc, token, 0.5, 0.5, 0.2, 'NORMAL');
-              } catch (execErr: any) {
-                logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
-              }
+              if (alertDocSaved) {
+                // Save Feature Snapshot for Offline Attribution & Metrics
+                try {
+                  const FeatureSnapshot = require('../../models/FeatureSnapshot').default;
+                  const featureSnap = new FeatureSnapshot({
+                    mint,
+                    alertId: alertDocSaved._id,
+                    timestamp: new Date(),
+                    finalScore: finalScore,
+                    alertType: 'high_conviction',
+                    features: {
+                      momentumScore: featuresResult.velocity_final / 15,
+                      qualityScore: featuresResult.smart_money_ratio_final,
+                      sustainabilityScore: featuresResult.entropy_slope,
+                      retention: featuresResult.smart_money_ratio_final,
+                      sellPressure: 0,
+                      churn: 0,
+                      organicGrowth: featuresResult.mc_slope,
+                      devScore: featuresResult.smart_money_ratio_final,
+                      smartMoneyCount: smartWallets.length,
+                      devTrustScore: featuresResult.smart_money_ratio_final,
+                      clusterTrustScore: 0,
+                      velocity_30s_pct: featuresResult.velocity_final,
+                      shannon_entropy: featuresResult.snapshots[featuresResult.snapshots.length - 1]?.entropy || 0,
+                      smart_money_ratio: featuresResult.smart_money_ratio_final
+                    }
+                  });
+                  await featureSnap.save();
+                } catch (snapErr: any) {
+                  logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
+                }
 
-              await alertsQueue.add('send-telegram-alert', {
-                alertId: alertDoc._id.toString()
-              });
+                // Trigger dynamic purchase in ExecutionEngine
+                try {
+                  const { ExecutionEngine } = await import('./ExecutionEngine');
+                  // ExecutionEngine internally checks alertDoc.scoreSnapshot.positionSize
+                  await ExecutionEngine.openTrade(alertDocSaved, token, 0.5, 0.5, 0.2, 'NORMAL');
+                } catch (execErr: any) {
+                  logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
+                }
+
+                await alertsQueue.add('send-telegram-alert', {
+                  alertId: alertDocSaved._id.toString()
+                });
+              }
             }
           } finally {
             if (redisLockAcquired) {
@@ -292,7 +304,7 @@ export class AlphaScoreEngine {
             momentumScore: featuresResult.velocity_final / 15,
             socialScore: featuresResult.smart_money_ratio_final,
             liquidityScore: token.liquidity ? Math.min(1.0, token.liquidity / 10000) : 0,
-            distributionScore: featuresResult.snapshots[12]?.entropy / 5 || 0,
+            distributionScore: featuresResult.snapshots[featuresResult.snapshots.length - 1]?.entropy / 5 || 0,
             marketCapScore: token.marketcap > 0 ? Math.min(1.0, Math.max(0, Math.log10(token.marketcap / 5000) / 3)) : 0
           },
           gates: {
