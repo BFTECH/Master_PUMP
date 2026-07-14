@@ -218,7 +218,7 @@ export class HeartbeatCron {
 
 No se han detectado señales MOON recientes.
 
-<i>Las señales MOON aparecen con una frecuencia promedio de 1 a 2 verdaderos Moons diarios (aprox. 1 por cada 99 señales gatilladas). Mantén la paciencia, el francotirador sigue apuntando.</i>
+<i>Las señales MOON aparecen con una frecuencia promedio de 1 a 2 verdaderos Moons diarios (aprox. 1 por cada 13 señales gatilladas, tras el blindaje de entropía). Mantén la paciencia, el francotirador sigue apuntando.</i>
 
 ⏱ <b>Silence Duration:</b> ${silenceText}
 🔌 <b>RPC Status:</b> ${rpcStatus}
