@@ -22,4 +22,26 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 
 ## 3. Deployment Workflow
 
-*   **No Local Builds:** The TypeScript codebase compiles and builds via GitHub Actions. Do not run `npm run build`, `tsc`, or package installation tasks locally. Instead, write correct TypeScript, stage the files, commit, and push to trigger the remote CI/CD pipeline.
+*   **No Local Builds:** The TypeScript codebase compiles and builds via GitHub Actions. Do not run `npm run build`, `tsc`, or package installation tasks locally. Instead, write correct TypeScript, stage the files, commit, and push to trigger the remote CI/CD pipeline. All code generation, dependencies, or changes must be committed directly to trigger CI/CD builds remotely.
+
+---
+
+## 4. Environment & RPC Constraints
+
+*   **RPC Free Tier Limitation:** This bot runs on a **Free Tier** for all Solana RPC connections (including Helius, which has a hard cap of 10 requests per second, and Shyft/GetBlock).
+*   **Prevent RPC Rate Limits:** All AIs modifying this project must ensure the system does not exceed these rate limits:
+    *   Never introduce intensive polling loops, heavy parallel queries, or multiple concurrent RPC requests without rate-limiting.
+    *   Do not modify rate-limiting configuration variables (`RPC_MAX_TOKENS`, `RPC_REFILL_RATE`) to higher values unless explicitly requested and backed by upgraded API plan keys.
+    *   Always rely on the built-in `RpcProvider` / `RpcPoolManager` rate-limiting mechanism and handle HTTP 429 (Rate Limit Exceeded) errors gracefully by using exponential backoff or falling back to other providers in the pool.
+
+---
+
+## 5. Sniper Strategy & Engine Filters (DO NOT MODIFY)
+
+*   **Entropy & Liquidity Guards:** The `AlphaScoreEngine` (`AlphaScoreEngine.ts`) implements strict filters for the Sniper Strategy to prevent late entries and bundled rugs. 
+    *   **Entropy:** Token entropy MUST be > 1.0 (to avoid developer bundles). Do NOT normalize or alter the entropy math as it breaks this filter.
+    *   **Liquidity:** Liquidity MUST be exactly 0 (to catch tokens pre-indexing). Do NOT relax this to `> 0`.
+    *   **Age:** Token age MUST be <= 6 seconds.
+*   **Signal Throttler:** The daily limit in `SignalThrottler.ts` has been effectively removed (`MAX_HC = 9999`) to allow all perfect `alphaScore = 62` signals to emit. Do NOT re-introduce a low cap without user authorization, as it silences valid signals due to the rigorous sniper filters.
+*   **Concurrency:** `SignalThrottler.ts` uses an atomic spinlock in Redis (`attemptCommit`) to prevent race conditions during high-concurrency bursts. Do NOT separate the check and commit phases, and do NOT remove the Redis spinlock.
+*   **RPC Quarantines:** `RpcPoolManager.ts` enforces strict 60-second quarantines for endpoints hit with `429` (Rate Limits). Do NOT bypass this quarantine cooldown during the background reset loop.
