@@ -9,6 +9,7 @@ import { startRpcHealthPolling } from '../utils/rpcHealth';
 import { runSolvencyCheck } from '../utils/solvencyBuffer';
 import { getTokenProgramId } from '../utils/tokenUtils';
 import { RpcPoolManager } from '../providers/RpcPoolManager';
+import Alert from '../models/Alert';
 
 dotenv.config();
 
@@ -201,24 +202,51 @@ const solvencyBufferLoop = async () => {
   }
 };
 
+// ─── MOON HEARTBEAT LOOP ──────────────────────────────────────────────────────
+let isMoonHeartbeatRunning = false;
+const moonHeartbeatLoop = async () => {
+  if (isMoonHeartbeatRunning) return;
+  isMoonHeartbeatRunning = true;
+  try {
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    // Buscamos si hubo alguna alerta de tipo moon (Alpha=62) en las ultimas 2 horas
+    const count = await Alert.countDocuments({
+      createdAt: { $gte: twoHoursAgo },
+      'scoreSnapshot.alphaScore': 62
+    });
+
+    if (count === 0) {
+      await sendLog(`📉 *REPORTE MOON*\n\nNo se han detectado señales moon en las últimas 2 horas. Recuerda mantener la paciencia: las señales moon puras aparecen con una frecuencia promedio diaria de 1.5 tokens (aprox. 1 a 2 al día).`);
+    }
+  } catch (err) {
+    console.error('Moon heartbeat error:', err);
+  } finally {
+    isMoonHeartbeatRunning = false;
+  }
+};
+
 // ─── START LOOPS ──────────────────────────────────────────────────────────────
 const whaleIntervalHandle = setInterval(whaleAlertLoop, 180000); // Every 3 minutes (uses Helius RPC)
 const balanceIntervalHandle = setInterval(balanceCacheLoop, 60000); // Every 60 seconds (updates cache in DB)
 const solvencyIntervalHandle = setInterval(solvencyBufferLoop, 120000); // Every 120 seconds
+const moonHeartbeatIntervalHandle = setInterval(moonHeartbeatLoop, 2 * 60 * 60 * 1000); // Every 2 hours
 
 // Initial runs
 const whaleTimeoutHandle = setTimeout(whaleAlertLoop, 5000);
 const balanceTimeoutHandle = setTimeout(balanceCacheLoop, 10000);
 const solvencyTimeoutHandle = setTimeout(solvencyBufferLoop, 15000);
+const moonHeartbeatTimeoutHandle = setTimeout(moonHeartbeatLoop, 60000);
 
 const gracefulStop = (signal: string): void => {
   console.log(`⏹️ Worker: Señal ${signal} recibida. Cerrando worker limpiamente...`);
   clearInterval(whaleIntervalHandle);
   clearInterval(balanceIntervalHandle);
   clearInterval(solvencyIntervalHandle);
+  clearInterval(moonHeartbeatIntervalHandle);
   clearTimeout(whaleTimeoutHandle);
   clearTimeout(balanceTimeoutHandle);
   clearTimeout(solvencyTimeoutHandle);
+  clearTimeout(moonHeartbeatTimeoutHandle);
   process.exit(0);
 };
 
