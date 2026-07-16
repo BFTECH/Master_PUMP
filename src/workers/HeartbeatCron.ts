@@ -214,11 +214,11 @@ export class HeartbeatCron {
       }
 
       const message = `
-🌑 <b>MOON RADAR STATUS</b>
+🛡️ <b>SAFE EARLY RADAR STATUS</b>
 
-No se han detectado señales MOON recientes.
+No se han detectado señales SAFE EARLY recientes.
 
-<i>Las señales MOON aparecen con una frecuencia promedio de 1 a 2 verdaderos Moons diarios (aprox. 1 por cada 13 señales gatilladas, tras el blindaje de entropía). Mantén la paciencia, el francotirador sigue apuntando.</i>
+<i>La estrategia Safe Early apunta a sobrevivientes orgánicos con una frecuencia esperada de ~20 señales diarias altamente filtradas. Mantén la paciencia, el radar está enfocado en liquidez sólida y tracción real.</i>
 
 ⏱ <b>Silence Duration:</b> ${silenceText}
 🔌 <b>RPC Status:</b> ${rpcStatus}
