@@ -170,14 +170,18 @@ export class AlphaScoreEngine {
       const entropy = featuresResult.snapshots[featuresResult.snapshots.length - 1]?.entropy || 0;
       const currentLiquidity = token.liquidity || 0;
       
-      // Firma MOON (Refinada): Alpha 62, Risk 38, edad <= 6s, Entropy > 1.0, Liquidity == 0
-      const isMoonSignal = finalScore === 62 && 
-                           token.riskScore === 38 && 
-                           ageMs <= 6000 && 
-                           entropy > 1.0 && 
-                           currentLiquidity === 0;
+      const currentVelocity = token.buyVelocity || 0;
+      const currentMc = token.marketcap || 0;
+      
+      // Firma SAFE EARLY (Sobrevivientes Sólidos)
+      const isSafeEarlySignal = ageMs >= 45000 && 
+                                ageMs <= 120000 && 
+                                currentLiquidity >= 8000 && 
+                                currentVelocity >= 0.2 && 
+                                currentVelocity <= 1.5 && 
+                                currentMc >= 4000;
 
-      if (isMoonSignal) {
+      if (isSafeEarlySignal) {
         let redisLockAcquired = false;
         const lockKey = `lock:alert:${mint}`;
         let shouldCheckAlert = true;
@@ -204,7 +208,7 @@ export class AlphaScoreEngine {
             });
 
             if (!recentAlert) {
-              const attemptCommit = await SignalThrottler.attemptCommit(mint, finalScore, token.symbol, 'high_conviction');
+              const attemptCommit = await SignalThrottler.attemptCommit(mint, finalScore, token.symbol, 'safe_early');
               if (!attemptCommit) {
                 logger.info(`[ALPHA_SCORE_ENGINE] 🛑 Signal Throttled | ${token.symbol} (${mint}) | Score=${finalScore}`);
               } else {
@@ -215,7 +219,7 @@ export class AlphaScoreEngine {
 
                 const alertDoc = new Alert({
                   tokenMint: mint,
-                  alertType: 'high_conviction',
+                  alertType: 'safe_early',
                   scoreSnapshot: {
                     alphaScore: finalScore,
                     riskScore: token.riskScore,
@@ -244,7 +248,7 @@ export class AlphaScoreEngine {
                     alertId: alertDocSaved._id,
                     timestamp: new Date(),
                     finalScore: finalScore,
-                    alertType: 'high_conviction',
+                    alertType: 'safe_early',
                     features: {
                       momentumScore: featuresResult.velocity_final / 15,
                       qualityScore: featuresResult.smart_money_ratio_final,

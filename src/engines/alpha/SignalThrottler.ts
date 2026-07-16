@@ -1,7 +1,7 @@
 import { QueueManager } from '../../queue/QueueManager';
 import { logger } from '../../shared/logger';
 
-export type SignalType = 'high_conviction' | 'early_alpha';
+export type SignalType = 'high_conviction' | 'early_alpha' | 'safe_early';
 
 interface ThrottleSlot {
   mint: string;
@@ -14,6 +14,7 @@ interface ThrottleSlot {
  *
  * HIGH_CONVICTION: max 5/day — top-5 by finalScore, overwrite on superior score.
  * EARLY_ALPHA:     max 15/day — same mechanism, separate counter.
+ * SAFE_EARLY:      max 20/day — stable survivor tokens.
  *
  * Uses Redis for cross-process shared state.
  * Resets automatically at UTC midnight via TTL on the ranking keys.
@@ -26,11 +27,14 @@ interface ThrottleSlot {
 export class SignalThrottler {
   private static readonly HC_KEY      = 'pulse:throttle:hc:ranking';
   private static readonly EA_KEY      = 'pulse:throttle:ea:ranking';
+  private static readonly SE_KEY      = 'pulse:throttle:se:ranking';
   private static readonly HC_LOCK_KEY = 'pulse:throttle:hc:lock';
   private static readonly EA_LOCK_KEY = 'pulse:throttle:ea:lock';
+  private static readonly SE_LOCK_KEY = 'pulse:throttle:se:lock';
 
   private static readonly MAX_HC = 9999; // Límite removido a petición del usuario
   private static readonly MAX_EA = 9999;
+  private static readonly MAX_SE = 20; // 20 safe early signals per day
 
   // TTL in seconds until midnight UTC
   private static secondsUntilMidnightUTC(): number {
@@ -57,9 +61,9 @@ export class SignalThrottler {
     type: SignalType
   ): Promise<boolean> {
     const redis = QueueManager.getRedisConnection();
-    const key     = type === 'high_conviction' ? this.HC_KEY      : this.EA_KEY;
-    const lockKey = type === 'high_conviction' ? this.HC_LOCK_KEY : this.EA_LOCK_KEY;
-    const max     = type === 'high_conviction' ? this.MAX_HC       : this.MAX_EA;
+    const key     = type === 'high_conviction' ? this.HC_KEY      : (type === 'safe_early' ? this.SE_KEY : this.EA_KEY);
+    const lockKey = type === 'high_conviction' ? this.HC_LOCK_KEY : (type === 'safe_early' ? this.SE_LOCK_KEY : this.EA_LOCK_KEY);
+    const max     = type === 'high_conviction' ? this.MAX_HC       : (type === 'safe_early' ? this.MAX_SE : this.MAX_EA);
 
     const maxRetries = 10;
     const retryDelayMs = 50;

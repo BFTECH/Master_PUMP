@@ -5,6 +5,7 @@ export interface IAlert extends Document {
   alertType: 
     | 'radar' 
     | 'early_alpha' 
+    | 'safe_early'
     | 'momentum_surge' 
     | 'smart_money_entry' 
     | 'migration' 
@@ -58,7 +59,7 @@ const AlertSchema = new Schema<IAlert>({
   alertType: {
     type: String,
     enum: [
-      'radar', 'early_alpha', 'momentum_surge', 'smart_money_entry', 'migration', 'risk_warning', 'high_conviction',
+      'radar', 'early_alpha', 'safe_early', 'momentum_surge', 'smart_money_entry', 'migration', 'risk_warning', 'high_conviction',
       'shadow_high_conviction', 'shadow_early_alpha'
     ],
     required: true
