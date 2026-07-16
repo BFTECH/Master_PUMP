@@ -218,7 +218,7 @@ export class HeartbeatCron {
 
 No se han detectado señales SAFE EARLY recientes.
 
-<i>La estrategia Safe Early apunta a sobrevivientes orgánicos con una frecuencia esperada de ~20 señales diarias altamente filtradas. Mantén la paciencia, el radar está enfocado en liquidez sólida y tracción real.</i>
+<i>El francotirador está camuflado entre los arbustos. 🥷 La estrategia Safe Early es de gatillo pesado (~20 señales al día). Solo disparamos si la liquidez es sólida y la tracción es 100% humana; no gastamos balas en basura. ¡Paciencia, el objetivo ya caerá!</i>
 
 ⏱ <b>Silence Duration:</b> ${silenceText}
 🔌 <b>RPC Status:</b> ${rpcStatus}
