@@ -97,10 +97,14 @@ export class AlphaScoreEngine {
       const bundledSup = bd?.bundledSupply || 0;
       const recDeployer = bd?.recycledDeployer || 0;
       
+      // Asegurar que al menos el trade génesis (creador) esté indexado
+      const tradeCount = await Trade.countDocuments({ mint });
+
       const isSniperSignal = ageMs <= 6000 && 
                              currentLiquidity === 0 &&
                              bundledSup < 0.2 &&
-                             recDeployer === 0;
+                             recDeployer === 0 &&
+                             tradeCount > 0;
 
       if (isSniperSignal) {
         logger.info(`[ALPHA_SCORE_ENGINE] 🎯 SNIPER BYPASS TRIGGERED for ${token.symbol} (${mint})`);
