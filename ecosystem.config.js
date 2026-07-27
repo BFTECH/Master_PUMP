@@ -7,7 +7,8 @@ module.exports = {
     {
       name: 'pulse-ingestion',
       script: './dist/ingestion/index.js',
-      node_args: '--max-old-space-size=512',
+      node_args: '--max-old-space-size=300',
+      max_memory_restart: '320M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
@@ -40,7 +41,8 @@ module.exports = {
     {
       name: 'pulse-workers',
       script: './dist/queue/index.js',
-      node_args: '--max-old-space-size=768',
+      node_args: '--max-old-space-size=384',
+      max_memory_restart: '400M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
@@ -73,7 +75,8 @@ module.exports = {
     {
       name: 'pulse-bot',
       script: './dist/bot/pulseBot.js',
-      node_args: '--max-old-space-size=256',
+      node_args: '--max-old-space-size=150',
+      max_memory_restart: '180M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
