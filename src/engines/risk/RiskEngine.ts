@@ -97,7 +97,7 @@ export class RiskEngine {
           RugDetectors.washTrading(mint),
           RugDetectors.sniperOnlyActivity(mint),
           RugDetectors.fakeMomentum(mint),
-          RugDetectors.instantDumps(mint),
+          RugDetectors.instantDumps(mint, token.creator),
           RugDetectors.suspiciousHolderDist(mint),
           RugDetectors.sameFundingWallets(mint),
         ]);

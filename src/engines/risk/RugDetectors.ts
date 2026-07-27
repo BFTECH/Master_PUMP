@@ -226,8 +226,21 @@ export class RugDetectors {
    * Weight: 0.05
    * Single sell of >5% supply (50,000,000 tokens) or rapid dump.
    */
-  public static async instantDumps(mint: string): Promise<number> {
+  public static async instantDumps(mint: string, creator?: string): Promise<number> {
     try {
+      // 1. Venta temprana por parte del creador (Micro-Rug)
+      if (creator) {
+        const creatorSell = await Trade.findOne({
+          mint,
+          wallet: creator,
+          side: 'sell'
+        });
+        if (creatorSell) {
+          return 1.0;
+        }
+      }
+
+      // 2. Dump masivo (>5% del supply) por cualquier otra billetera
       const largeSell = await Trade.findOne({
         mint,
         side: 'sell',
