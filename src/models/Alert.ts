@@ -12,7 +12,8 @@ export interface IAlert extends Document {
     | 'risk_warning' 
     | 'high_conviction'
     | 'shadow_high_conviction'
-    | 'shadow_early_alpha';
+    | 'shadow_early_alpha'
+    | 'organic_momentum';
   scoreSnapshot: {
     alphaScore: number;
     riskScore: number;
@@ -60,7 +61,7 @@ const AlertSchema = new Schema<IAlert>({
     type: String,
     enum: [
       'radar', 'early_alpha', 'safe_early', 'momentum_surge', 'smart_money_entry', 'migration', 'risk_warning', 'high_conviction',
-      'shadow_high_conviction', 'shadow_early_alpha'
+      'shadow_high_conviction', 'shadow_early_alpha', 'organic_momentum'
     ],
     required: true
   },

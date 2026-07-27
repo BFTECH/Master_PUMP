@@ -15,14 +15,14 @@ export class MomentumEngine {
       }
 
       // We need at least 60 seconds of life
-      const ageMs = Date.now() - token.firstSeenAt;
+      const ageMs = Date.now() - token.firstSeenAt.getTime();
       if (ageMs < 50000) { // Small buffer in case queue is slightly fast
         logger.debug(`[MOMENTUM_ENGINE] Token ${mint} is too young (${ageMs}ms)`);
         return;
       }
 
       // Fetch trades in the first 60 seconds
-      const first60sTime = token.firstSeenAt + 60000;
+      const first60sTime = token.firstSeenAt.getTime() + 60000;
       
       const trades = await Trade.find({ 
         mint,
@@ -78,15 +78,15 @@ export class MomentumEngine {
       
       if (canEmit) {
         const payload = {
-          mint,
-          symbol: token.symbol,
-          alphaScore: 90,
-          type: 'organic_momentum',
-          metrics: {
-            walletsFirstMin: uniqueWallets.size,
-            highestBuySol: highestIndividualBuySol
+          tokenMint: mint,
+          alertType: 'organic_momentum',
+          scoreSnapshot: {
+            alphaScore: 90,
+            riskScore: 0,
+            buyVelocity: uniqueWallets.size,
+            momentumScore: highestIndividualBuySol
           },
-          detectedAt: new Date(),
+          createdAt: new Date(),
         };
 
         const alert = new Alert(payload);
