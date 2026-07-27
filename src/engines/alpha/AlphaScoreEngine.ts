@@ -174,10 +174,9 @@ export class AlphaScoreEngine {
       const currentMc = token.marketcap || 0;
       
       // Firma SOBREVIVIENTES SÓLIDOS (Crecimiento Orgánico Sostenido)
-      const isSafeEarlySignal = ageMs >= 45000 && 
-                                ageMs <= 90000 && 
-                                currentVelocity >= 0.2 && 
-                                currentVelocity <= 2.0 && 
+      const isSafeEarlySignal = ageMs <= 6000 && 
+                                entropy > 1.0 && 
+                                currentLiquidity === 0 &&
                                 (token.riskScore || 0) <= 20;
 
       if (isSafeEarlySignal) {
