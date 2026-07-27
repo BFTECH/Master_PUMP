@@ -173,13 +173,12 @@ export class AlphaScoreEngine {
       const currentVelocity = token.buyVelocity || 0;
       const currentMc = token.marketcap || 0;
       
-      // Firma SAFE EARLY (Sobrevivientes Sólidos)
+      // Firma SOBREVIVIENTES SÓLIDOS (Crecimiento Orgánico Sostenido)
       const isSafeEarlySignal = ageMs >= 45000 && 
-                                ageMs <= 120000 && 
-                                currentLiquidity >= 8000 && 
+                                ageMs <= 90000 && 
                                 currentVelocity >= 0.2 && 
-                                currentVelocity <= 1.5 && 
-                                currentMc >= 4000;
+                                currentVelocity <= 2.0 && 
+                                (token.riskScore || 0) <= 20;
 
       if (isSafeEarlySignal) {
         let redisLockAcquired = false;

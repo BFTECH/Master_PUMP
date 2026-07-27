@@ -76,7 +76,7 @@ export class AlertFormatter {
       } else if (alert.alertType === 'early_alpha' || alert.scoreSnapshot.alphaScore >= 48) {
         statusLabel = '🟢 SEÑAL TEMPRANA';
       } else if (alert.alertType === 'safe_early') {
-        statusLabel = '🛡️ SAFE EARLY (CRECIMIENTO ORGÁNICO SOSTENIDO)';
+        statusLabel = '🛡️ SOBREVIVIENTE (CRECIMIENTO ORGÁNICO SOSTENIDO)';
       } else if (alert.alertType === 'momentum_surge') {
         statusLabel = '🔥 MOMENTUM SURGE (ACELERACIÓN DE VOLUMEN)';
       } else if (alert.alertType === 'smart_money_entry') {
@@ -90,7 +90,7 @@ export class AlertFormatter {
       let header = '🚨 <b>SEÑAL DE ALPHA DETECTADA</b>';
       if (alert.alertType === 'high_conviction') header = '🚀 <b>ALPHA DE ALTA CONVICCIÓN DETECTADO</b>';
       else if (alert.alertType === 'early_alpha') header = '🟢 <b>SEÑAL TEMPRANA DETECTADA</b>';
-      else if (alert.alertType === 'safe_early') header = '🛡️ <b>[SAFE EARLY] SEÑAL ORGÁNICA DETECTADA</b>';
+      else if (alert.alertType === 'safe_early') header = '🛡️ <b>[SOBREVIVIENTE] CRECIMIENTO ORGÁNICO DETECTADO</b>';
       else if (alert.alertType === 'radar') header = '👁️ <b>TOKEN RADAR DETECTADO</b>';
       else if (alert.alertType === 'momentum_surge') header = '🔥 <b>PUMP DE MOMENTUM DETECTADO</b>';
       else if (alert.alertType === 'smart_money_entry') header = '🧠 <b>COMPRA COORDINADA DE SMART MONEY</b>';
