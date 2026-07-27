@@ -69,11 +69,11 @@ export class AlphaScoreEngine {
       const bd = token.riskBreakdown;
       if (bd) {
         let blockReason: 'RECYCLED_DEPLOYER' | 'FAKE_LIQUIDITY' | 'BUNDLED_SUPPLY' | undefined;
-        if (bd.recycledDeployer && bd.recycledDeployer >= 1.0) {
+        if (bd.recycledDeployer && bd.recycledDeployer >= 0.7) {
           blockReason = 'RECYCLED_DEPLOYER';
-        } else if (bd.fakeLiquidity && bd.fakeLiquidity >= 1.0) {
+        } else if (bd.fakeLiquidity && bd.fakeLiquidity >= 0.7) {
           blockReason = 'FAKE_LIQUIDITY';
-        } else if (bd.bundledSupply && bd.bundledSupply >= 1.0) {
+        } else if (bd.bundledSupply && bd.bundledSupply >= 0.7) {
           blockReason = 'BUNDLED_SUPPLY';
         }
 
@@ -88,6 +88,85 @@ export class AlphaScoreEngine {
           return 0;
         }
       }
+
+      // ───────────────────────────────────────────────────────────────────────
+      // CAPA 1 — Sniper Filter (Bypass ML)
+      // ───────────────────────────────────────────────────────────────────────
+      const ageMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
+      const currentLiquidity = token.liquidity || 0;
+      const bundledSup = bd?.bundledSupply || 0;
+      const recDeployer = bd?.recycledDeployer || 0;
+      
+      const isSniperSignal = ageMs <= 6000 && 
+                             currentLiquidity === 0 &&
+                             bundledSup < 0.2 &&
+                             recDeployer === 0;
+
+      if (isSniperSignal) {
+        logger.info(`[ALPHA_SCORE_ENGINE] 🎯 SNIPER BYPASS TRIGGERED for ${token.symbol} (${mint})`);
+        
+        let redisLockAcquired = false;
+        const lockKey = `lock:alert:${mint}`;
+        let shouldCheckAlert = true;
+        try {
+          const redis = QueueManager.getRedisConnection();
+          const lockVal = await redis.set(lockKey, 'locked', 'PX', 5000, 'NX');
+          if (lockVal === 'OK') redisLockAcquired = true;
+          else shouldCheckAlert = false;
+        } catch (e: any) { }
+
+        if (shouldCheckAlert) {
+          try {
+            const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+            const recentAlert = await Alert.findOne({ tokenMint: mint, engineVersion: 'shadow_v2', createdAt: { $gte: fiveMinutesAgo } });
+            
+            if (!recentAlert) {
+              const finalScore = 99;
+              const positionSize = 0.15; // Max Kelly
+              const attemptCommit = await SignalThrottler.attemptCommit(mint, finalScore, token.symbol, 'safe_early');
+              
+              if (attemptCommit) {
+                const alertDoc = new Alert({
+                  tokenMint: mint,
+                  alertType: 'safe_early',
+                  scoreSnapshot: {
+                    alphaScore: finalScore, riskScore: 1, buyVelocity: token.buyVelocity || 0,
+                    smartMoneyCount: 0, positionSize: positionSize, marketScore: 500
+                  },
+                  marketcapAtAlert: token.marketcap || 0,
+                  telegramSent: false,
+                  createdAt: new Date(),
+                  isShadow: false,
+                  engineVersion: 'shadow_v2',
+                  engineName: 'shadow_v2'
+                });
+                await alertDoc.save();
+                alertDocSaved = alertDoc; 
+
+                try {
+                  const { ExecutionEngine } = await import('./ExecutionEngine');
+                  await ExecutionEngine.openTrade(alertDoc, token, 0.5, 0.5, 0.2, 'NORMAL');
+                } catch (e: any) {}
+
+                await alertsQueue.add('send-telegram-alert', { alertId: alertDoc._id.toString() });
+              }
+            }
+          } finally {
+            if (redisLockAcquired) {
+              try {
+                const redis = QueueManager.getRedisConnection();
+                await redis.del(lockKey);
+              } catch(e:any) {}
+            }
+          }
+        }
+        
+        token.alphaScore = 99;
+        token.riskScore = 1;
+        await token.save();
+        return 99; // Short-circuit, no ML
+      }
+
 
       const trades = await Trade.find({ mint }).sort({ timestamp: 1 }).lean();
       if (trades.length < 3) {
@@ -163,138 +242,7 @@ export class AlphaScoreEngine {
 
       await token.save();
 
-      // ───────────────────────────────────────────────────────────────────────
-      // Execution / Alert Triggering
-      // ───────────────────────────────────────────────────────────────────────
-      const ageMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
-      const entropy = featuresResult.snapshots[featuresResult.snapshots.length - 1]?.entropy || 0;
-      const currentLiquidity = token.liquidity || 0;
-      
-      const currentVelocity = token.buyVelocity || 0;
-      const currentMc = token.marketcap || 0;
-      
-      // Firma SOBREVIVIENTES SÓLIDOS (Crecimiento Orgánico Sostenido)
-      const isSafeEarlySignal = ageMs <= 6000 && 
-                                entropy > 1.0 && 
-                                currentLiquidity === 0 &&
-                                (token.riskScore || 0) <= 20;
-
-      if (isSafeEarlySignal) {
-        let redisLockAcquired = false;
-        const lockKey = `lock:alert:${mint}`;
-        let shouldCheckAlert = true;
-        try {
-          const redis = QueueManager.getRedisConnection();
-          const lockVal = await redis.set(lockKey, 'locked', 'PX', 5000, 'NX');
-          if (lockVal === 'OK') {
-            redisLockAcquired = true;
-          } else {
-            shouldCheckAlert = false;
-            logger.info(`[ALPHA_SCORE_ENGINE] Alert check locked for token ${mint} due to concurrency.`);
-          }
-        } catch (lockErr: any) {
-          logger.warn(`[ALPHA_SCORE_ENGINE] Redis lock acquisition failed, falling back without lock: ${lockErr.message}`);
-        }
-
-        if (shouldCheckAlert) {
-          try {
-            const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-            const recentAlert = await Alert.findOne({
-              tokenMint: mint,
-              engineVersion: 'shadow_v2',
-              createdAt: { $gte: fiveMinutesAgo }
-            });
-
-            if (!recentAlert) {
-              const attemptCommit = await SignalThrottler.attemptCommit(mint, finalScore, token.symbol, 'safe_early');
-              if (!attemptCommit) {
-                logger.info(`[ALPHA_SCORE_ENGINE] 🛑 Signal Throttled | ${token.symbol} (${mint}) | Score=${finalScore}`);
-              } else {
-                logger.info(
-                  `[ALPHA_SCORE_ENGINE] 🔔 ML Signal Triggered | ${token.symbol} (${mint}) | ` +
-                  `SurvivalProb=${pSurvival.toFixed(3)} expectedRoi=${expectedRoi.toFixed(3)} EV=${ev.toFixed(3)} Kelly=${positionSize.toFixed(3)}`
-                );
-
-                const alertDoc = new Alert({
-                  tokenMint: mint,
-                  alertType: 'safe_early',
-                  scoreSnapshot: {
-                    alphaScore: finalScore,
-                    riskScore: token.riskScore,
-                    buyVelocity: token.buyVelocity || 0,
-                    smartMoneyCount: smartWallets.length,
-                    positionSize: positionSize,
-                    marketScore: Math.round(expectedRoi * 100)
-                  },
-                  marketcapAtAlert: token.marketcap || 0,
-                  telegramSent: false,
-                  createdAt: new Date(),
-                  isShadow: false,
-                  engineVersion: 'shadow_v2', // Tag V3.1
-                  engineName: 'shadow_v2'
-                });
-                await alertDoc.save();
-                alertDocSaved = alertDoc;
-              }
-
-              if (alertDocSaved) {
-                // Save Feature Snapshot for Offline Attribution & Metrics
-                try {
-                  const FeatureSnapshot = require('../../models/FeatureSnapshot').default;
-                  const featureSnap = new FeatureSnapshot({
-                    mint,
-                    alertId: alertDocSaved._id,
-                    timestamp: new Date(),
-                    finalScore: finalScore,
-                    alertType: 'safe_early',
-                    features: {
-                      momentumScore: featuresResult.velocity_final / 15,
-                      qualityScore: featuresResult.smart_money_ratio_final,
-                      sustainabilityScore: featuresResult.entropy_slope,
-                      retention: featuresResult.smart_money_ratio_final,
-                      sellPressure: 0,
-                      churn: 0,
-                      organicGrowth: featuresResult.mc_slope,
-                      devScore: featuresResult.smart_money_ratio_final,
-                      smartMoneyCount: smartWallets.length,
-                      devTrustScore: featuresResult.smart_money_ratio_final,
-                      clusterTrustScore: 0,
-                      velocity_30s_pct: featuresResult.velocity_final,
-                      shannon_entropy: featuresResult.snapshots[featuresResult.snapshots.length - 1]?.entropy || 0,
-                      smart_money_ratio: featuresResult.smart_money_ratio_final
-                    }
-                  });
-                  await featureSnap.save();
-                } catch (snapErr: any) {
-                  logger.error(`[ALPHA_SCORE_ENGINE] Failed to save FeatureSnapshot: ${snapErr.message}`);
-                }
-
-                // Trigger dynamic purchase in ExecutionEngine
-                try {
-                  const { ExecutionEngine } = await import('./ExecutionEngine');
-                  // ExecutionEngine internally checks alertDoc.scoreSnapshot.positionSize
-                  await ExecutionEngine.openTrade(alertDocSaved, token, 0.5, 0.5, 0.2, 'NORMAL');
-                } catch (execErr: any) {
-                  logger.error(`[ALPHA_SCORE_ENGINE] Error opening execution trade: ${execErr.message}`);
-                }
-
-                await alertsQueue.add('send-telegram-alert', {
-                  alertId: alertDocSaved._id.toString()
-                });
-              }
-            }
-          } finally {
-            if (redisLockAcquired) {
-              try {
-                const redis = QueueManager.getRedisConnection();
-                await redis.del(lockKey);
-              } catch (unlockErr: any) {
-                logger.error(`[ALPHA_SCORE_ENGINE] Failed to release Redis lock: ${unlockErr.message}`);
-              }
-            }
-          }
-        }
-      }
+      // Sniper Filter moved to Capa 1
 
       // ───────────────────────────────────────────────────────────────────────
       // Decision Tracing (Unbiased validation feedback loop)
