@@ -3,7 +3,7 @@ import { logger } from '../../shared/logger';
 import { MetricsCollector } from '../../shared/metrics';
 import { RugDetectors } from './RugDetectors';
 import { RiskAnalysisResult } from './types';
-import { alphaScoringQueue } from '../../queue/queues';
+import { alphaScoringQueue, momentumScoringQueue } from '../../queue/queues';
 import { TradeReconstructionEngine } from '../tradeReconstruction/TradeReconstructionEngine';
 import { CacheManager } from '../../shared/cache';
 
@@ -168,6 +168,9 @@ export class RiskEngine {
 
       // Enqueue to Alpha scoring
       await alphaScoringQueue.add('alpha-scoring', { mint });
+      
+      // Enqueue to Momentum scoring with 60s delay
+      await momentumScoringQueue.add('momentum-scoring', { mint }, { delay: 60000 });
 
       const result: RiskAnalysisResult = {
         mint,

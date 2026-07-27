@@ -8,6 +8,7 @@ import { closeTokenAnalysisWorkers } from './workers/tokenAnalysisWorker';
 import { closeSmartMoneyWorker } from './workers/smartMoneyWorker';
 import { closeRiskAnalysisWorker } from './workers/riskAnalysisWorker';
 import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
+import { closeMomentumWorker } from './workers/momentumWorker';
 import { closeAlertWorker } from './workers/alertWorker';
 import { closeWalletProfileUpdateWorker } from './workers/walletProfileUpdateWorker';
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
@@ -75,6 +76,7 @@ async function startWorkers() {
       await closeSmartMoneyWorker();
       await closeRiskAnalysisWorker();
       await closeAlphaScoreWorker();
+      await closeMomentumWorker();
       await closeAlertWorker();
       await closeWalletProfileUpdateWorker();
       logger.info('All worker connections closed successfully.');
