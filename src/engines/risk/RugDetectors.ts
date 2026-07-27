@@ -40,16 +40,25 @@ export class RugDetectors {
    */
   public static async bundledSupply(mint: string): Promise<number> {
     try {
-      const balances = await this.getTraderBalances(mint);
-      const sortedBalances = Object.values(balances).sort((a, b) => b - a);
-      if (sortedBalances.length === 0) return 0;
+      const trades = await Trade.find({ mint, side: 'buy' }).select({ timestamp: 1, amountToken: 1 }).sort({ timestamp: 1 }).lean();
+      if (trades.length === 0) return 0;
 
-      const top3Sum = sortedBalances.slice(0, 3).reduce((sum, val) => sum + val, 0);
+      const genesisTime = trades[0].timestamp.getTime();
+      let bundledAmount = 0;
+
+      for (const t of trades) {
+        if (t.timestamp.getTime() <= genesisTime + 3000) {
+          bundledAmount += t.amountToken;
+        } else {
+          break; // Ya que están ordenados, podemos detenernos
+        }
+      }
+
       const totalSupply = 1000000000;
-      const ratio = top3Sum / totalSupply;
+      const ratio = bundledAmount / totalSupply;
 
-      // Scale to 1.0 if ratio >= 0.8
-      return Math.min(1.0, ratio / 0.8);
+      // Scale to 1.0 if ratio >= 0.15 (15% del supply comprado en los primeros 3 segundos)
+      return Math.min(1.0, ratio / 0.15);
     } catch (error) {
       return 0;
     }
@@ -103,8 +112,8 @@ export class RugDetectors {
       const totalSupply = 1000000000;
       const ratio = creatorBalance / totalSupply;
 
-      // Scale to 1.0 if ratio >= 0.10 (10%)
-      return Math.min(1.0, ratio / 0.10);
+      // Scale to 1.0 if ratio >= 0.05 (5%)
+      return Math.min(1.0, ratio / 0.05);
     } catch (error) {
       return 0;
     }
@@ -275,8 +284,8 @@ export class RugDetectors {
       }
 
       for (const count of fundingSources.values()) {
-        if (count >= 3) {
-          return 1.0; // High risk: 3+ buyers share the same source wallet
+        if (count >= 2) {
+          return 1.0; // High risk: 2+ buyers share the same source wallet
         }
       }
       return 0;
