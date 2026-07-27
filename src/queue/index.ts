@@ -36,8 +36,8 @@ async function startWorkers() {
   // Start Market Regime tracking cron
   marketRegimeCron.start();
 
-  // Start Heartbeat tracking cron
-  heartbeatCron.start();
+  // Start Heartbeat tracking cron (DISABLED per user request)
+  // heartbeatCron.start();
 
   // Start Quant Analytics cron (daily report)
   analyticsCron.start();
