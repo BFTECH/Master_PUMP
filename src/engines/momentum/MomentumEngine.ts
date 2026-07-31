@@ -91,7 +91,7 @@ export class MomentumEngine {
 
         const alert = new Alert(payload);
         await alert.save();
-        await alertsQueue.add('new_alert', payload);
+        await alertsQueue.add('send-telegram-alert', { alertId: alert._id.toString() });
         logger.info(`[MOMENTUM_ENGINE] Emitted 'organic_momentum' alert for ${mint}`);
       }
 

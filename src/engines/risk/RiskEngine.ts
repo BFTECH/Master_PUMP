@@ -166,8 +166,8 @@ export class RiskEngine {
       
       logger.info(`[RISK_ENGINE] Token ${token.symbol} (${mint}) analyzed. Rug Probability: ${rugProbability}%`);
 
-      // Enqueue to Alpha scoring (DISABLED: Muted to only allow Momentum)
-      // await alphaScoringQueue.add('alpha-scoring', { mint });
+      // Enqueue to Alpha scoring (ML pipeline for survivor detection)
+      await alphaScoringQueue.add('alpha-scoring', { mint });
       
       // Enqueue to Momentum scoring with 60s delay
       await momentumScoringQueue.add('momentum-scoring', { mint }, { delay: 60000 });

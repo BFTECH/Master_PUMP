@@ -118,13 +118,6 @@ class HybridRequestManagerService {
         return;
       }
 
-      // Check for initial buy/activity to prevent RPC spam
-      const initialSol = event.raw ? Number(event.raw.solAmount || 0) : 0;
-      if (initialSol === 0) {
-        logger.info(`[HYBRID_REQ_MANAGER] Token ${token.symbol || mint} has 0 initial buy. Skipping heavy RPC analysis.`);
-        return;
-      }
-
       // 3. Token Lock (prevent concurrent analysis for the same token)
       let lockPromise = this.tokenLocks.get(mint);
       if (lockPromise) {
