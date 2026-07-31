@@ -90,21 +90,34 @@ export class AlphaScoreEngine {
       }
 
       // ───────────────────────────────────────────────────────────────────────
-      // CAPA 1 — Sniper Filter (Bypass ML)
+      // CAPA 1 — Sniper Filter (Bypass ML) — CRITERIOS ENDURECIDOS
+      // Solo dispara cuando hay evidencia real de actividad orgánica temprana.
       // ───────────────────────────────────────────────────────────────────────
       const ageMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
-      const currentLiquidity = token.liquidity || 0;
       const bundledSup = bd?.bundledSupply || 0;
       const recDeployer = bd?.recycledDeployer || 0;
+      const fakeMom = bd?.fakeMomentum || 0;
       
       // Asegurar que al menos el trade génesis (creador) esté indexado
       const tradeCount = await Trade.countDocuments({ mint });
 
-      const isSniperSignal = ageMs <= 6000 && 
-                             currentLiquidity === 0 &&
-                             bundledSup < 0.2 &&
-                             recDeployer === 0 &&
-                             tradeCount > 0;
+      // Verificar actividad orgánica real: al menos 3 compradores únicos distintos del creador
+      let uniqueBuyers = 0;
+      let buyerDiversity = 0;
+      if (tradeCount >= 5) {
+        const buyers = await Trade.distinct('wallet', { mint, side: 'buy' });
+        uniqueBuyers = buyers.length;
+        buyerDiversity = uniqueBuyers / tradeCount; // ratio: >0.4 = buena distribución
+      }
+
+      const isSniperSignal = ageMs >= 20000 &&          // Mínimo 20s de vida (suficiente para ver actividad real)
+                             ageMs <= 60000 &&           // Máximo 60s (ventana temprana)
+                             uniqueBuyers >= 3 &&        // Al menos 3 compradores únicos (actividad orgánica real)
+                             buyerDiversity >= 0.4 &&    // Buena distribución de compradores (no 1-2 wallets)
+                             bundledSup < 0.2 &&         // Sin bundle masivo
+                             recDeployer === 0 &&        // Creador sin historial de rug
+                             fakeMom < 0.7 &&            // Sin momentum falso
+                             tradeCount >= 5;            // Al menos 5 trades reales
 
       if (isSniperSignal) {
         logger.info(`[ALPHA_SCORE_ENGINE] 🎯 SNIPER BYPASS TRIGGERED for ${token.symbol} (${mint})`);
