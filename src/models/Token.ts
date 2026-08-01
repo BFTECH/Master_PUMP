@@ -26,6 +26,10 @@ export interface IRiskBreakdown {
   instantDumps?: number;
   suspiciousHolderDist?: number;
   sameFundingWallets?: number;
+  /** Herfindahl-Hirschman Index of buyer volume concentration (0=perfectly distributed, 1=one wallet) */
+  buyerHHI?: number;
+  /** Number of sell trades executed by the token creator wallet */
+  creatorSells?: number;
 }
 
 export interface IRejectionDetails {
@@ -68,6 +72,8 @@ export interface IToken extends Document {
     instantDumps?: number;
     suspiciousHolderDist?: number;
     sameFundingWallets?: number;
+    buyerHHI?: number;
+    creatorSells?: number;
   };
   /** Reason a token was hard-blocked at Capa 0 gating */
   blockReason?: 'RECYCLED_DEPLOYER' | 'FAKE_LIQUIDITY' | 'BUNDLED_SUPPLY';
@@ -173,6 +179,8 @@ const TokenSchema = new Schema<IToken>({
     instantDumps: { type: Number },
     suspiciousHolderDist: { type: Number },
     sameFundingWallets: { type: Number },
+    buyerHHI: { type: Number },
+    creatorSells: { type: Number },
   },
   blockReason: { type: String, enum: ['RECYCLED_DEPLOYER', 'FAKE_LIQUIDITY', 'BUNDLED_SUPPLY'] },
   blockSeverity: { type: Number },

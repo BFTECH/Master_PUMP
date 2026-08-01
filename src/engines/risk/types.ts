@@ -12,5 +12,9 @@ export interface RiskAnalysisResult {
     instantDumps: number;
     suspiciousHolderDist: number;
     sameFundingWallets: number;
+    /** Herfindahl-Hirschman Index of buyer volume concentration */
+    buyerHHI: number;
+    /** Number of sell trades by the creator wallet */
+    creatorSells: number;
   };
 }

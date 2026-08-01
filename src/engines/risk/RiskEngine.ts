@@ -1,4 +1,5 @@
 import Token from '../../models/Token';
+import Trade from '../../models/Trade';
 import { logger } from '../../shared/logger';
 import { MetricsCollector } from '../../shared/metrics';
 import { RugDetectors } from './RugDetectors';
@@ -46,6 +47,29 @@ export class RiskEngine {
 
       // Reconstruct trades to ensure fresh data in MongoDB for detectors
       await TradeReconstructionEngine.reconstructTrades(mint);
+
+      // ── Compute HHI & creator sells from trades (shared between light & full packs) ──
+      const allTrades = await Trade.find({ mint }).sort({ timestamp: 1 }).lean();
+      let buyerHHI = 1.0;
+      let creatorSells = 0;
+      if (allTrades.length > 0) {
+        const creatorAddr = token.creator || '';
+        const buyerVolumes: Record<string, number> = {};
+        let totalBuyVol = 0;
+        for (const t of allTrades) {
+          if (t.side === 'sell' && creatorAddr && t.wallet === creatorAddr) {
+            creatorSells++;
+          }
+          if (t.side === 'buy') {
+            const vol = t.amountSol || 0;
+            buyerVolumes[t.wallet] = (buyerVolumes[t.wallet] || 0) + vol;
+            totalBuyVol += vol;
+          }
+        }
+        if (totalBuyVol > 0 && Object.keys(buyerVolumes).length > 0) {
+          buyerHHI = Object.values(buyerVolumes).reduce((sum, vol) => sum + Math.pow(vol / totalBuyVol, 2), 0);
+        }
+      }
 
       let bundledSupply = 0;
       let fakeLiquidity = 0;
@@ -143,6 +167,8 @@ export class RiskEngine {
         instantDumps,
         suspiciousHolderDist,
         sameFundingWallets,
+        buyerHHI,
+        creatorSells,
       };
 
       // If rug probability is extremely high, mark token status accordingly
@@ -186,6 +212,8 @@ export class RiskEngine {
           instantDumps,
           suspiciousHolderDist,
           sameFundingWallets,
+          buyerHHI,
+          creatorSells,
         }
       };
 

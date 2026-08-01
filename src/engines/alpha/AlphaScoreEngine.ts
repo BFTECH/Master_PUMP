@@ -93,6 +93,7 @@ export class AlphaScoreEngine {
       // CAPA 1 — Sniper Filter (Bypass ML) — TWO-GATE SYSTEM
       // Gate 1 (Pure Organic):  HHI<0.15 + zero sells → máxima confianza
       // Gate 2 (Active Organic): uniqueBuyers>=5 + creator no vendió → buena confianza
+      // HHI & creatorSells are pre-computed by RiskEngine in token.riskBreakdown (no Trade query)
       // Respaldado por backtesting masivo de 53 alertas (win rate 16%→44%)
       // ───────────────────────────────────────────────────────────────────────
       const ageMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
@@ -101,37 +102,19 @@ export class AlphaScoreEngine {
       const fakeMom = bd?.fakeMomentum || 0;
       const creator = token.creator || '';
       
-      // Fetch trades to compute organic activity features (HHI, creator sells, unique buyers)
-      const sniperTrades = await Trade.find({ mint }).sort({ timestamp: 1 }).lean();
-      const tradeCount = sniperTrades.length;
+      // Read HHI and creatorSells from riskBreakdown (pre-computed by RiskEngine lightweight pack)
+      const hhi = bd?.buyerHHI ?? 1.0;
+      const creatorSells = bd?.creatorSells ?? 0;
 
+      // Lightweight queries for trade count and unique buyers (index-only, no full scan)
+      const tradeCount = await Trade.countDocuments({ mint });
       let uniqueBuyers = 0;
-      let creatorSells = 0;
       let sellCount = 0;
-      let hhi = 1.0; // default: max concentration = one wallet does all volume
-
       if (tradeCount >= 5) {
-        // Single-pass: compute buyers, sells, creator sells, and HHI in one loop
-        const buyerSet = new Set<string>();
-        const buyerVolumes: Record<string, number> = {};
-        let totalBuyVol = 0;
-        for (const t of sniperTrades) {
-          if (t.side === 'buy') {
-            buyerSet.add(t.wallet);
-            const vol = t.amountSol || 0;
-            buyerVolumes[t.wallet] = (buyerVolumes[t.wallet] || 0) + vol;
-            totalBuyVol += vol;
-          } else {
-            sellCount++;
-            if (creator && t.wallet === creator) {
-              creatorSells++;
-            }
-          }
-        }
-        uniqueBuyers = buyerSet.size;
-        if (totalBuyVol > 0 && Object.keys(buyerVolumes).length > 0) {
-          hhi = Object.values(buyerVolumes).reduce((sum, vol) => sum + Math.pow(vol / totalBuyVol, 2), 0);
-        }
+        const buyers = await Trade.distinct('wallet', { mint, side: 'buy' });
+        uniqueBuyers = buyers.length;
+        const sells = await Trade.countDocuments({ mint, side: 'sell' });
+        sellCount = sells;
       }
 
       // ── Two-Gate Decision ──
