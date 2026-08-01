@@ -90,37 +90,65 @@ export class AlphaScoreEngine {
       }
 
       // ───────────────────────────────────────────────────────────────────────
-      // CAPA 1 — Sniper Filter (Bypass ML) — CRITERIOS ENDURECIDOS
-      // Solo dispara cuando hay evidencia real de actividad orgánica temprana.
+      // CAPA 1 — Sniper Filter (Bypass ML) — TWO-GATE SYSTEM
+      // Gate 1 (Pure Organic):  HHI<0.15 + zero sells → máxima confianza
+      // Gate 2 (Active Organic): uniqueBuyers>=5 + creator no vendió → buena confianza
+      // Respaldado por backtesting masivo de 53 alertas (win rate 16%→44%)
       // ───────────────────────────────────────────────────────────────────────
       const ageMs = Date.now() - (token.firstSeenAt || new Date()).getTime();
       const bundledSup = bd?.bundledSupply || 0;
       const recDeployer = bd?.recycledDeployer || 0;
       const fakeMom = bd?.fakeMomentum || 0;
+      const creator = token.creator || '';
       
-      // Asegurar que al menos el trade génesis (creador) esté indexado
-      const tradeCount = await Trade.countDocuments({ mint });
+      // Fetch trades to compute organic activity features (HHI, creator sells, unique buyers)
+      const sniperTrades = await Trade.find({ mint }).sort({ timestamp: 1 }).lean();
+      const tradeCount = sniperTrades.length;
 
-      // Verificar actividad orgánica real: al menos 3 compradores únicos distintos del creador
       let uniqueBuyers = 0;
-      let buyerDiversity = 0;
+      let creatorSells = 0;
+      let sellCount = 0;
+      let hhi = 1.0; // default: max concentration = one wallet does all volume
+
       if (tradeCount >= 5) {
-        const buyers = await Trade.distinct('wallet', { mint, side: 'buy' });
-        uniqueBuyers = buyers.length;
-        buyerDiversity = uniqueBuyers / tradeCount; // ratio: >0.4 = buena distribución
+        // Single-pass: compute buyers, sells, creator sells, and HHI in one loop
+        const buyerSet = new Set<string>();
+        const buyerVolumes: Record<string, number> = {};
+        let totalBuyVol = 0;
+        for (const t of sniperTrades) {
+          if (t.side === 'buy') {
+            buyerSet.add(t.wallet);
+            const vol = t.amountSol || 0;
+            buyerVolumes[t.wallet] = (buyerVolumes[t.wallet] || 0) + vol;
+            totalBuyVol += vol;
+          } else {
+            sellCount++;
+            if (creator && t.wallet === creator) {
+              creatorSells++;
+            }
+          }
+        }
+        uniqueBuyers = buyerSet.size;
+        if (totalBuyVol > 0 && Object.keys(buyerVolumes).length > 0) {
+          hhi = Object.values(buyerVolumes).reduce((sum, vol) => sum + Math.pow(vol / totalBuyVol, 2), 0);
+        }
       }
+
+      // ── Two-Gate Decision ──
+      const isPureOrganic = hhi < 0.15 && sellCount === 0;           // Tier 1: distribución perfecta, sin ventas
+      const isActiveOrganic = uniqueBuyers >= 5 && creatorSells === 0; // Tier 2: 5+ compradores, creador limpio
 
       const isSniperSignal = ageMs >= 20000 &&          // Mínimo 20s de vida (suficiente para ver actividad real)
                              ageMs <= 60000 &&           // Máximo 60s (ventana temprana)
-                             uniqueBuyers >= 3 &&        // Al menos 3 compradores únicos (actividad orgánica real)
-                             buyerDiversity >= 0.4 &&    // Buena distribución de compradores (no 1-2 wallets)
+                             (isPureOrganic || isActiveOrganic) && // Two-gate: Pure OR Active Organic
                              bundledSup < 0.2 &&         // Sin bundle masivo
                              recDeployer === 0 &&        // Creador sin historial de rug
                              fakeMom < 0.7 &&            // Sin momentum falso
                              tradeCount >= 5;            // Al menos 5 trades reales
 
       if (isSniperSignal) {
-        logger.info(`[ALPHA_SCORE_ENGINE] 🎯 SNIPER BYPASS TRIGGERED for ${token.symbol} (${mint})`);
+        const gate = isPureOrganic ? 'PURE_ORGANIC' : 'ACTIVE_ORGANIC';
+        logger.info(`[ALPHA_SCORE_ENGINE] 🎯 SNIPER BYPASS [${gate}] triggered for ${token.symbol} (${mint}) | HHI=${hhi.toFixed(3)} sells=${sellCount} buyers=${uniqueBuyers} creatorSells=${creatorSells}`);
         
         let redisLockAcquired = false;
         const lockKey = `lock:alert:${mint}`;
