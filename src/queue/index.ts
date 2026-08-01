@@ -16,6 +16,7 @@ import { marketRegimeCron } from '../workers/MarketRegimeCron';
 import { observabilityCron } from '../workers/ObservabilityCron';
 import { heartbeatCron } from '../workers/HeartbeatCron';
 import { analyticsCron } from '../workers/AnalyticsCron';
+import { dailyWinnersCron } from '../workers/DailyWinnersCron';
 import Token from '../models/Token';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
@@ -41,6 +42,9 @@ async function startWorkers() {
 
   // Start Quant Analytics cron (daily report)
   analyticsCron.start();
+
+  // Start Daily Winners Report cron (10:00 UTC)
+  dailyWinnersCron.start();
 
   // P4: Start Smart Wallet auto-profiler cron
   AutoProfiler.start();
