@@ -48,27 +48,27 @@ export class RiskEngine {
       // Reconstruct trades to ensure fresh data in MongoDB for detectors
       await TradeReconstructionEngine.reconstructTrades(mint);
 
-      // ── Compute HHI & creator sells from trades (shared between light & full packs) ──
-      const allTrades = await Trade.find({ mint }).sort({ timestamp: 1 }).lean();
+      // ── Compute HHI & creator sells via MongoDB aggregation (O(buyers) memory, not O(trades)) ──
+      const creatorAddr = token.creator || '';
+
+      // HHI: aggregate per-wallet buy volumes on MongoDB side → tiny result set
+      const buyerGroups = await Trade.aggregate([
+        { $match: { mint, side: 'buy' } },
+        { $group: { _id: '$wallet', totalVol: { $sum: '$amountSol' } } }
+      ]);
+
       let buyerHHI = 1.0;
+      if (buyerGroups.length > 0) {
+        const totalBuyVol = buyerGroups.reduce((sum: number, g: any) => sum + g.totalVol, 0);
+        if (totalBuyVol > 0) {
+          buyerHHI = buyerGroups.reduce((sum: number, g: any) => sum + Math.pow(g.totalVol / totalBuyVol, 2), 0);
+        }
+      }
+
+      // Creator sells: cheap index-only count on { mint, side, wallet }
       let creatorSells = 0;
-      if (allTrades.length > 0) {
-        const creatorAddr = token.creator || '';
-        const buyerVolumes: Record<string, number> = {};
-        let totalBuyVol = 0;
-        for (const t of allTrades) {
-          if (t.side === 'sell' && creatorAddr && t.wallet === creatorAddr) {
-            creatorSells++;
-          }
-          if (t.side === 'buy') {
-            const vol = t.amountSol || 0;
-            buyerVolumes[t.wallet] = (buyerVolumes[t.wallet] || 0) + vol;
-            totalBuyVol += vol;
-          }
-        }
-        if (totalBuyVol > 0 && Object.keys(buyerVolumes).length > 0) {
-          buyerHHI = Object.values(buyerVolumes).reduce((sum, vol) => sum + Math.pow(vol / totalBuyVol, 2), 0);
-        }
+      if (creatorAddr) {
+        creatorSells = await Trade.countDocuments({ mint, side: 'sell', wallet: creatorAddr });
       }
 
       let bundledSupply = 0;
