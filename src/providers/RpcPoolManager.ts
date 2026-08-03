@@ -25,7 +25,7 @@ const fetchWithTimeout = (url: string, options: any = {}) => {
 export interface RpcEndpoint {
   name: string;
   url: string;
-  type: 'helius' | 'alchemy' | 'validationcloud' | 'getblock';
+  type: 'helius' | 'alchemy' | 'validationcloud' | 'getblock' | 'quicknode';
   connection: Connection;
   isUp: boolean;
   latencyMs: number;
@@ -92,7 +92,29 @@ class RpcPoolManagerService {
       });
     }
 
-    // 2. Add Alchemy endpoint (fallback for general use)
+    // 2. Add QuickNode endpoint
+    if (config.quicknodeRpcUrl) {
+      this.endpoints.push({
+        name: 'quicknode',
+        url: config.quicknodeRpcUrl,
+        type: 'quicknode',
+        connection: new Connection(config.quicknodeRpcUrl, {
+          commitment: 'confirmed',
+          fetch: fetchWithTimeout as any
+        }),
+        isUp: true,
+        latencyMs: 0,
+        failureRate: 0,
+        recentResults: [],
+        budgetLimit: 5000000,
+        consecutiveFailures: 0,
+        state: 'HEALTHY',
+        lastStateTransition: Date.now(),
+        creditsUsed: 0,
+      });
+    }
+
+    // 3. Add Alchemy endpoint (fallback for general use)
     if (config.alchemyRpcUrl) {
       this.endpoints.push({
         name: 'alchemy',
@@ -268,6 +290,7 @@ class RpcPoolManagerService {
       // Helius Free plan is limited to 10 req/s — saturates under load. Reserve it as last resort.
       return [
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'quicknode'),
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
@@ -276,6 +299,7 @@ class RpcPoolManagerService {
       // analysis (heavy tx parsing) -> ValidationCloud first (healthy, low latency), then Alchemy, GetBlock, Helius last
       return [
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'quicknode'),
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
@@ -284,6 +308,7 @@ class RpcPoolManagerService {
       // monitoring (balances, slot) -> ValidationCloud first, then Alchemy, GetBlock, Helius last
       return [
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'quicknode'),
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
