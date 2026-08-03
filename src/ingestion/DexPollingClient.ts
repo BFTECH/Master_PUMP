@@ -5,14 +5,16 @@ import { EventNormalizer } from './EventNormalizer';
 import { EventLakeCollector } from './EventLakeCollector';
 import { HybridRequestManager } from './HybridRequestManager';
 
-export class MeteoraPollingClient {
+export type SupportedDex = 'meteora' | 'raydium' | 'orca';
+
+export class DexPollingClient {
   private isRunning = false;
   private readonly intervalMs = 60000;
 
   public async start() {
     if (this.isRunning) return;
     this.isRunning = true;
-    logger.info('[METEORA_POLLING] Starting Meteora DexScreener polling client (Sequential scheduler)');
+    logger.info('[DEX_POLLING] Starting Multi-DEX Polling Client (Meteora, Raydium, Orca)');
     
     // Start sequential scheduler
     this.loop();
@@ -20,7 +22,7 @@ export class MeteoraPollingClient {
 
   public stop() {
     this.isRunning = false;
-    logger.info('[METEORA_POLLING] Stopping Meteora polling client');
+    logger.info('[DEX_POLLING] Stopping Multi-DEX polling client');
   }
 
   private async loop() {
@@ -30,7 +32,7 @@ export class MeteoraPollingClient {
       try {
         await this.poll();
       } catch (err: any) {
-        logger.error(`[METEORA_POLLING] Poll error: ${err.message}`);
+        logger.error(`[DEX_POLLING] Poll error: ${err.message}`);
       }
 
       const elapsed = Date.now() - start;
@@ -63,7 +65,7 @@ export class MeteoraPollingClient {
         const mint = profile.tokenAddress;
         if (!mint) continue;
 
-        const isKnown = await redis.get(`pulse:meteora:seen:${mint}`);
+        const isKnown = await redis.get(`pulse:dex:seen:${mint}`);
         if (!isKnown) {
           newMints.push(mint);
         }
@@ -71,10 +73,14 @@ export class MeteoraPollingClient {
 
       if (newMints.length === 0) return;
 
-      // Buscar pares para confirmar si es Meteora
+      // Buscar pares para confirmar DEX (Meteora, Raydium, Orca)
       // DexScreener permite consultar hasta 30 tokens por comas
       const chunks = this.chunkArray(newMints, 30);
-      let meteoraCount = 0;
+      const dexStats: Record<SupportedDex, number> = {
+        meteora: 0,
+        raydium: 0,
+        orca: 0
+      };
 
       for (const chunk of chunks) {
         const url = `https://api.dexscreener.com/latest/dex/tokens/${chunk.join(',')}`;
@@ -87,41 +93,45 @@ export class MeteoraPollingClient {
             }
           });
           if (res.data && res.data.pairs) {
-            const meteoraPairs = res.data.pairs.filter((p: any) => p.dexId === 'meteora' && p.chainId === 'solana');
+            const supportedPairs = res.data.pairs.filter((p: any) => 
+              p.chainId === 'solana' && ['meteora', 'raydium', 'orca'].includes(p.dexId)
+            );
             
-            // Process discovered meteora pairs
-            for (const pair of meteoraPairs) {
+            for (const pair of supportedPairs) {
               const mint = pair.baseToken?.address;
               if (!mint) continue;
 
-              // Check if we already processed this in this same batch
-              const alreadyMarked = await redis.setnx(`pulse:meteora:seen:${mint}`, '1');
+              const dexId = pair.dexId as SupportedDex;
+
+              // Check if we already processed this token
+              const alreadyMarked = await redis.setnx(`pulse:dex:seen:${mint}`, '1');
               if (alreadyMarked === 0) continue; // 0 means key existed
 
-              // Set TTL for memory cleanup (e.g., 30 days)
-              await redis.expire(`pulse:meteora:seen:${mint}`, 2592000);
+              // Set TTL for memory cleanup (30 days)
+              await redis.expire(`pulse:dex:seen:${mint}`, 2592000);
               
-              meteoraCount++;
+              dexStats[dexId] = (dexStats[dexId] || 0) + 1;
 
-              // Emit event manually through the pipeline
-              this.handleNewMeteoraToken(pair);
+              // Emit event through pipeline
+              this.handleNewDexToken(pair, dexId);
             }
           }
         } catch (e: any) {
-          logger.error(`[METEORA_POLLING] Error fetching pairs chunk: ${e.message}`);
+          logger.error(`[DEX_POLLING] Error fetching pairs chunk: ${e.message}`);
         }
       }
 
-      if (meteoraCount > 0) {
-        logger.info(`[METEORA_POLLING] Discovered ${meteoraCount} new Meteora tokens in this cycle.`);
+      const totalDiscovered = dexStats.meteora + dexStats.raydium + dexStats.orca;
+      if (totalDiscovered > 0) {
+        logger.info(`[DEX_POLLING] Discovered ${totalDiscovered} new DEX tokens in this cycle (Meteora: ${dexStats.meteora}, Raydium: ${dexStats.raydium}, Orca: ${dexStats.orca}).`);
       }
 
     } catch (e: any) {
-      logger.error(`[METEORA_POLLING] Error fetching latest profiles: ${e.message}`);
+      logger.error(`[DEX_POLLING] Error fetching latest profiles: ${e.message}`);
     }
   }
 
-  private async handleNewMeteoraToken(pair: any) {
+  private async handleNewDexToken(pair: any, source: SupportedDex) {
     const rawEvent = {
       mint: pair.baseToken.address,
       name: pair.baseToken.name,
@@ -132,10 +142,10 @@ export class MeteoraPollingClient {
       txType: 'create'
     };
 
-    const normalized = EventNormalizer.normalize(rawEvent, 'meteora');
+    const normalized = EventNormalizer.normalize(rawEvent, source);
     if (!normalized || normalized.type !== 'NEW_TOKEN') return;
 
-    // Meteora tokens are inherently canonical
+    // DEX tokens from Meteora, Raydium, or Orca are inherently canonical
     normalized.canonical = true;
 
     // Pass directly to HybridRequestManager pipeline
@@ -151,3 +161,6 @@ export class MeteoraPollingClient {
     return result;
   }
 }
+
+// Backward compatibility alias
+export const MeteoraPollingClient = DexPollingClient;

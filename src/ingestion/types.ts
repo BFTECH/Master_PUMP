@@ -5,7 +5,7 @@ export interface NormalizedNewToken {
   symbol: string;
   creator: string;
   timestamp: Date;
-  source: 'pumpportal' | 'pumpdev' | 'meteora';
+  source: 'pumpportal' | 'pumpdev' | 'meteora' | 'raydium' | 'orca';
   canonical: boolean;
   raw: Record<string, any>;
 }
@@ -19,7 +19,7 @@ export interface NormalizedTrade {
   amountToken: number;
   timestamp: Date;
   txSignature?: string;
-  source: 'pumpportal' | 'pumpdev' | 'meteora';
+  source: 'pumpportal' | 'pumpdev' | 'meteora' | 'raydium' | 'orca';
   canonical: boolean;
 }
 
@@ -28,7 +28,7 @@ export interface NormalizedMigration {
   mint: string;
   pool: string;
   timestamp: Date;
-  source: 'pumpportal' | 'pumpdev' | 'meteora';
+  source: 'pumpportal' | 'pumpdev' | 'meteora' | 'raydium' | 'orca';
   canonical: boolean;
 }
 

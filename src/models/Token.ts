@@ -54,7 +54,7 @@ export interface IToken extends Document {
   buyVelocity: number;
   momentum: number;
   status: 'new' | 'candidate' | 'promising' | 'high_conviction_candidate' | 'watching' | 'graduated' | 'dead' | 'dead_early' | 'rugged';
-  source: 'pumpportal' | 'pumpdev' | 'manual' | 'meteora';
+  source: 'pumpportal' | 'pumpdev' | 'manual' | 'meteora' | 'raydium' | 'orca';
   totalSupply?: number;
   fdv?: number;
   metrics: ITokenMetric[];

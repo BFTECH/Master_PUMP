@@ -17,7 +17,7 @@ import { HealthMonitor } from '../shared/HealthMonitor';
 import { PumpPortalClient } from './PumpPortalClient';
 import { PumpDevClient } from './PumpDevClient';
 import { HybridRequestManager } from './HybridRequestManager';
-import { MeteoraPollingClient } from './MeteoraPollingClient';
+import { DexPollingClient } from './DexPollingClient';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
@@ -70,7 +70,7 @@ async function startIngestion() {
   // 3. Initialize dual-source WebSocket clients
   const pumpPortalClient = new PumpPortalClient();
   const pumpDevClient = new PumpDevClient();
-  const meteoraClient = new MeteoraPollingClient();
+  const dexClient = new DexPollingClient();
 
   // 4. Load initially tracked wallets
   await loadTrackedWallets(pumpPortalClient);
@@ -187,8 +187,8 @@ async function startIngestion() {
   logger.info('[INGESTION] Connecting to PumpDev stream...');
   pumpDevClient.connect();
 
-  logger.info('[INGESTION] Starting Meteora Polling Client...');
-  meteoraClient.start();
+  logger.info('[INGESTION] Starting Multi-DEX Polling Client (Meteora, Raydium, Orca)...');
+  dexClient.start();
 
   // Subscribe client to all tracked wallets
   trackedWallets.forEach(wallet => {
