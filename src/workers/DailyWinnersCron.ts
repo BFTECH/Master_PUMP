@@ -59,15 +59,18 @@ export class DailyWinnersCron {
     const tokens = await Token.find({ mint: { $in: mints } }).lean();
     const tokenMap = new Map(tokens.map(t => [t.mint, t]));
 
-    const winners: { symbol: string; mc: number; status: string }[] = [];
+    const winners: { rawSymbol: string; mc: number; status: string }[] = [];
     const seen = new Set<string>();
 
     for (const a of alerts) {
       const t = tokenMap.get(a.tokenMint);
       if (t && t.marketcap > 30000 && !seen.has(a.tokenMint)) {
         seen.add(a.tokenMint);
-        const safeSymbol = (t.symbol || '???').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        winners.push({ symbol: safeSymbol, mc: t.marketcap, status: t.status || 'unknown' });
+        winners.push({ 
+          rawSymbol: (t.symbol || '???').trim().substring(0, 7), 
+          mc: t.marketcap, 
+          status: t.status || 'unknown' 
+        });
       }
     }
 
@@ -78,43 +81,76 @@ export class DailyWinnersCron {
 
     // Format message
     const dateStr = new Date().toLocaleDateString('es-ES', {
-      day: 'numeric', month: 'long', year: 'numeric'
+      day: '2-digit', month: 'short', year: 'numeric'
     });
 
-    let msg = '🏆 <b>REPORTE DIARIO DE GANADORES</b>\n';
-    msg += `📅 ${dateStr}\n\n`;
+    let msg = `🏆 <b>GANADORES</b> • ${dateStr}\n\n`;
 
-    msg += `<b>🎓 GRADUADOS A RAYDIUM (${graduated.length}):</b>\n`;
+    // Stats for graduated
+    const topMC = graduated.length > 0 ? graduated[0] : null;
+    let over10M = 0;
+    let over1M = 0;
+    let under1M = 0;
+    
     for (const w of graduated) {
-      const priceUsd = w.mc / 1000000000;
-      const priceStr = priceUsd < 0.0001 ? priceUsd.toFixed(6) : priceUsd.toFixed(5);
-      const mcStr = w.mc >= 1e6 ? '$' + (w.mc / 1e6).toFixed(1) + 'M' : '$' + (w.mc / 1000).toFixed(0) + 'k';
-      msg += `<code>MC: ${mcStr.padEnd(7, ' ')} | Precio: $${priceStr.padEnd(8, ' ')}</code> — <b>${w.symbol}</b>\n`;
+      if (w.mc >= 10_000_000) over10M++;
+      else if (w.mc >= 1_000_000) over1M++;
+      else under1M++;
+    }
+
+    msg += `🎓 <b>Graduados Raydium:</b> ${graduated.length}\n`;
+    if (topMC) {
+      const topMcStr = topMC.mc >= 1e6 ? (topMC.mc / 1e6).toFixed(1) + 'M' : (topMC.mc / 1e3).toFixed(0) + 'K';
+      const safeTopSym = topMC.rawSymbol.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      msg += `🏅 <b>Top MC:</b> ${safeTopSym} (${topMcStr})\n`;
+    }
+    msg += `📈 &gt;10M: ${over10M} | &gt;1M: ${over1M} | &lt;1M: ${under1M}\n\n`;
+
+    const buildTable = (items: typeof winners) => {
+      let table = `<code>#  TOKEN     MC      P\n`;
+      table += `───────────────────────\n`;
+      items.forEach((w, i) => {
+        const rank = (i + 1).toString().padEnd(2, ' ');
+        
+        let rawSym = w.rawSymbol;
+        // Make sure it doesn't exceed 7 chars for alignment
+        rawSym = rawSym.padEnd(7, ' ');
+        const safeSym = rawSym.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        
+        // MC
+        let mcStr = '';
+        if (w.mc >= 1e9) mcStr = (w.mc / 1e9).toFixed(1) + 'B';
+        else if (w.mc >= 1e6) mcStr = (w.mc / 1e6).toFixed(1) + 'M';
+        else if (w.mc >= 1e3) mcStr = (w.mc / 1e3).toFixed(0) + 'K';
+        else mcStr = w.mc.toString();
+        mcStr = mcStr.padStart(6, ' ');
+
+        // Price
+        const priceUsd = w.mc / 1_000_000_000;
+        let priceStr = priceUsd < 0.0001 ? priceUsd.toFixed(5) : priceUsd.toFixed(4);
+        priceStr = priceStr.replace(/^0\./, '.'); // compact
+        priceStr = priceStr.padStart(6, ' ');
+
+        table += `${rank} ${safeSym} ${mcStr} ${priceStr}\n`;
+      });
+      table += `</code>`;
+      return table;
+    };
+
+    if (graduated.length > 0) {
+      msg += buildTable(graduated) + '\n';
     }
 
     if (others.length > 0) {
-      msg += `\n<b>💀 MUERTOS CON MC > $30k:</b>\n`;
-      for (const w of others) {
-        const priceUsd = w.mc / 1000000000;
-        const priceStr = priceUsd < 0.0001 ? priceUsd.toFixed(6) : priceUsd.toFixed(5);
-        const mcStr = w.mc >= 1e6 ? '$' + (w.mc / 1e6).toFixed(1) + 'M' : '$' + (w.mc / 1000).toFixed(0) + 'k';
-        msg += `<code>MC: ${mcStr.padEnd(7, ' ')} | Precio: $${priceStr.padEnd(8, ' ')}</code> — <b>${w.symbol}</b>\n`;
-      }
+      msg += `\n💀 <b>MUERTOS MC &gt; $30k:</b>\n`;
+      msg += buildTable(others) + '\n';
     }
 
     const totalAlerts = await Alert.countDocuments({ alertType: 'safe_early' });
-    const totalGraduated = graduated.length;
     const winRate = totalAlerts > 0 ? (winners.length / totalAlerts * 100).toFixed(1) : '0';
-    const totalTokensAnalyzed = await Token.estimatedDocumentCount();
-    const discardedTokens = Math.max(0, totalTokensAnalyzed - totalAlerts);
-    const discardedPercentage = totalTokensAnalyzed > 0 ? ((discardedTokens / totalTokensAnalyzed) * 100).toFixed(2) : '0.00';
 
-    msg += '\n📊 <b>STATS:</b>\n';
-    msg += `• ${totalTokensAnalyzed.toLocaleString('es-ES')} tokens analizados en total\n`;
-    msg += `• ${discardedTokens.toLocaleString('es-ES')} tokens descartados (${discardedPercentage}%)\n`;
-    msg += `• ${totalAlerts} alertas safe_early totales\n`;
-    msg += `• ${winners.length} tokens > $30k MC (${winRate}% win rate)\n`;
-    msg += `• ${totalGraduated} graduados a Raydium\n`;
+    msg += '\n📊 <b>STATS GENERALES:</b>\n';
+    msg += `• ${totalAlerts} alertas | ${winners.length} ganadores (${winRate}% win rate)\n`;
     msg += '\n🤖 <i>Master PUMP Bot</i>';
 
     logger.info(`[DAILY_WINNERS] Sending report to channel ${channelId} (${winners.length} winners)`);
