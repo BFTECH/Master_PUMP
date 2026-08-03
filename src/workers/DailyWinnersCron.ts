@@ -146,7 +146,7 @@ export class DailyWinnersCron {
       msg += buildTable(others) + '\n';
     }
 
-    const totalAlerts = await Alert.countDocuments({ alertType: 'safe_early' });
+    const totalAlerts = await Alert.countDocuments({ alertType: 'safe_early', createdAt: { $gte: oneDayAgo } });
     const winRate = totalAlerts > 0 ? (winners.length / totalAlerts * 100).toFixed(1) : '0';
 
     msg += '\n📊 <b>STATS GENERALES:</b>\n';
