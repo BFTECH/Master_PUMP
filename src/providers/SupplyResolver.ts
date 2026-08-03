@@ -4,6 +4,7 @@ import Token from '../models/Token';
 import { RpcPoolManager } from './RpcPoolManager';
 import axios from 'axios';
 import { MetricsCollector } from '../shared/metrics';
+import { PublicKey } from '@solana/web3.js';
 
 export class SupplyResolver {
   private static locks = new Set<string>();
@@ -137,8 +138,13 @@ export class SupplyResolver {
 
   private static async fetchFromRpc(mint: string): Promise<number | null> {
     try {
-      const rpc = RpcPoolManager.getInstance();
-      const supplyInfo = await rpc.getTokenSupply(mint);
+      const supplyInfo = await RpcPoolManager.executeWithTierFallback(
+        'low_latency',
+        'SupplyResolver.getTokenSupply',
+        async (connection) => {
+          return await connection.getTokenSupply(new PublicKey(mint));
+        }
+      );
       if (supplyInfo && supplyInfo.value && supplyInfo.value.uiAmount !== null) {
         return supplyInfo.value.uiAmount;
       }
