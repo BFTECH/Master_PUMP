@@ -214,7 +214,7 @@ async function startIngestion() {
     // Disconnect clients
     pumpPortalClient.disconnect();
     pumpDevClient.disconnect();
-    meteoraClient.stop();
+    dexClient.stop();
     
     process.exit(0);
   };
