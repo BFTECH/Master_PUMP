@@ -7,6 +7,7 @@ import { RpcPoolManager, RpcEndpoint } from '../providers/RpcPoolManager';
 dotenv.config();
 
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
+console.log('[DEBUG] Token loaded, length:', process.env.TELEGRAM_TOKEN?.length);
 
 // ─── AUTH: ADMIN_IDS ─────────────────────────────────────────────────────────
 const ADMIN_IDS: number[] = (process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
@@ -291,9 +292,15 @@ bot.action('rpc_health_refresh', async (ctx) => {
 });
 
 // ─── LAUNCH ──────────────────────────────────────────────────────────────────
-bot.launch({ dropPendingUpdates: true }).then(() => {
-  console.log('🚀 Bot de Telegram operativo (modo monitoreo RPC)');
-});
+console.log('[DEBUG] Starting bot.launch...');
+bot.launch({ dropPendingUpdates: true })
+  .then(() => {
+    console.log('🚀 Bot de Telegram operativo (modo monitoreo RPC)');
+  })
+  .catch(err => {
+    console.error('❌ FATAL ERROR on bot.launch:', err);
+  });
+console.log('[DEBUG] bot.launch() promise initiated.');
 
 // ─── GRACEFUL SHUTDOWN ───────────────────────────────────────────────────────
 const gracefulStop = (signal: string): void => {
