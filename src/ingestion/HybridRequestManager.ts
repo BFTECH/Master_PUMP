@@ -8,6 +8,7 @@ import {
 import { QueueManager } from '../queue/QueueManager';
 import { RiskEngine } from '../engines/risk/RiskEngine';
 import Token from '../models/Token';
+import { SupplyResolver } from '../providers/SupplyResolver';
 
 class Semaphore {
   private active = 0;
@@ -115,8 +116,20 @@ class HybridRequestManagerService {
       await token.save();
 
       if (isNew) {
+        // Enriquecer supply antes de encolar evaluación (resolución única)
+        try {
+          const supply = await SupplyResolver.resolveSupply(mint);
+          token.totalSupply = supply;
+          if (event.raw && event.raw.fdv) {
+            token.fdv = event.raw.fdv;
+          }
+          await token.save();
+        } catch (e: any) {
+          logger.error(`[HYBRID_REQ_MANAGER] Failed to enrich supply for ${mint}: ${e.message}`);
+        }
+
         MetricsCollector.incrementTokensAnalyzed();
-        logger.info(`[HYBRID_REQ_MANAGER] Token ${event.symbol || mint} persisted to DB immediately.`);
+        logger.info(`[HYBRID_REQ_MANAGER] Token ${event.symbol || mint} persisted to DB immediately (Supply: ${token.totalSupply}).`);
       }
 
       // 2. Only run the analysis workflow if the token has been marked canonical (seen by PumpPortal)

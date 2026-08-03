@@ -256,7 +256,7 @@ export class AnalyticsCron {
     const hcWinnersAverages = getFeatureAverages(hcWinners);
 
     // 8. Score Drift
-    const winners = traces.filter(t => t.roi24h! >= 20);
+    const winners = traces.filter(t => t.roi24h! > 0);
     const losers = traces.filter(t => t.roi24h! < 0);
     const scoreDeltaFn = (t: any) => t.best.finalScore - t.first.finalScore;
 
@@ -408,7 +408,7 @@ export class AnalyticsCron {
 
     md += `## 8. Análisis de Deriva de Score (Score Drift)\n`;
     md += `*scoreDelta = best.score - first.score*\n\n`;
-    md += `* **Score Drift Medio de Ganadoras (ROI >= 20%):** \`${avgDriftWinners.toFixed(1)} pts\`\n`;
+    md += `* **Score Drift Medio de Ganadoras (ROI > 0%):** \`${avgDriftWinners.toFixed(1)} pts\`\n`;
     md += `* **Score Drift Medio de Perdedoras (ROI < 0%):** \`${avgDriftLosers.toFixed(1)} pts\`\n\n`;
 
     md += `## 9. Distribución de Estados Terminales por Alerta\n`;

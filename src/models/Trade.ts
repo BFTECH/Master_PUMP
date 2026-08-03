@@ -7,7 +7,7 @@ export interface ITrade extends Document {
   amountSol: number;
   amountToken: number;
   timestamp: Date;
-  source: 'pumpportal' | 'pumpdev';
+  source: 'pumpportal' | 'pumpdev' | 'meteora';
   txSignature?: string;
 }
 
@@ -18,7 +18,7 @@ const TradeSchema = new Schema<ITrade>({
   amountSol: { type: Number, required: true },
   amountToken: { type: Number, required: true },
   timestamp: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 30 }, // 30 days TTL
-  source: { type: String, enum: ['pumpportal', 'pumpdev'], required: true },
+  source: { type: String, enum: ['pumpportal', 'pumpdev', 'meteora'], required: true },
   txSignature: { type: String },
 });
 

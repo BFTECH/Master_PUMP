@@ -1,0 +1,33 @@
+# PROMPT PARA DESARROLLO DE INGESTIÓN METEORA EN MASTER PUMP
+
+**Contexto del Sistema:**
+Actualmente, el bot "Master PUMP" monitorea lanzamientos de tokens exclusivamente en Pump.fun utilizando WebSockets (PumpPortalClient / PumpDevClient) en tiempo real. El motor de análisis y riesgo (AlphaScoreEngine y RiskEngine) asume reglas matemáticas de Pump.fun (Supply fijo de 1 Billón, curva de liquidez virtual).
+Debido a las limitaciones de los nodos RPC gratuitos, no podemos conectarnos vía WebSocket al contrato de Raydium o Meteora porque la cantidad masiva de datos tumba los RPCs de nivel "Free Tier".
+
+**Objetivo de este Prompt:**
+Queremos desarrollar un nuevo cliente de ingestión llamado `MeteoraPollingClient` que se ejecute en paralelo sin romper la funcionalidad actual de Pump.fun. En lugar de ser un "Francotirador de milisegundos" (WebSocket), será un "Swing Trader" que monitorea holgadamente mediante Polling REST API para proteger los límites del RPC.
+
+**Instrucciones de Desarrollo:**
+
+1. **Crear `MeteoraPollingClient`:**
+   - Desarrollar una clase en `src/ingestion/` que haga peticiones HTTP GET cada 60 segundos (Polling) a la API pública de DexScreener o Birdeye.
+   - El objetivo es consultar los pares más recientes (`latest pairs`) en Solana y filtrar estrictamente aquellos cuyo DEX sea `Meteora` (o que usen DLMM / Alpha Vaults).
+   - Manejar el estado interno (caché o última fecha de chequeo) para no ingerir tokens duplicados.
+
+2. **Adaptación de Datos (EventNormalizer):**
+   - Una vez se detecte un nuevo par en Meteora, extraer el `mint` del token base y mapearlo a la estructura unificada de `Token`.
+   - Modificar la propiedad `source` del esquema del token para admitir `'meteora'` (además de `'pumpportal'`).
+
+3. **Flexibilización de Motores (Machine Learning & Risk):**
+   - El `AlphaScoreEngine` y el `RiskEngine` asumen un Supply Fijo de 1,000,000,000. Actualizar esta lógica matemática para que, si el `source` es `'meteora'`, lea el supply real total de la API o mediante una llamada RPC ligera de lectura de Mint (aprovechando que solo es 1 token cada tanto).
+   - Ajustar los puntajes de capitalización de mercado (`marketCapScore`) y distribución (`distributionScore`) ya que Meteora permite liquidez inicial dinámica, a diferencia de los 30 SOL fijos iniciales de Pump.fun.
+
+4. **Protección de RPC:**
+   - Usar el `RpcPoolManager` existente estrictamente si se requiere leer on-chain (ej. `getAccountInfo` o `getTokenSupply`). No usar bucles pesados. 
+   - Depender todo lo posible de la metadata proporcionada por DexScreener/Birdeye en el payload de la API para construir las primeras métricas del token sin tocar el RPC.
+
+5. **Pruebas y Logs:**
+   - Añadir logs claros bajo el prefijo `[METEORA_POLLING]` que reporten cuántos pares nuevos fueron encontrados por ciclo.
+   - Asegurarse de que el bot de Telegram ahora también incluya métricas de Meteora sin romper el dashboard principal.
+
+**Regla estricta:** NO debes romper, detener, ni modificar negativamente el flujo actual de `PumpPortalClient`. Ambos clientes deben coexistir alimentando el mismo "Event Lake" o la misma cola de evaluación.

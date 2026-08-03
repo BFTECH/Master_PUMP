@@ -45,3 +45,7 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 *   **Signal Throttler:** The daily limit in `SignalThrottler.ts` has been effectively removed (`MAX_HC = 9999`) to allow all perfect `alphaScore = 62` signals to emit. Do NOT re-introduce a low cap without user authorization, as it silences valid signals due to the rigorous sniper filters.
 *   **Concurrency:** `SignalThrottler.ts` uses an atomic spinlock in Redis (`attemptCommit`) to prevent race conditions during high-concurrency bursts. Do NOT separate the check and commit phases, and do NOT remove the Redis spinlock.
 *   **RPC Quarantines:** `RpcPoolManager.ts` enforces strict 60-second quarantines for endpoints hit with `429` (Rate Limits). Do NOT bypass this quarantine cooldown during the background reset loop.
+
+## 6. Development Workflow Rules
+
+*   **Mandatory Commit and Push:** Every time code modifications are completed and verified on behalf of the user, you MUST proactively commit the changes with a descriptive message and push them to the remote repository. This ensures the CI/CD pipeline and remote sync are always up-to-date without the user having to ask manually.

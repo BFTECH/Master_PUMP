@@ -125,7 +125,7 @@ def run_optimization():
     effective_liq = np.maximum(df["liquidity"].values, 0.1)
     slippage = k * (order_size / effective_liq) ** alpha
     df["slippage"] = np.minimum(slippage * 100.0, 100.0)
-    df["net_roi"] = df["roi24h"] - df["slippage"] - 1.0 # 1.0% Fixed commission (gas/tips/fees)
+    df["net_roi"] = np.clip(df["roi24h"] - df["slippage"] - 1.0, -100.0, 1000.0) # 1.0% Fixed commission and capped at 1000% ROI
     
     # Clean features
     for col in feature_cols:
@@ -320,19 +320,38 @@ def run_optimization():
     holdout_dd = calculate_portfolio_drawdown(holdout_alerted_rois)
     holdout_ece = calculate_ece(y_holdout, probs_holdout)
     
-    # Calculate Prediction PSI
+    # Calculate Prediction PSI (Laplace smoothed & reference-quantiled)
     def calculate_psi(arr1, arr2, num_bins=10):
+        if len(arr1) == 0 or len(arr2) == 0:
+            return 0.0
+        arr1 = arr1[np.isfinite(arr1)]
+        arr2 = arr2[np.isfinite(arr2)]
+        if len(arr1) == 0 or len(arr2) == 0:
+            return 0.0
+            
         percentiles = np.linspace(0, 100, num_bins + 1)
-        bins = np.percentile(np.concatenate([arr1, arr2]), percentiles)
+        bins = np.percentile(arr1, percentiles)
         bins = np.unique(bins)
         if len(bins) < 2:
-            return 0.0
+            if arr1.shape == arr2.shape and np.allclose(arr1, arr2):
+                return 0.0
+            return 1.0
+            
+        # Extend outer edges to cover arr2 values safely
+        bins[0] = min(bins[0], arr2.min() if len(arr2) > 0 else bins[0]) - 1e-5
+        bins[-1] = max(bins[-1], arr2.max() if len(arr2) > 0 else bins[-1]) + 1e-5
+        
         cnt1, _ = np.histogram(arr1, bins=bins)
         cnt2, _ = np.histogram(arr2, bins=bins)
-        p1 = cnt1 / len(arr1)
-        p2 = cnt2 / len(arr2)
-        p1 = np.where(p1 == 0, 0.0001, p1)
-        p2 = np.where(p2 == 0, 0.0001, p2)
+        
+        # Laplace smoothing
+        p1 = (cnt1 + 1e-4) / (len(arr1) + 1e-4 * len(cnt1))
+        p2 = (cnt2 + 1e-4) / (len(arr2) + 1e-4 * len(cnt2))
+        
+        # Re-normalize to guarantee sum == 1.0
+        p1 /= np.sum(p1)
+        p2 /= np.sum(p2)
+        
         return np.sum((p1 - p2) * np.log(p1 / p2))
 
     prediction_psi = calculate_psi(probs_holdout_prior, probs_holdout)

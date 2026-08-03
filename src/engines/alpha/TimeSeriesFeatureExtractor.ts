@@ -22,8 +22,8 @@ export interface TimeSeriesFeatures {
 
 export class TimeSeriesFeatureExtractor {
   /**
-   * Extracts chronological time series features for a token at exactly t = 180s from creation.
-   * Computes derivatives (slope, curvature, volatility, persistence) across 13 snapshots.
+   * Extracts chronological time series features for a token at exactly t = 75s from creation.
+   * Computes derivatives (slope, curvature, volatility, persistence) across 6 snapshots.
    */
   public static async extractFeatures(
     token: IToken,
@@ -34,8 +34,8 @@ export class TimeSeriesFeatureExtractor {
     const launchTime = trades[0]?.timestamp || token.firstSeenAt;
     const launchTimeMs = launchTime.getTime();
 
-    // 13 snapshots from 0 to 180s every 15s
-    const steps = 13;
+    // 6 snapshots from 0 to 75s every 15s
+    const steps = 6;
     const stepIntervalMs = 15 * 1000;
     
     const snapshotData: any[] = [];
@@ -87,7 +87,7 @@ export class TimeSeriesFeatureExtractor {
       if (lastTrade && lastTrade.amountToken > 0) {
         priceSol = lastTrade.amountSol / lastTrade.amountToken;
       }
-      const mcUsd = priceSol * 1000000000 * solPriceUsd;
+      const mcUsd = priceSol * (token.totalSupply || 1000000000) * solPriceUsd;
 
       // 3. Liquidity
       const liqUsd = virtualSol * solPriceUsd;

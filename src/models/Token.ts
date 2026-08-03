@@ -54,7 +54,9 @@ export interface IToken extends Document {
   buyVelocity: number;
   momentum: number;
   status: 'new' | 'candidate' | 'promising' | 'high_conviction_candidate' | 'watching' | 'graduated' | 'dead' | 'dead_early' | 'rugged';
-  source: 'pumpportal' | 'pumpdev' | 'manual';
+  source: 'pumpportal' | 'pumpdev' | 'manual' | 'meteora';
+  totalSupply?: number;
+  fdv?: number;
   metrics: ITokenMetric[];
   firstSeenAt: Date;
   lastUpdatedAt: Date;
@@ -157,7 +159,9 @@ const TokenSchema = new Schema<IToken>({
   buyVelocity: { type: Number, default: 0 },
   momentum: { type: Number, default: 0 },
   status: { type: String, enum: ['new', 'candidate', 'promising', 'high_conviction_candidate', 'watching', 'graduated', 'dead', 'dead_early', 'rugged'], default: 'candidate', index: true },
-  source: { type: String, enum: ['pumpportal', 'pumpdev', 'manual'], default: 'pumpportal' },
+  source: { type: String, enum: ['pumpportal', 'pumpdev', 'manual', 'meteora'], default: 'pumpportal' },
+  totalSupply: { type: Number },
+  fdv: { type: Number },
   metrics: { type: [TokenMetricSchema], default: [] },
   firstSeenAt: { type: Date, default: Date.now, index: true },
   lastUpdatedAt: { type: Date, default: Date.now },

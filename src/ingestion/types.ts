@@ -5,7 +5,7 @@ export interface NormalizedNewToken {
   symbol: string;
   creator: string;
   timestamp: Date;
-  source: 'pumpportal' | 'pumpdev';
+  source: 'pumpportal' | 'pumpdev' | 'meteora';
   canonical: boolean;
   raw: Record<string, any>;
 }
@@ -19,7 +19,7 @@ export interface NormalizedTrade {
   amountToken: number;
   timestamp: Date;
   txSignature?: string;
-  source: 'pumpportal' | 'pumpdev';
+  source: 'pumpportal' | 'pumpdev' | 'meteora';
   canonical: boolean;
 }
 

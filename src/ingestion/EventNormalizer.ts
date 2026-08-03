@@ -6,7 +6,7 @@ export class EventNormalizer {
    * Translates a raw message from a given source into a NormalizedEvent.
    * Returns null if the event is malformed or not of interest.
    */
-  public static normalize(raw: any, source: 'pumpportal' | 'pumpdev'): NormalizedEvent | null {
+  public static normalize(raw: any, source: 'pumpportal' | 'pumpdev' | 'meteora'): NormalizedEvent | null {
     if (!raw || typeof raw !== 'object') {
       return null;
     }
@@ -28,7 +28,7 @@ export class EventNormalizer {
             creator: String(raw.traderPublicKey),
             timestamp: new Date(),
             source,
-            canonical: source === 'pumpportal',
+            canonical: source === 'pumpportal' || source === 'meteora',
             raw: raw
           };
 
@@ -48,7 +48,7 @@ export class EventNormalizer {
             timestamp: new Date(),
             txSignature: raw.signature ? String(raw.signature) : undefined,
             source,
-            canonical: source === 'pumpportal'
+            canonical: source === 'pumpportal' || source === 'meteora'
           };
 
         case 'migrate':

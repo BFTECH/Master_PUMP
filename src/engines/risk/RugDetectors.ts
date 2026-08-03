@@ -38,7 +38,7 @@ export class RugDetectors {
    * Weight: 0.20
    * Risk if top 3 wallets hold >80% of supply.
    */
-  public static async bundledSupply(mint: string): Promise<number> {
+  public static async bundledSupply(mint: string, totalSupply: number): Promise<number> {
     try {
       const trades = await Trade.find({ mint, side: 'buy' }).select({ timestamp: 1, amountToken: 1 }).sort({ timestamp: 1 }).lean();
       if (trades.length === 0) return 0;
@@ -54,7 +54,6 @@ export class RugDetectors {
         }
       }
 
-      const totalSupply = 1000000000;
       const ratio = bundledAmount / totalSupply;
 
       // Scale to 1.0 if ratio >= 0.15 (15% del supply comprado en los primeros 3 segundos)
@@ -104,12 +103,11 @@ export class RugDetectors {
    * Weight: 0.15
    * Creator owns >10% of supply.
    */
-  public static async creatorConcentration(mint: string, creator: string): Promise<number> {
+  public static async creatorConcentration(mint: string, creator: string, totalSupply: number): Promise<number> {
     try {
       if (!creator) return 0;
       const balances = await this.getTraderBalances(mint);
       const creatorBalance = balances[creator] || 0;
-      const totalSupply = 1000000000;
       const ratio = creatorBalance / totalSupply;
 
       // Scale to 1.0 if ratio >= 0.05 (5%)
@@ -258,14 +256,13 @@ export class RugDetectors {
    * Weight: 0.03
    * Top 5 holders own >60% of supply.
    */
-  public static async suspiciousHolderDist(mint: string): Promise<number> {
+  public static async suspiciousHolderDist(mint: string, totalSupply: number): Promise<number> {
     try {
       const balances = await this.getTraderBalances(mint);
       const sortedBalances = Object.values(balances).sort((a, b) => b - a);
       if (sortedBalances.length === 0) return 0;
 
       const top5Sum = sortedBalances.slice(0, 5).reduce((sum, val) => sum + val, 0);
-      const totalSupply = 1000000000;
       const ratio = top5Sum / totalSupply;
 
       return Math.min(1.0, ratio / 0.60);

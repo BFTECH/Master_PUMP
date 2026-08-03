@@ -87,8 +87,8 @@ export class RiskEngine {
       if (!shouldRunFull) {
         logger.info(`[RISK_ENGINE] Running Lightweight Screening Risk Pack for ${token.symbol || mint}`);
         const [bs, cc, rd, fm, wt, sf] = await Promise.all([
-          RugDetectors.bundledSupply(mint),
-          RugDetectors.creatorConcentration(mint, token.creator),
+          RugDetectors.bundledSupply(mint, token.totalSupply || 1000000000),
+          RugDetectors.creatorConcentration(mint, token.creator, token.totalSupply || 1000000000),
           RugDetectors.recycledDeployer(token.creator),
           RugDetectors.fakeMomentum(mint),
           RugDetectors.washTrading(mint),
@@ -114,15 +114,15 @@ export class RiskEngine {
           sh,
           sf,
         ] = await Promise.all([
-          RugDetectors.bundledSupply(mint),
+          RugDetectors.bundledSupply(mint, token.totalSupply || 1000000000),
           RugDetectors.fakeLiquidity(mint),
-          RugDetectors.creatorConcentration(mint, token.creator),
+          RugDetectors.creatorConcentration(mint, token.creator, token.totalSupply || 1000000000),
           RugDetectors.recycledDeployer(token.creator),
           RugDetectors.washTrading(mint),
           RugDetectors.sniperOnlyActivity(mint),
           RugDetectors.fakeMomentum(mint),
           RugDetectors.instantDumps(mint, token.creator),
-          RugDetectors.suspiciousHolderDist(mint),
+          RugDetectors.suspiciousHolderDist(mint, token.totalSupply || 1000000000),
           RugDetectors.sameFundingWallets(mint),
         ]);
         bundledSupply = bs;

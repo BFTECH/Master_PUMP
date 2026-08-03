@@ -1,0 +1,20 @@
+Para que una moneda sea clasificada como un "Verdadero Moon" y dispare la alerta de Francotirador (High Conviction), actualmente debe cumplir de manera estricta y simultánea 5 filtros inquebrantables.
+
+Si un token falla en tan solo 1 de estos parámetros, el bot lo silencia y lo descarta instantáneamente.
+
+Aquí tienes la lista exacta que está operando en el núcleo del motor (AlphaScoreEngine.ts):
+
+1. Puntuación de Inteligencia Artificial (Alpha Score) = 62
+   El modelo matemático Predictivo (ONNX Tree Evaluator) debe calcular exactamente un 62 de probabilidad de éxito basada en las características volumétricas iniciales. No sirve ni un 61 ni un 63.
+
+2. Nivel de Riesgo Inverso (Risk Score) = 38
+   Es el complemento exacto del Alpha. Garantiza que el cálculo de riesgo probabilístico (100 - Alpha) cuadre a la perfección sin desviaciones anómalas.
+
+3. Edad de la Moneda (Age) <= 6 segundos
+   El token tiene que ser detectado e interceptado en sus primerísimos bloques de existencia. Si el bot demora 7 segundos o más en procesarlo, se asume que llegamos tarde a la inyección de capital de los insiders y se descarta.
+
+4. Entropía de Distribución (Shannon Entropy) > 1.0
+   Este es el gran "mata-rugs". Mide qué tan concentrada está la compra inicial. Si el creador (dev) compró el 90% de los tokens dividiéndolos en sus propias billeteras (Bundling), la entropía cae por debajo de 1. Exigimos que sea mayor a 1.0 para garantizar que hay verdaderos participantes orgánicos (o múltiples redes de bots distintos) compitiendo, indicando un lanzamiento descentralizado con demanda real.
+
+5. Liquidez Indexada (Liquidity) = $0
+   Buscamos interceptar la moneda en el punto cero, literalmente en la mempool o en la creación de la curva de Pump.fun, antes de que los oráculos y las APIs (como DexScreener o el mismo motor) alcancen a indexar los $3000 de liquidez inicial. Si el token ya muestra liquidez > $0, significa que el mercado entero ya lo está viendo y hemos perdido la ventaja competitiva.

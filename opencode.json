@@ -1,0 +1,58 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "zenmux": {
+      "api": "openai",
+      "name": "ZenMux",
+      "options": {
+        "apiKey": "{env:ZENMUX_API_KEY}",
+        "baseURL": "https://zenmux.ai/api/v1"
+      },
+      "models": {
+        "claude-sonnet-4-7": {
+          "name": "Claude Sonnet 4.7 (ZenMux)",
+          "family": "anthropic",
+          "limit": { "context": 200000, "output": 8192 },
+          "cost": { "input": 3, "output": 15 },
+          "tool_call": true,
+          "attachment": true
+        },
+        "claude-opus-4-7": {
+          "name": "Claude Opus 4.7 (ZenMux)",
+          "family": "anthropic",
+          "limit": { "context": 200000, "output": 8192 },
+          "cost": { "input": 15, "output": 75 },
+          "tool_call": true,
+          "attachment": true
+        },
+        "gpt-5-pro": {
+          "name": "GPT-5 Pro (ZenMux)",
+          "family": "openai",
+          "limit": { "context": 128000, "output": 16384 },
+          "cost": { "input": 10, "output": 40 },
+          "tool_call": true,
+          "attachment": true
+        },
+        "gemini-2-5-pro": {
+          "name": "Gemini 2.5 Pro (ZenMux)",
+          "family": "google",
+          "limit": { "context": 1000000, "output": 8192 },
+          "cost": { "input": 1.25, "output": 5 },
+          "tool_call": true,
+          "attachment": true
+        }
+      }
+    }
+  },
+  "agent": {
+    "zenmux": {
+      "description": "Usa modelos via ZenMux. Agente principal que permite acceder a modelos de OpenAI, Anthropic, Google y más mediante una sola API key de ZenMux.",
+      "mode": "primary",
+      "model": "zenmux/claude-sonnet-4-7",
+      "permission": {
+        "edit": "allow",
+        "bash": "ask"
+      }
+    }
+  }
+}

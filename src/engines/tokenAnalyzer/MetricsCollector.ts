@@ -7,6 +7,7 @@ import { TokenMetricsUpdate } from './types';
 import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
 import { riskAnalysisQueue } from '../../queue/queues';
 import { MetricsCollector as SystemMetrics } from '../../shared/metrics';
+import { SupplyResolver } from '../../providers/SupplyResolver';
 
 export class MetricsCollector {
   /**
@@ -100,12 +101,12 @@ export class MetricsCollector {
       }
 
       // Calculate Market Cap
-      // pump.fun tokens total supply = 1,000,000,000
       let priceSol = 0;
       if (event.amountToken > 0) {
         priceSol = event.amountSol / event.amountToken;
       }
-      const marketcapSol = priceSol * 1000000000;
+      const totalSupply = await SupplyResolver.resolveSupply(mint);
+      const marketcapSol = priceSol * totalSupply;
       const marketcapUsd = marketcapSol * solPriceUsd;
 
       // Actual Holders Count — O(1) incremental tracking with Redis hash & set, fall back to DB aggregation when cold
