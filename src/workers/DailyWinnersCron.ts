@@ -151,7 +151,9 @@ export class DailyWinnersCron {
     const winRate = totalAlerts > 0 ? (winners.length / totalAlerts * 100).toFixed(1) : '0';
 
     const redis = QueueManager.getRedisConnection();
-    const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed').catch(() => '0');
+    const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed_daily').catch(() => '0');
+    // Reiniciamos el contador para las próximas 24 horas
+    await redis.del('pulse:metrics:tokens_analyzed_daily').catch(() => {});
     const parsedTokens = parseInt(tokensAnalyzed || '0', 10).toLocaleString('es-ES');
 
     msg += '\n📊 <b>STATS GENERALES:</b>\n';

@@ -14,6 +14,7 @@ export class MetricsCollector {
     try {
       const redis = QueueManager.getRedisConnection();
       await redis.incr('pulse:metrics:tokens_analyzed');
+      await redis.incr('pulse:metrics:tokens_analyzed_daily');
     } catch (e: any) {
       logger.error('[METRICS] Redis error in incrementTokensAnalyzed:', e.message);
     }
