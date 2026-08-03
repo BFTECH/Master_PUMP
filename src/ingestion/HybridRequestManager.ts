@@ -62,7 +62,7 @@ class HybridRequestManagerService {
    * empty listings: brand-new tokens have 0 indexed transactions and were silently
    * discarded before ever reaching the database.
    */
-  public async handleCandidate(event: { mint: string; name?: string; symbol?: string; creator?: string; source: 'pumpportal' | 'pumpdev'; canonical: boolean; raw?: any }) {
+  public async handleCandidate(event: { mint: string; name?: string; symbol?: string; creator?: string; source: 'pumpportal' | 'pumpdev' | 'meteora'; canonical: boolean; raw?: any }) {
     const mint = event.mint;
     const now = new Date();
 

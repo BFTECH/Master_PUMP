@@ -28,7 +28,7 @@ export interface NormalizedMigration {
   mint: string;
   pool: string;
   timestamp: Date;
-  source: 'pumpportal' | 'pumpdev';
+  source: 'pumpportal' | 'pumpdev' | 'meteora';
   canonical: boolean;
 }
 

@@ -122,8 +122,8 @@ export class MeteoraPollingClient {
       txType: 'create'
     };
 
-    const normalized = EventNormalizer.normalize(rawEvent, 'meteora' as any);
-    if (!normalized) return;
+    const normalized = EventNormalizer.normalize(rawEvent, 'meteora');
+    if (!normalized || normalized.type !== 'NEW_TOKEN') return;
 
     // Meteora tokens are inherently canonical
     normalized.canonical = true;
