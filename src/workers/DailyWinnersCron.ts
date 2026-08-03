@@ -86,15 +86,19 @@ export class DailyWinnersCron {
 
     msg += `<b>🎓 GRADUADOS A RAYDIUM (${graduated.length}):</b>\n`;
     for (const w of graduated) {
+      const priceUsd = w.mc / 1000000000;
+      const priceStr = priceUsd < 0.0001 ? priceUsd.toFixed(6) : priceUsd.toFixed(5);
       const mcStr = w.mc >= 1e6 ? '$' + (w.mc / 1e6).toFixed(1) + 'M' : '$' + (w.mc / 1000).toFixed(0) + 'k';
-      msg += `${mcStr} — ${w.symbol}\n`;
+      msg += `MC: ${mcStr} | Precio: $${priceStr} — ${w.symbol}\n`;
     }
 
     if (others.length > 0) {
       msg += `\n<b>💀 MUERTOS CON MC > $30k:</b>\n`;
       for (const w of others) {
+        const priceUsd = w.mc / 1000000000;
+        const priceStr = priceUsd < 0.0001 ? priceUsd.toFixed(6) : priceUsd.toFixed(5);
         const mcStr = w.mc >= 1e6 ? '$' + (w.mc / 1e6).toFixed(1) + 'M' : '$' + (w.mc / 1000).toFixed(0) + 'k';
-        msg += `${mcStr} — ${w.symbol}\n`;
+        msg += `MC: ${mcStr} | Precio: $${priceStr} — ${w.symbol}\n`;
       }
     }
 
