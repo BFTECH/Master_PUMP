@@ -44,7 +44,11 @@ export class MeteoraPollingClient {
     try {
       // Usamos el endpoint de latest token profiles de DexScreener
       const { data } = await axios.get('https://api.dexscreener.com/token-profiles/latest/v1', {
-        timeout: 5000
+        timeout: 10000,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept': 'application/json'
+        }
       });
 
       if (!data || !Array.isArray(data)) return;
@@ -52,7 +56,7 @@ export class MeteoraPollingClient {
       const newMints: string[] = [];
       const redis = QueueManager.getRedisConnection();
 
-      // Filtrar y dedubplicar rápidamente contra Redis
+      // Filtrar y deduplicar rápidamente contra Redis
       for (const profile of data) {
         if (profile.chainId !== 'solana') continue;
         
@@ -75,7 +79,13 @@ export class MeteoraPollingClient {
       for (const chunk of chunks) {
         const url = `https://api.dexscreener.com/latest/dex/tokens/${chunk.join(',')}`;
         try {
-          const res = await axios.get(url, { timeout: 5000 });
+          const res = await axios.get(url, {
+            timeout: 10000,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              'Accept': 'application/json'
+            }
+          });
           if (res.data && res.data.pairs) {
             const meteoraPairs = res.data.pairs.filter((p: any) => p.dexId === 'meteora' && p.chainId === 'solana');
             
