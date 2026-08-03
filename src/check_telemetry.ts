@@ -1,7 +1,7 @@
-import { QueueManager } from '/root/workspace/master_pump/src/queue/QueueManager';
-import { HealthMonitor } from '/root/workspace/master_pump/src/shared/HealthMonitor';
-import { config } from '/root/workspace/master_pump/src/shared/config';
-import { SignalThrottler } from '/root/workspace/master_pump/src/engines/alpha/SignalThrottler';
+import { QueueManager } from './queue/QueueManager';
+import { HealthMonitor } from './shared/HealthMonitor';
+import { config } from './shared/config';
+import { SignalThrottler } from './engines/alpha/SignalThrottler';
 
 async function checkLiveState() {
   try {

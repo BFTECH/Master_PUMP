@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
-import Alert from '/root/workspace/master_pump/src/models/Alert';
-import DecisionTrace from '/root/workspace/master_pump/src/models/DecisionTrace';
-import FeatureSnapshot from '/root/workspace/master_pump/src/models/FeatureSnapshot';
-import { config } from '/root/workspace/master_pump/src/shared/config';
+import Alert from './models/Alert';
+import DecisionTrace from './models/DecisionTrace';
+import FeatureSnapshot from './models/FeatureSnapshot';
+import { config } from './shared/config';
 
 mongoose.connect(config.mongoUri).then(async () => {
   try {

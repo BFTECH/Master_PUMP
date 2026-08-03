@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
-import Token from '/root/workspace/master_pump/src/models/Token';
-import Alert from '/root/workspace/master_pump/src/models/Alert';
-import { config } from '/root/workspace/master_pump/src/shared/config';
+import Token from './models/Token';
+import Alert from './models/Alert';
+import { config } from './shared/config';
 
 mongoose.connect(config.mongoUri).then(async () => {
   try {
