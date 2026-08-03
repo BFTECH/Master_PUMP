@@ -17,6 +17,7 @@ import { HealthMonitor } from '../shared/HealthMonitor';
 import { PumpPortalClient } from './PumpPortalClient';
 import { PumpDevClient } from './PumpDevClient';
 import { HybridRequestManager } from './HybridRequestManager';
+import { MeteoraPollingClient } from './MeteoraPollingClient';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
@@ -69,6 +70,7 @@ async function startIngestion() {
   // 3. Initialize dual-source WebSocket clients
   const pumpPortalClient = new PumpPortalClient();
   const pumpDevClient = new PumpDevClient();
+  const meteoraClient = new MeteoraPollingClient();
 
   // 4. Load initially tracked wallets
   await loadTrackedWallets(pumpPortalClient);
@@ -185,6 +187,9 @@ async function startIngestion() {
   logger.info('[INGESTION] Connecting to PumpDev stream...');
   pumpDevClient.connect();
 
+  logger.info('[INGESTION] Starting Meteora Polling Client...');
+  meteoraClient.start();
+
   // Subscribe client to all tracked wallets
   trackedWallets.forEach(wallet => {
     pumpPortalClient.subscribeAccount(wallet);
@@ -209,6 +214,7 @@ async function startIngestion() {
     // Disconnect clients
     pumpPortalClient.disconnect();
     pumpDevClient.disconnect();
+    meteoraClient.stop();
     
     process.exit(0);
   };
