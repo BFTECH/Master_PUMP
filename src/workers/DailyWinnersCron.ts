@@ -47,15 +47,15 @@ export class DailyWinnersCron {
 
     logger.info('[DAILY_WINNERS] Generating daily winners report...');
 
-    // Query safe_early alerts from the last 90 days
-    const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    // Query safe_early alerts from the last 24 hours
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const alerts = await Alert.find({
       alertType: 'safe_early',
-      createdAt: { $gte: ninetyDaysAgo }
+      createdAt: { $gte: oneDayAgo }
     }).sort({ createdAt: -1 }).lean();
 
     // Batch query all tokens at once (avoid N+1)
-    const mints = [...new Set(alerts.map(a => a.tokenMint))];
+    const mints = Array.from(new Set(alerts.map(a => a.tokenMint)));
     const tokens = await Token.find({ mint: { $in: mints } }).lean();
     const tokenMap = new Map(tokens.map(t => [t.mint, t]));
 
