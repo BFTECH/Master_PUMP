@@ -163,6 +163,7 @@ function latencyBar(ms: number): string {
 function endpointIcon(type: string): string {
   switch (type) {
     case 'validationcloud': return '🌐';
+    case 'quicknode': return '⚡';
     case 'alchemy': return '🔵';
     case 'getblock': return '🟠';
     case 'helius': return '🔑';
@@ -171,16 +172,11 @@ function endpointIcon(type: string): string {
 }
 
 function endpointDisplayName(ep: RpcEndpoint): string {
-  // Use the URL to infer a human-readable name
-  const url = ep.url.toLowerCase();
-  if (url.includes('quiknode') || url.includes('quicknode')) return 'QuickNode';
-  if (url.includes('erpc')) return 'eRPC';
-  if (url.includes('shyft')) return 'Shyft';
-  if (url.includes('alchemy')) return 'Alchemy';
-  if (url.includes('getblock')) return 'GetBlock';
-  if (url.includes('helius')) return `Helius (${ep.name})`;
-  if (url.includes('validationcloud')) return 'ValidationCloud';
-  // Fallback: capitalize the name
+  if (ep.type === 'validationcloud') return 'ValidationCloud';
+  if (ep.type === 'quicknode') return 'QuickNode';
+  if (ep.type === 'alchemy') return 'Alchemy';
+  if (ep.type === 'getblock') return 'Shyft / GetBlock';
+  if (ep.type === 'helius') return `Helius (${ep.name})`;
   return ep.name.charAt(0).toUpperCase() + ep.name.slice(1);
 }
 
