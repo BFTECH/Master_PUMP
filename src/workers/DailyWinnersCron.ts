@@ -106,9 +106,12 @@ export class DailyWinnersCron {
     const totalGraduated = graduated.length;
     const winRate = totalAlerts > 0 ? (winners.length / totalAlerts * 100).toFixed(1) : '0';
     const totalTokensAnalyzed = await Token.estimatedDocumentCount();
+    const discardedTokens = Math.max(0, totalTokensAnalyzed - totalAlerts);
+    const discardedPercentage = totalTokensAnalyzed > 0 ? ((discardedTokens / totalTokensAnalyzed) * 100).toFixed(2) : '0.00';
 
     msg += '\n📊 <b>STATS:</b>\n';
     msg += `• ${totalTokensAnalyzed.toLocaleString('es-ES')} tokens analizados en total\n`;
+    msg += `• ${discardedTokens.toLocaleString('es-ES')} tokens descartados (${discardedPercentage}%)\n`;
     msg += `• ${totalAlerts} alertas safe_early totales\n`;
     msg += `• ${winners.length} tokens > $30k MC (${winRate}% win rate)\n`;
     msg += `• ${totalGraduated} graduados a Raydium\n`;
