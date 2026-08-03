@@ -2,6 +2,17 @@ import { connectDB } from '../utils/db';
 import { logger } from '../shared/logger';
 import { config } from '../shared/config';
 import { MetricsCollector } from '../shared/metrics';
+
+// ─── PROCESS-LEVEL CRASH GUARDS ──────────────────────────────────────────────
+process.on('unhandledRejection', (reason: any) => {
+  logger.error('[INGESTION] Unhandled Promise Rejection:', reason?.message || reason);
+});
+process.on('uncaughtException', (error: Error) => {
+  logger.error('[INGESTION] Uncaught Exception:', error.message, error.stack);
+  // Allow PM2 to restart gracefully instead of instant crash
+  setTimeout(() => process.exit(1), 1000);
+});
+// ─────────────────────────────────────────────────────────────────────────────
 import { HealthMonitor } from '../shared/HealthMonitor';
 import { PumpPortalClient } from './PumpPortalClient';
 import { PumpDevClient } from './PumpDevClient';

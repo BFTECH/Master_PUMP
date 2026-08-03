@@ -2,6 +2,18 @@ import { Telegraf, Markup, Context } from 'telegraf';
 import { exec } from 'child_process';
 import * as fs from 'fs';
 import { connectDB } from '../utils/db';
+
+// ─── PROCESS-LEVEL CRASH GUARDS ──────────────────────────────────────────────
+process.on('unhandledRejection', (reason: any) => {
+  const logger = require('../shared/logger').logger;
+  logger.error('[PULSE_BOT] Unhandled Promise Rejection:', reason?.message || reason);
+});
+process.on('uncaughtException', (error: Error) => {
+  const logger = require('../shared/logger').logger;
+  logger.error('[PULSE_BOT] Uncaught Exception:', error.message, error.stack);
+  setTimeout(() => process.exit(1), 1000);
+});
+// ─────────────────────────────────────────────────────────────────────────────
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { authMiddleware, clearAuthCache } from './middleware/auth';

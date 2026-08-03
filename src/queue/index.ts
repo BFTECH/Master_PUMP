@@ -4,6 +4,16 @@ import { MetricsCollector } from '../shared/metrics';
 import { QueueManager } from './QueueManager';
 import { startMemoryMonitoring } from '../shared/memMonitor';
 
+// ─── PROCESS-LEVEL CRASH GUARDS ──────────────────────────────────────────────
+process.on('unhandledRejection', (reason: any) => {
+  logger.error('[WORKERS] Unhandled Promise Rejection:', reason?.message || reason);
+});
+process.on('uncaughtException', (error: Error) => {
+  logger.error('[WORKERS] Uncaught Exception:', error.message, error.stack);
+  setTimeout(() => process.exit(1), 1000);
+});
+// ─────────────────────────────────────────────────────────────────────────────
+
 import { closeTokenAnalysisWorkers } from './workers/tokenAnalysisWorker';
 import { closeSmartMoneyWorker } from './workers/smartMoneyWorker';
 import { closeRiskAnalysisWorker } from './workers/riskAnalysisWorker';

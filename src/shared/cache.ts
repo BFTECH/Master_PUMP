@@ -15,7 +15,7 @@ export class CacheManager {
 
   // Cache for wallet age in days (wallet -> age in days)
   public static walletAgeCache = new LRUCache<string, number>({
-    max: 20000,
+    max: 5000,
     ttl: 1000 * 60 * 60 * 24, // 24 hours TTL
   });
 

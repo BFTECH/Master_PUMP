@@ -38,7 +38,14 @@ class Semaphore {
 class HybridRequestManagerService {
   private tokenLocks = new Map<string, Promise<void>>();
   private semaphore = new Semaphore(MAX_CONCURRENT_HEAVY_ANALYSIS);
-  private redisConnection = QueueManager.getRedisConnection();
+  private _redisConnection: ReturnType<typeof QueueManager.getRedisConnection> | null = null;
+
+  private get redisConnection() {
+    if (!this._redisConnection) {
+      this._redisConnection = QueueManager.getRedisConnection();
+    }
+    return this._redisConnection;
+  }
 
   /**
    * Processes a newly detected token candidate.
