@@ -139,9 +139,6 @@ startRpcHealthPolling(undefined, 60000);
 
 const botDescription = `🚀 Master Pump Bot v4.0\n\nBot privado de monitoreo de infraestructura RPC para Solana.\n\n🩺 Panel de Salud RPC: Estado detallado de cada endpoint, latencias, circuit breakers y créditos.`;
 
-bot.telegram.setMyDescription(botDescription).catch(err => console.error('Error setMyDescription:', err));
-bot.telegram.setMyShortDescription('Bot privado de monitoreo RPC para Solana.').catch(err => console.error('Error setMyShortDescription:', err));
-
 // ─── RPC HEALTH PANEL HELPERS ────────────────────────────────────────────────
 function stateEmoji(state: string): string {
   switch (state) {
@@ -294,7 +291,7 @@ bot.action('rpc_health_refresh', async (ctx) => {
 });
 
 // ─── LAUNCH ──────────────────────────────────────────────────────────────────
-bot.launch().then(() => {
+bot.launch({ dropPendingUpdates: true }).then(() => {
   console.log('🚀 Bot de Telegram operativo (modo monitoreo RPC)');
 });
 
