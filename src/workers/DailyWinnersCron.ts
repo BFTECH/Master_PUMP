@@ -89,7 +89,7 @@ export class DailyWinnersCron {
       const priceUsd = w.mc / 1000000000;
       const priceStr = priceUsd < 0.0001 ? priceUsd.toFixed(6) : priceUsd.toFixed(5);
       const mcStr = w.mc >= 1e6 ? '$' + (w.mc / 1e6).toFixed(1) + 'M' : '$' + (w.mc / 1000).toFixed(0) + 'k';
-      msg += `MC: ${mcStr} | Precio: $${priceStr} — ${w.symbol}\n`;
+      msg += `<code>MC: ${mcStr.padEnd(7, ' ')} | Precio: $${priceStr.padEnd(8, ' ')}</code> — <b>${w.symbol}</b>\n`;
     }
 
     if (others.length > 0) {
@@ -98,7 +98,7 @@ export class DailyWinnersCron {
         const priceUsd = w.mc / 1000000000;
         const priceStr = priceUsd < 0.0001 ? priceUsd.toFixed(6) : priceUsd.toFixed(5);
         const mcStr = w.mc >= 1e6 ? '$' + (w.mc / 1e6).toFixed(1) + 'M' : '$' + (w.mc / 1000).toFixed(0) + 'k';
-        msg += `MC: ${mcStr} | Precio: $${priceStr} — ${w.symbol}\n`;
+        msg += `<code>MC: ${mcStr.padEnd(7, ' ')} | Precio: $${priceStr.padEnd(8, ' ')}</code> — <b>${w.symbol}</b>\n`;
       }
     }
 
