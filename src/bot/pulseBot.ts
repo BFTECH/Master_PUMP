@@ -774,7 +774,7 @@ Detección de alpha en Solana microcaps en tiempo real:
   await bot.telegram.setMyShortDescription('Terminal inteligente de detección de alpha en Solana.').catch(err => logger.error('Error setMyShortDescription:', err));
 
   logger.info('Launching SolSwap Pulse AI Telegram Bot...');
-  bot.launch();
+  bot.launch({ dropPendingUpdates: true });
   
   logger.info('Pulse Telegram Bot running.');
   
