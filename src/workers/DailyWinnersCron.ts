@@ -101,8 +101,10 @@ export class DailyWinnersCron {
     const totalAlerts = await Alert.countDocuments({ alertType: 'safe_early' });
     const totalGraduated = graduated.length;
     const winRate = totalAlerts > 0 ? (winners.length / totalAlerts * 100).toFixed(1) : '0';
+    const totalTokensAnalyzed = await Token.estimatedDocumentCount();
 
     msg += '\n📊 <b>STATS:</b>\n';
+    msg += `• ${totalTokensAnalyzed.toLocaleString('es-ES')} tokens analizados en total\n`;
     msg += `• ${totalAlerts} alertas safe_early totales\n`;
     msg += `• ${winners.length} tokens > $30k MC (${winRate}% win rate)\n`;
     msg += `• ${totalGraduated} graduados a Raydium\n`;
