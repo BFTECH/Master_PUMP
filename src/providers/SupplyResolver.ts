@@ -140,7 +140,6 @@ export class SupplyResolver {
     try {
       const supplyInfo = await RpcPoolManager.executeWithTierFallback(
         'analysis',
-        'SupplyResolver.getTokenSupply',
         async (connection: Connection) => {
           return await connection.getTokenSupply(new PublicKey(mint));
         }
