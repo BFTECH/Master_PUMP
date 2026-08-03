@@ -5,6 +5,7 @@ import Token from '../models/Token';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
+import { QueueManager } from '../queue/QueueManager';
 
 export class DailyWinnersCron {
   private isRunning = false;
@@ -149,7 +150,12 @@ export class DailyWinnersCron {
     const totalAlerts = await Alert.countDocuments({ alertType: 'safe_early', createdAt: { $gte: oneDayAgo } });
     const winRate = totalAlerts > 0 ? (winners.length / totalAlerts * 100).toFixed(1) : '0';
 
+    const redis = QueueManager.getRedisConnection();
+    const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed').catch(() => '0');
+    const parsedTokens = parseInt(tokensAnalyzed || '0', 10).toLocaleString('es-ES');
+
     msg += '\n📊 <b>STATS GENERALES:</b>\n';
+    msg += `• Tokens analizados: ${parsedTokens}\n`;
     msg += `• ${totalAlerts} alertas | ${winners.length} ganadores (${winRate}% win rate)\n`;
     msg += '\n🤖 <i>Master PUMP Bot</i>';
 
