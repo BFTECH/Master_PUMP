@@ -169,7 +169,8 @@ async function pingRpc(url: string): Promise<{ latencyMs: number; blockHeight: n
     }
     const slot = json?.result;
     return { latencyMs: Date.now() - start, blockHeight: slot ?? 0 };
-  } catch {
+  } catch (err: any) {
+    console.warn(`[RPC Health Exception] ${url}: ${err?.message || err}`);
     return null;
   }
 }
@@ -191,6 +192,9 @@ export async function refreshRpcHealth(): Promise<void> {
       if (result) {
         ep.isUp = true;
         ep.latencyMs = result.latencyMs;
+        ep.failureRate = 0;
+        ep.consecutiveFailures = 0;
+        ep.state = 'HEALTHY';
       } else {
         ep.isUp = false;
         ep.failureRate = 1.0;

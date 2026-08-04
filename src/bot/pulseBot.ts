@@ -1,12 +1,15 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
+import https from 'https';
 import { connectDB } from '../utils/db';
 import { getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { RpcPoolManager, RpcEndpoint } from '../providers/RpcPoolManager';
 
 dotenv.config();
 
-const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
+const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '', {
+  telegram: { agent: new https.Agent({ family: 4 }) }
+});
 console.log('[DEBUG] Token loaded, length:', process.env.TELEGRAM_TOKEN?.length);
 
 // ─── AUTH: ADMIN_IDS ─────────────────────────────────────────────────────────
