@@ -53,8 +53,10 @@ jobs:
             LOG_GROUP_ID=$(grep -E "^LOG_GROUP_ID=" .env | cut -d'=' -f2-)
             CHAT_ID="${PULSE_ALERT_CHAT_ID:-$LOG_GROUP_ID}"
 
-            if npm install --production && \
-               (for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done) && \
+            # Detener procesos PM2 primero para liberar RAM antes de npm install
+            for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done
+
+            if npm install --omit=dev --no-audit --no-fund && \
                pm2 start ecosystem.config.js --env production; then
               
               # Success notification
