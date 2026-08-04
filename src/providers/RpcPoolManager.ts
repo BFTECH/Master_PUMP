@@ -4,6 +4,7 @@ import { logger } from '../shared/logger';
 import { QueueManager } from '../queue/QueueManager';
 import { DmpemRouter, CircuitBreakerState, ProviderStats } from './DmpemRouter';
 import { globalRpcBucket, TokenBucket } from '../utils/rpcRateLimiter';
+import { HealthMonitor } from '../shared/HealthMonitor'; // BUG-5 FIX: Static import instead of dynamic
 
 const PROVIDER_LIMITS: Record<string, { maxTokens: number; refillRate: number }> = {
   validationcloud: { maxTokens: 12, refillRate: 10 }, // QuickNode: 15 req/s limit, use 10 req/s refill
@@ -234,8 +235,7 @@ class RpcPoolManagerService {
       endpoint.creditsUsed = (endpoint.creditsUsed || 0) + creditsUsed;
     }
 
-    // Increment request count in Redis (thread-safe, atomic) for bot observability
-    const { HealthMonitor } = await import('../shared/HealthMonitor');
+    // BUG-5 FIX: Use static import (top of file) instead of dynamic import on every RPC call
     const providerName: any = endpoint.type;
     await HealthMonitor.incrementRequestCount(providerName, 1);
 
@@ -470,22 +470,15 @@ class RpcPoolManagerService {
         // 429 circuit-breaker: quarantine this endpoint for 60s (Helius) or 30s (others)
         const isRateLimit = error.message?.includes('429') || error.message?.includes('Too Many Requests') || error.status === 429;
         if (isRateLimit) {
-          const cooldownMs = endpointName === 'helius' ? 60000 : 30000;
-          logger.warn(`[RpcPoolManager] 429 on ${endpointName} (tier '${tier}'). Quarantining for ${cooldownMs / 1000}s.`);
+          logger.warn(`[RpcPoolManager] 429 on ${endpointName} (tier '${tier}'). Quarantining via DMPEM.`);
           const ep = this.endpoints.find(e => e.connection === conn);
           if (ep) {
+            // BUG-7 FIX: Only set quarantine state here. Recovery is handled
+            // exclusively by the constructor's setInterval (60s cooldown loop)
+            // to prevent competing setTimeout/setInterval race conditions.
             ep.state = 'QUARANTINED';
             ep.lastStateTransition = Date.now();
             ep.isUp = false;
-            // Auto-recover after cooldown
-            setTimeout(() => {
-              ep.state = 'HEALTHY';
-              ep.isUp = true;
-              ep.consecutiveFailures = 0;
-              ep.recentResults = [];
-              ep.failureRate = 0;
-              logger.info(`[RpcPoolManager] ✅ ${endpointName} recovered from 429 quarantine.`);
-            }, cooldownMs);
           }
         }
 

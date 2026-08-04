@@ -10,7 +10,7 @@ dotenv.config();
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '', {
   telegram: { agent: new https.Agent({ family: 4 }) }
 });
-console.log('[DEBUG] Token loaded, length:', process.env.TELEGRAM_TOKEN?.length);
+// BUG-13 FIX: Removed debug console.log that leaked token metadata
 
 // ─── AUTH: ADMIN_IDS ─────────────────────────────────────────────────────────
 const ADMIN_IDS: number[] = (process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
@@ -183,6 +183,29 @@ function endpointDisplayName(ep: RpcEndpoint): string {
   return ep.name.charAt(0).toUpperCase() + ep.name.slice(1);
 }
 
+// BUG-12 FIX: Cached async PM2 list to avoid blocking the event loop
+let pm2Cache: { data: string | null; cachedAt: number } = { data: null, cachedAt: 0 };
+const PM2_CACHE_TTL_MS = 15000; // 15 seconds
+
+async function getCachedPm2List(): Promise<string | null> {
+  if (Date.now() - pm2Cache.cachedAt < PM2_CACHE_TTL_MS && pm2Cache.data !== null) {
+    return pm2Cache.data;
+  }
+  try {
+    const { exec } = require('child_process');
+    const output = await new Promise<string>((resolve, reject) => {
+      exec('pm2 jlist', { encoding: 'utf8', timeout: 5000 }, (err: any, stdout: string) => {
+        if (err) reject(err);
+        else resolve(stdout);
+      });
+    });
+    pm2Cache = { data: output, cachedAt: Date.now() };
+    return output;
+  } catch {
+    return pm2Cache.data; // Return stale cache on failure
+  }
+}
+
 async function buildDetailedRpcHealthPanel(): Promise<string> {
   const endpoints = RpcPoolManager.getEndpoints();
   const err429 = await getErrors429Last60s();
@@ -239,31 +262,35 @@ async function buildDetailedRpcHealthPanel(): Promise<string> {
   panel += `  ${poolHealth} ${healthy}/${total} endpoints operativos\n\n`;
 
   // PM2 Process Stats (Uptime and Restart Count)
+  // BUG-12 FIX: Use cached pm2 jlist to avoid blocking the event loop on every dashboard request
   try {
-    const { execSync } = require('child_process');
-    const output = execSync('pm2 jlist', { encoding: 'utf8' });
-    const list = JSON.parse(output);
-    panel += `*🤖 Procesos del Sistema (PM2)*\n`;
-    for (const app of list) {
-      const name = app.name;
-      const statusEmoji = app.pm2_env.status === 'online' ? '🟢' : '🔴';
-      const restarts = app.pm2_env.restart_time;
-      const uptimeMs = Date.now() - app.pm2_env.pm_uptime;
-      
-      let uptimeStr = '';
-      const uptimeSec = Math.floor(uptimeMs / 1000);
-      if (uptimeSec < 60) {
-        uptimeStr = `${uptimeSec}s`;
-      } else if (uptimeSec < 3600) {
-        uptimeStr = `${Math.floor(uptimeSec / 60)}m`;
-      } else {
-        const hrs = Math.floor(uptimeSec / 3600);
-        const mins = Math.floor((uptimeSec % 3600) / 60);
-        uptimeStr = `${hrs}h ${mins}m`;
+    const pm2Data = await getCachedPm2List();
+    if (pm2Data) {
+      const list = JSON.parse(pm2Data);
+      panel += `*🤖 Procesos del Sistema (PM2)*\n`;
+      for (const app of list) {
+        const name = app.name;
+        const statusEmoji = app.pm2_env.status === 'online' ? '🟢' : '🔴';
+        const restarts = app.pm2_env.restart_time;
+        const uptimeMs = Date.now() - app.pm2_env.pm_uptime;
+        
+        let uptimeStr = '';
+        const uptimeSec = Math.floor(uptimeMs / 1000);
+        if (uptimeSec < 60) {
+          uptimeStr = `${uptimeSec}s`;
+        } else if (uptimeSec < 3600) {
+          uptimeStr = `${Math.floor(uptimeSec / 60)}m`;
+        } else {
+          const hrs = Math.floor(uptimeSec / 3600);
+          const mins = Math.floor((uptimeSec % 3600) / 60);
+          uptimeStr = `${hrs}h ${mins}m`;
+        }
+        panel += `  ${statusEmoji} *${name}* | Uptime: \`${uptimeStr}\` | Reinicios: \`${restarts}\`\n`;
       }
-      panel += `  ${statusEmoji} *${name}* | Uptime: \`${uptimeStr}\` | Reinicios: \`${restarts}\`\n`;
+      panel += `\n`;
+    } else {
+      panel += `*🤖 Procesos del Sistema (PM2)*\n  ⚠️ No disponible\n\n`;
     }
-    panel += `\n`;
   } catch (err) {
     panel += `*🤖 Procesos del Sistema (PM2)*\n  ⚠️ No disponible\n\n`;
   }
@@ -321,7 +348,6 @@ bot.action('rpc_health_refresh', async (ctx) => {
 });
 
 // ─── LAUNCH ──────────────────────────────────────────────────────────────────
-console.log('[DEBUG] Starting bot.launch...');
 bot.launch({ dropPendingUpdates: true })
   .then(() => {
     console.log('🚀 Bot de Telegram operativo (modo monitoreo RPC)');
@@ -329,7 +355,6 @@ bot.launch({ dropPendingUpdates: true })
   .catch(err => {
     console.error('❌ FATAL ERROR on bot.launch:', err);
   });
-console.log('[DEBUG] bot.launch() promise initiated.');
 
 // ─── GRACEFUL SHUTDOWN ───────────────────────────────────────────────────────
 const gracefulStop = (signal: string): void => {

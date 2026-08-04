@@ -14,6 +14,7 @@ export class PumpDevClient extends EventEmitter {
   private maxDelayMs = 30000;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private pingTimeout: NodeJS.Timeout | null = null;
+  private reconnectTimeout: NodeJS.Timeout | null = null;
   private isAlive = false;
   private healthState: PumpDevHealthState = PumpDevHealthState.ACTIVE;
   private lastDisconnectedTime = 0;
@@ -236,7 +237,9 @@ export class PumpDevClient extends EventEmitter {
 
     logger.info(`[PUMPDEV_CLIENT] Scheduling reconnection in ${finalDelay / 1000}s (Attempt #${this.reconnectAttempts}, State: ${this.healthState})`);
 
-    setTimeout(() => {
+    // BUG-3 FIX: Store timeout ID so close()/cleanup() can cancel it
+    this.reconnectTimeout = setTimeout(() => {
+      this.reconnectTimeout = null;
       this.connect();
     }, finalDelay);
   }
@@ -249,6 +252,11 @@ export class PumpDevClient extends EventEmitter {
 
   private cleanup() {
     this.cleanupHeartbeat();
+    // BUG-3 FIX: Cancel pending reconnect timeout to prevent ghost connections
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
     this.isAlive = false;
   }
 

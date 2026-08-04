@@ -10,12 +10,18 @@ import { MarketRegimeManager } from '../engines/alpha/MarketRegimeManager';
 import { HealthMonitor } from '../shared/HealthMonitor';
 import { MetricsCollector } from '../shared/metrics';
 
+// BUG-8 FIX: Clean up timeout when original promise resolves first
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMsg: string): Promise<T> {
+  let timeoutId: NodeJS.Timeout;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(`Timeout after ${timeoutMs}ms: ${errorMsg}`)), timeoutMs);
+  });
   return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Timeout after ${timeoutMs}ms: ${errorMsg}`)), timeoutMs)
-    )
+    promise.then(
+      (val) => { clearTimeout(timeoutId); return val; },
+      (err) => { clearTimeout(timeoutId); throw err; }
+    ),
+    timeoutPromise
   ]);
 }
 

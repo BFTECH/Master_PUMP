@@ -60,19 +60,30 @@ export async function register429Error(): Promise<void> {
   const now = Date.now();
   const cutoff = now - 60000; // keep only last 60s
   try {
+    // BUG-6 FIX: Single atomic operation using aggregation pipeline.
+    // Combines push + cleanup in one updateOne to prevent race conditions
+    // when multiple processes register 429s simultaneously.
     await SystemHealth.updateOne(
       { key: 'main' },
-      {
-        $push: { errors429Timestamps: now },
-        $set: { updatedAt: new Date() },
-        // Pull stale entries (older than 60s) in the same atomic update
-      },
+      [
+        {
+          $set: {
+            errors429Timestamps: {
+              $concatArrays: [
+                {
+                  $filter: {
+                    input: { $ifNull: ['$errors429Timestamps', []] },
+                    cond: { $gte: ['$$this', cutoff] }
+                  }
+                },
+                [now]
+              ]
+            },
+            updatedAt: new Date()
+          }
+        }
+      ],
       { upsert: true }
-    );
-    // Cleanup old entries asynchronously
-    await SystemHealth.updateOne(
-      { key: 'main' },
-      { $pull: { errors429Timestamps: { $lt: cutoff } } as any }
     );
   } catch (e) {
     console.error('[HEALTH] MongoDB 429 write error:', e);
@@ -185,19 +196,29 @@ function classifyLatency(ms: number | null): 'ok' | 'slow' | 'down' {
 export async function refreshRpcHealth(): Promise<void> {
   const endpoints = RpcPoolManager.getEndpoints();
   
-  // Ping all pool endpoints
+  // Ping all pool endpoints — update latency/metrics but NEVER override circuit breaker state.
+  // BUG-4 FIX: Respect DMPEM circuit breaker lifecycle (QUARANTINED → PROBATION → HEALTHY).
+  // Only DmpemRouter.updateCircuitBreaker() should perform state transitions.
   await Promise.all(
     endpoints.map(async (ep) => {
       const result = await pingRpc(ep.url);
       if (result) {
-        ep.isUp = true;
+        // Update latency metrics regardless of state
         ep.latencyMs = result.latencyMs;
-        ep.failureRate = 0;
-        ep.consecutiveFailures = 0;
-        ep.state = 'HEALTHY';
+
+        // If the endpoint is QUARANTINED, do NOT reset its state.
+        // Let DmpemRouter handle the QUARANTINED → PROBATION → HEALTHY lifecycle.
+        if (ep.state === 'QUARANTINED') {
+          // Endpoint is in quarantine — only record the successful ping for observability.
+          // The setInterval in RpcPoolManager or DmpemRouter will heal it when cooldown expires.
+          return;
+        }
+
+        // For non-quarantined endpoints, a successful ping confirms health
+        ep.isUp = true;
       } else {
+        // Ping failed — mark as down but don't modify circuit breaker state
         ep.isUp = false;
-        ep.failureRate = 1.0;
       }
     })
   );
@@ -423,45 +444,53 @@ interface QueuedRequest<T> {
 const rpcQueue: QueuedRequest<any>[] = [];
 let activeCount = 0;
 const MAX_CONCURRENT_RPC = 8;
+let isProcessingQueue = false; // BUG-2 FIX: Single-entry guard
 
 async function processQueue() {
+  // BUG-2 FIX: Prevent re-entrant concurrent execution that can overshoot MAX_CONCURRENT_RPC
+  if (isProcessingQueue) return;
   if (activeCount >= MAX_CONCURRENT_RPC || rpcQueue.length === 0) return;
 
-  while (rpcQueue.length > 0 && activeCount < MAX_CONCURRENT_RPC) {
-    // Sort to ensure 'high' priority requests run first
-    rpcQueue.sort((a, b) => (a.priority === 'high' ? -1 : 1) - (b.priority === 'high' ? -1 : 1));
-    const req = rpcQueue.shift()!;
-    activeCount++;
+  isProcessingQueue = true;
+  try {
+    while (rpcQueue.length > 0 && activeCount < MAX_CONCURRENT_RPC) {
+      // Sort to ensure 'high' priority requests run first
+      rpcQueue.sort((a, b) => (a.priority === 'high' ? -1 : 1) - (b.priority === 'high' ? -1 : 1));
+      const req = rpcQueue.shift()!;
+      activeCount++;
 
-    // Execute the task in the background
-    (async () => {
-      try {
-        // 1. Wait for rate limiter token
-        await globalRpcBucket.acquire(1);
+      // Execute the task in the background
+      (async () => {
+        try {
+          // 1. Wait for rate limiter token
+          await globalRpcBucket.acquire(1);
 
-        // 2. Wait for circuit breaker if degraded
-        const err429 = await getErrors429Last60s();
-        if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
-          await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
-        } else if (err429 > 0) {
-          await new Promise(r => setTimeout(r, err429 * 500));
+          // 2. Wait for circuit breaker if degraded
+          const err429 = await getErrors429Last60s();
+          if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
+            await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
+          } else if (err429 > 0) {
+            await new Promise(r => setTimeout(r, err429 * 500));
+          }
+
+          // 3. Execute
+          const result = await req.task();
+          req.resolve(result);
+        } catch (err: any) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (errMsg.includes('429') || errMsg.includes('Too Many')) {
+            await register429Error().catch(() => {});
+          }
+          req.reject(err);
+        } finally {
+          activeCount--;
+          // Trigger queue processing again for next tasks
+          processQueue().catch(console.error);
         }
-
-        // 3. Execute
-        const result = await req.task();
-        req.resolve(result);
-      } catch (err: any) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        if (errMsg.includes('429') || errMsg.includes('Too Many')) {
-          await register429Error().catch(() => {});
-        }
-        req.reject(err);
-      } finally {
-        activeCount--;
-        // Trigger queue processing again for next tasks
-        processQueue().catch(console.error);
-      }
-    })();
+      })();
+    }
+  } finally {
+    isProcessingQueue = false;
   }
 }
 

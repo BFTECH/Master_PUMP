@@ -12,6 +12,12 @@ export class TokenBucket {
   constructor(redisKey = 'pulse:rate_limit:rpc_tokens', maxTokens?: number, refillRate?: number) {
     this.maxTokens = maxTokens ?? config.rpcMaxTokens ?? 5;
     this.refillRatePerSec = refillRate ?? config.rpcRefillRate ?? 1.5;
+    // BUG-1 FIX: Defensive validation — prevent infinite wait in acquire() if misconfigured
+    if (this.maxTokens <= 0 || this.refillRatePerSec <= 0) {
+      throw new Error(
+        `[TokenBucket] Invalid configuration: maxTokens=${this.maxTokens}, refillRate=${this.refillRatePerSec}. Both must be > 0.`
+      );
+    }
     this.localTokens = this.maxTokens;
     this.localLastRefill = Date.now();
     this.redisKey = redisKey;

@@ -9,6 +9,7 @@ export class WebSocketManager extends EventEmitter {
   private maxDelayMs = 30000;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private pingTimeout: NodeJS.Timeout | null = null;
+  private reconnectTimeout: NodeJS.Timeout | null = null;
   private isAlive = false;
 
   constructor(private url: string) {
@@ -131,7 +132,9 @@ export class WebSocketManager extends EventEmitter {
     const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts - 1), this.maxDelayMs);
     logger.info(`[WS_MANAGER] Scheduling reconnection in ${delay / 1000}s (Attempt #${this.reconnectAttempts})`);
 
-    setTimeout(() => {
+    // BUG-3 FIX: Store timeout ID so close()/cleanup() can cancel it
+    this.reconnectTimeout = setTimeout(() => {
+      this.reconnectTimeout = null;
       this.connect();
     }, delay);
   }
@@ -147,6 +150,11 @@ export class WebSocketManager extends EventEmitter {
 
   private cleanup() {
     this.cleanupHeartbeat();
+    // BUG-3 FIX: Cancel pending reconnect timeout to prevent ghost connections
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
     this.isAlive = false;
   }
 

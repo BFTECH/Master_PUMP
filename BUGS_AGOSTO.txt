@@ -1,0 +1,230 @@
+================================================================================
+    REPORTE DE AUDITORÍA DE BUGS — MASTER PUMP
+    Fecha: 4 de Agosto, 2026
+================================================================================
+
+Se revisaron sistemáticamente ~35 archivos del core del sistema.
+A continuación, el reporte organizado por severidad.
+
+================================================================================
+🔴 CRÍTICOS (4)
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-1: Bucle infinito en TokenBucket.acquire()
+Archivo : src/utils/rpcRateLimiter.ts (línea 29)
+────────────────────────────────────────────────────────────────────────────────
+Problema: while(true) sin condición de escape si maxTokens=0 o refillRatePerSec=0.
+El setTimeout con Infinity se traduce a ~24.8 días de hang.
+
+Riesgo  : Si alguien construye un TokenBucket con maxTokens: 0, el proceso se
+          congela permanentemente.
+
+Fix     : Agregar un contador de reintentos máximos o validar que maxTokens > 0
+          en el constructor.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-2: Condición de carrera en processQueue()
+Archivo : src/utils/rpcHealth.ts (líneas 428-470)
+────────────────────────────────────────────────────────────────────────────────
+Problema: activeCount++ no es atómico. Múltiples invocaciones concurrentes de
+processQueue() (que se auto-invoca recursivamente desde callbacks) pueden
+exceder MAX_CONCURRENT_RPC = 8.
+
+Riesgo  : Saturación de RPC público, causando 429s en cascada.
+
+Fix     : Usar un mutex o asegurar que processQueue sea single-entry con un flag
+          como en los loops de worker/index.ts (isLoopRunning pattern).
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-3: Reconnect timeout sobrevive a close()
+Archivos: src/ingestion/WebSocketManager.ts (línea 134)
+          src/ingestion/PumpDevClient.ts (línea 239)
+────────────────────────────────────────────────────────────────────────────────
+Problema: scheduleReconnect() crea un setTimeout que nunca se limpia en close().
+Si se llama a close() durante una espera de reconexión, el timeout se dispara
+después del shutdown y crea una nueva conexión fantasma.
+
+Riesgo  : Conexiones WebSocket huérfanas post-shutdown. Conflictos con PM2 al
+          hacer restart — la instancia vieja revive su WS mientras la nueva ya
+          está corriendo.
+
+Fix     : Guardar el ID del timeout de reconexión como propiedad de la clase y
+          limpiarlo en close()/cleanup() con clearTimeout().
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-4: refreshRpcHealth() sobreescribe circuit breakers
+Archivo : src/utils/rpcHealth.ts (líneas 183-198)
+────────────────────────────────────────────────────────────────────────────────
+Problema: La función pone ep.state = 'HEALTHY' y ep.failureRate = 0 directamente
+al recibir un ping exitoso, ignorando completamente la lógica de DMPEM circuit
+breaker. Si un endpoint está en cuarentena por 429s, este health check lo
+"resucita" inmediatamente, incluso si acaba de ser puesto en cuarentena.
+
+Riesgo  : Endpoints malos reciben tráfico repetidamente → más 429s → peor
+          experiencia de usuario y consumo de presupuesto RPC.
+
+Fix     : Respetar el estado actual del circuit breaker. Solo actualizar latencia
+          y métricas de salud; NO resetear state, failureRate, ni
+          consecutiveFailures. Dejar que el RpcPoolManager maneje el healing.
+
+================================================================================
+🟠 ALTOS (4)
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-5: await import() dinámico en hot path
+Archivo : src/providers/RpcPoolManager.ts (línea 248)
+────────────────────────────────────────────────────────────────────────────────
+Problema: Cada llamada a recordResult() (es decir, CADA llamada RPC) ejecuta:
+    const { HealthMonitor } = await import('../shared/HealthMonitor');
+Aunque Node.js cachea los dynamic imports, el overhead de la resolución es
+innecesario en el camino crítico de cada RPC.
+
+Fix     : Mover a import estático al inicio del archivo.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-6: register429Error() no es atómico
+Archivo : src/utils/rpcHealth.ts (líneas 65-82)
+────────────────────────────────────────────────────────────────────────────────
+Problema: $push y $pull son dos operaciones MongoDB separadas. Entre ellas, el
+array errors429Timestamps está en estado intermedio. Si dos procesos registran
+429s simultáneamente, puede haber condiciones de carrera.
+
+Fix     : Usar $push con $each, $slice y $sort en una sola operación atómica,
+          o usar updateOne con pipeline de agregación.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-7: Doble manejo de circuit breakers (interval + setTimeout compiten)
+Archivo : src/providers/RpcPoolManager.ts
+────────────────────────────────────────────────────────────────────────────────
+Problema: El setInterval en el constructor (línea 51) y los setTimeout en
+executeWithTierFallback() (línea 481) compiten por resetear el mismo estado
+(state, isUp, failureRate, etc.). El que llegue último "gana", potencialmente
+reactivando un endpoint que debería estar en cuarentena.
+
+Fix     : Unificar la lógica de auto-recuperación en un solo lugar con locks
+          (ej. Redis-based) para evitar carreras entre el intervalo y los
+          setTimeout individuales.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-8: Promise.race() no limpia timeouts (leak de timers)
+Archivo : src/workers/HeartbeatCron.ts (líneas 14-19)
+────────────────────────────────────────────────────────────────────────────────
+Problema: withTimeout() crea un setTimeout que nunca se cancela si la promesa
+original resuelve primero. Cada 2 minutos se crean 5 de estos (uno por métrica).
+
+Riesgo  : Leak de timers pequeño pero acumulativo. ~150 timers huérfanos por
+          hora, ~3600 por día.
+
+Fix     : Guardar el timeout ID y limpiarlo en .then()/.catch() de la promesa
+          original una vez que esta se resuelva.
+
+================================================================================
+🟡 MEDIOS (4)
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-9: setInterval huérfanos en PollingScheduler
+Archivo : src/engines/pollingScheduler/PollingScheduler.ts
+────────────────────────────────────────────────────────────────────────────────
+Problema: Si la query Token.findOne dentro del callback del setInterval falla
+consistentemente (timeout de red, DB caída), el timer nunca se auto-cancela.
+El token puede estar "dead" hace horas pero el timer sigue corriendo.
+
+Fix     : Agregar un contador de fallos consecutivos dentro del callback; si
+          excede N (ej. 3), hacer cancelReanalysis(mint).
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-10: Estado mutable global en rpcHealth.ts sin locks
+Archivo : src/utils/rpcHealth.ts
+────────────────────────────────────────────────────────────────────────────────
+Problema: rpcQueue, activeCount, blockhashPool son arrays y contadores globales
+del módulo accedidos/modificados desde callbacks asíncronos concurrentes. El
+sort() + shift() en el while loop de processQueue no es thread-safe.
+
+Riesgo  : Comportamiento impredecible bajo alta concurgencia (requests
+          procesados en orden incorrecto, pérdida de requests, etc.).
+
+Fix     : Usar una cola thread-safe con locks o un patrón producer-consumer
+          con un solo worker loop.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-11: ExecutionRiskEngine.reserveFee() sobreescribe reservas previas
+Archivo : src/utils/executionRiskEngine.ts (línea 105)
+────────────────────────────────────────────────────────────────────────────────
+Problema: Si un wallet ya tiene una reserva pendiente, se sobreescribe con
+this.reservations.set(walletId, {...}) sin liberar el budget anterior. Los
+cálculos de totalSpent/totalReserved quedan inconsistentes.
+
+Fix     : Hacer settleFee() o delete de la reserva anterior antes de crear una
+          nueva entrada para el mismo walletId.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-12: execSync('pm2 jlist') bloquea el event loop
+Archivo : src/bot/pulseBot.ts (línea 239)
+────────────────────────────────────────────────────────────────────────────────
+Problema: Ejecutar un comando sincrónico del sistema (execSync) en el event loop
+de Node.js bloquea TODAS las operaciones asíncronas durante la ejecución.
+Cada vez que un admin pide el panel de salud RPC, el bot se congela brevemente.
+
+Fix     : Usar exec() asíncrono con callback, o mejor, cachear el resultado de
+          pm2 jlist por ~10-30 segundos en una variable de módulo.
+
+================================================================================
+🟢 BAJOS (3)
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-13: console.log filtra metadata del token de Telegram
+Archivo : src/bot/pulseBot.ts (línea 13)
+────────────────────────────────────────────────────────────────────────────────
+Problema: console.log('[DEBUG] Token loaded, length:', ...). Aunque solo es la
+longitud, es información innecesaria en logs de producción que podría filtrarse.
+
+Fix     : Eliminar el console.log o usar logger.debug en su lugar.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-14: Shuffle no uniforme en allocationEngine.ts
+Archivo : src/utils/allocationEngine.ts (línea 181)
+────────────────────────────────────────────────────────────────────────────────
+Problema: sort(() => Math.random() - 0.5) no produce una distribución uniforme.
+El algoritmo Fisher-Yates es el estándar correcto para shuffling.
+
+Fix     : Implementar Fisher-Yates shuffle en lugar del sort aleatorio.
+
+────────────────────────────────────────────────────────────────────────────────
+BUG-15: Código duplicado entre WebSocketManager y PumpDevClient
+Archivos: src/ingestion/WebSocketManager.ts, src/ingestion/PumpDevClient.ts
+────────────────────────────────────────────────────────────────────────────────
+Problema: Ambos implementan heartbeat + reconexión casi idéntica pero PumpDevClient
+no reusa WebSocketManager porque necesita manejar el protocolo Socket.IO/Engine.IO.
+La duplicación hace que bugs (como BUG-3) se tengan que arreglar en dos lugares.
+
+Fix     : Extraer la lógica común (heartbeat, reconexión con exponential backoff,
+          cleanup de timers) a una clase base o utility function compartida.
+
+================================================================================
+📊 RESUMEN
+================================================================================
+
+  🔴 Críticos : 4  (BUG-1, BUG-2, BUG-3, BUG-4)
+  🟠 Altos    : 4  (BUG-5, BUG-6, BUG-7, BUG-8)
+  🟡 Medios   : 4  (BUG-9, BUG-10, BUG-11, BUG-12)
+  🟢 Bajos    : 3  (BUG-13, BUG-14, BUG-15)
+  ─────────────────────
+  TOTAL       : 15
+
+================================================================================
+🎯 RECOMENDACIÓN DE PRIORIDAD
+================================================================================
+
+  1. BUG-4 (refreshRpcHealth pisa circuit breakers) — causa directa de
+     degradación RPC. Es el de mayor impacto en producción.
+  2. BUG-3 (WebSocket fantasma post-shutdown) — puede causar conflictos
+     graves con PM2 restart y conexiones duplicadas.
+  3. BUG-2 (carrera en processQueue) — latente pero explosivo bajo carga.
+  4. BUG-1 (bucle infinito en TokenBucket) — bajo riesgo inmediato pero
+     catastrófico si se activa.
+
+================================================================================

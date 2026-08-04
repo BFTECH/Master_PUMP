@@ -178,7 +178,13 @@ export async function computeAllocations(
   }
 
   // ── Step 4: Cap to maxWallets ─────────────────────────────────────────────
-  const shuffled = eligible.sort(() => Math.random() - 0.5).slice(0, maxWallets);
+  // BUG-14 FIX: Use Fisher-Yates shuffle for uniform distribution
+  // (sort(() => Math.random() - 0.5) produces biased results)
+  for (let i = eligible.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [eligible[i], eligible[j]] = [eligible[j], eligible[i]];
+  }
+  const shuffled = eligible.slice(0, maxWallets);
 
   // ── Step 5: Compute weights on the PRUNED set ─────────────────────────────
   const count = shuffled.length;
