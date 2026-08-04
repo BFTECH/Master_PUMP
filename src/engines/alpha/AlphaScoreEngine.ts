@@ -197,9 +197,9 @@ export class AlphaScoreEngine {
           const redis = QueueManager.getRedisConnection();
           const lockVal = await redis.set(lockKey, 'locked', 'PX', 5000, 'NX');
           if (lockVal === 'OK') redisLockAcquired = true;
-          else shouldCheckAlert = false;
-        } catch (e: any) { }
-
+        } catch (e: any) {
+          logger.error(`[ALPHA_SCORE_ENGINE] Redis lock error for ${mint}: ${e.message}`);
+        }
         if (shouldCheckAlert) {
           try {
             const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);

@@ -1,0 +1,405 @@
+================================================================================
+  AUDITORÍA PROFUNDA DEL SISTEMA — Master Pump Bot
+  Fecha: 4 de agosto de 2026
+================================================================================
+
+RESUMEN
+-------
+El sistema es un bot de trading de Solana con arquitectura de microservicios
+PM2 (3 procesos: pulse-ingestion, pulse-workers, pulse-bot), usando BullMQ +
+Redis para colas, MongoDB para persistencia, y múltiples proveedores RPC con
+balanceo DMPEM. Se encontraron ~17 bugs previamente documentados y corregidos
+(BUG-1 a BUG-17), pero el análisis revela varios bugs remanentes y problemas
+de diseño.
+
+================================================================================
+  BUGS PREVIAMENTE CORREGIDOS (referencia)
+================================================================================
+
+BUG-1  (rpcRateLimiter.ts)     Validación defensiva de maxTokens/refillRate
+BUG-2  (rpcHealth.ts)          Single-entry guard en processQueue
+BUG-3  (WebSocketManager.ts,   Cancelar reconnect timeout en cleanup (ghost connections)
+        PumpDevClient.ts)
+BUG-4  (rpcHealth.ts)          Respetar ciclo DMPEM (QUARANTINED->PROBATION->HEALTHY)
+BUG-5  (RpcPoolManager.ts)     Static import de HealthMonitor + cooldown de 60s
+BUG-6  (rpcHealth.ts)          register429Error atómico con aggregation pipeline
+BUG-7  (RpcPoolManager.ts)     Quarantine solo desde executeWithTierFallback,
+                                recuperación exclusiva desde setInterval
+BUG-8  (HeartbeatCron.ts)      Cleanup de timeout cuando promise original resuelve
+BUG-10 (Project.ts)            updatedAt gestionado por { timestamps: true }
+BUG-12 (worker/index.ts,       Registro de última alerta por ballena + cache PM2 jlist
+        pulseBot.ts)
+BUG-13 (pulseBot.ts)           Removido console.log que filtraba metadata de tokens
+BUG-14 (allocationEngine.ts)   Fisher-Yates shuffle para distribución uniforme
+BUG-17 (worker/index.ts)       Async Loop Lock para evitar superposiciones
+BUG-A1 (allocationEngine.ts)   ATA checks batching en grupos de 25
+BUG-A2 (allocationEngine.ts)   SOL balances on-chain antes de asignación
+BUG-C3 (allocationEngine.ts)   Warning si clamping causa pérdida significativa
+
+================================================================================
+  BUGS ENCONTRADOS EN ESTA AUDITORÍA
+================================================================================
+
+
+🔴 CRÍTICOS (4)
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N1: catch vacíos que tragan errores silenciosamente                     │
+│ Severidad: CRÍTICO                                                          │
+│ Archivo:   src/engines/alpha/AlphaScoreEngine.ts:244                        │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    } catch(e:any) {}
+
+  Descripción:
+    Si ExecutionEngine.openTrade() falla, el error se pierde completamente.
+    No se hace log, no se notifica, no hay dead-letter queue. Esto puede
+    ocultar fallos catastróficos en ejecución de trades sin que el operador
+    lo sepa.
+
+  Fix recomendado:
+    logger.error(`[ALPHA_SCORE_ENGINE] ExecutionEngine.openTrade failed for
+                 ${token.symbol}: ${e.message}`, e.stack);
+    // Opcional: encolar en dead-letter queue para reintento
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N2: Locks de token solo en memoria (no cross-process)                   │
+│ Severidad: CRÍTICO                                                          │
+│ Archivo:   src/ingestion/HybridRequestManager.ts:46                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    private tokenLocks = new Map<string, Promise<void>>();
+
+  Descripción:
+    El Map solo existe en el proceso de ingestion. Si se escala a múltiples
+    procesos (o si hay condiciones de carrera internas), el lock no protege
+    cross-process. El Redis cooldown mitiga parcialmente pero hay una ventana
+    de race entre lectura y escritura del cooldown.
+
+  Fix recomendado:
+    Usar redis.set(lockKey, '1', 'PX', 30000, 'NX') como mutex distribuido,
+    igual que ya se hace en AlphaScoreEngine para el lock de alerta.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N3: Shutdown sin timeout — riesgo de hang indefinido                    │
+│ Severidad: CRÍTICO                                                          │
+│ Archivos:  src/ingestion/index.ts:209-220, src/queue/index.ts:90-105        │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    // ...
+    await closeTokenAnalysisWorkers();
+    await closeSmartMoneyWorker();
+    // ... si alguno se cuelga, process.exit(0) nunca llega
+
+  Descripción:
+    Si algún worker.close() o redis.quit() se cuelga, el proceso nunca hace
+    process.exit(0) y PM2 lo mata con SIGKILL después de su timeout interno,
+    lo que puede causar pérdida de jobs BullMQ en progreso.
+
+  Fix recomendado:
+    const forceExit = setTimeout(() => {
+      logger.error('[SHUTDOWN] Forced exit after timeout');
+      process.exit(1);
+    }, 15000);
+    // ... toda la lógica de shutdown ...
+    clearTimeout(forceExit);
+    process.exit(0);
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N4: Memory leak de listeners EventEmitter en PumpPortalClient/PumpDev   │
+│ Severidad: CRÍTICO                                                          │
+│ Archivos:  src/ingestion/index.ts:131-181                                   │
+│            src/ingestion/PumpPortalClient.ts, src/ingestion/PumpDevClient.ts │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código (ingestion/index.ts):
+    pumpPortalClient.on('NEW_TOKEN', handleNewTokenCandidate);
+    pumpPortalClient.on('TRADE', async (event) => { ... });
+    pumpPortalClient.on('MIGRATION', async (event) => { ... });
+    pumpDevClient.on('NEW_TOKEN', handleNewTokenCandidate);
+    pumpDevClient.on('MIGRATION', async (event) => { ... });
+
+    // En shutdown:
+    pumpPortalClient.disconnect();  // solo limpia WebSocket, NO los .on()
+    pumpDevClient.disconnect();     // mismo problema
+
+  Descripción:
+    disconnect() llama a wsManager.close() → removeAllListeners() en el WS,
+    pero NUNCA remueve los listeners del EventEmitter del propio cliente.
+    En reinicios frecuentes, esto causa acumulación de referencias.
+
+  Fix recomendado:
+    Agregar this.removeAllListeners() en PumpPortalClient.disconnect() y
+    PumpDevClient.close().
+
+
+🟠 MEDIOS (5)
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N5: while(true) sin condición de escape garantizada                     │
+│ Severidad: MEDIO                                                            │
+│ Archivo:   src/utils/rpcRateLimiter.ts:35                                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    public async acquire(tokensNeeded = 1): Promise<void> {
+      while (true) {
+        // ... lógica de TokenBucket ...
+        // local fallback: si tokensNeeded > maxTokens, loop infinito
+      }
+    }
+
+  Descripción:
+    Si tokensNeeded > maxTokens, el bucket local nunca tendrá suficientes
+    tokens. La validación del constructor (BUG-1 fix) verifica maxTokens > 0,
+    pero no verifica tokensNeeded <= maxTokens. El setTimeout evita el busy-
+    loop puro, pero la función nunca retornará.
+
+  Fix recomendado:
+    if (tokensNeeded > this.maxTokens) {
+      logger.warn(`[TokenBucket] tokensNeeded (${tokensNeeded}) > maxTokens
+                   (${this.maxTokens}), capping`);
+      tokensNeeded = this.maxTokens;
+    }
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N6: Race condition en deduplicación de jobs del PollingScheduler        │
+│ Severidad: MEDIO                                                            │
+│ Archivo:   src/engines/pollingScheduler/PollingScheduler.ts:91-97           │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    const existingJob = await riskAnalysisQueue.getJob(`risk-analysis__${mint}`);
+    if (existingJob) { ... return; }
+    await riskAnalysisQueue.add('risk-analysis', { mint },
+      { jobId: `risk-analysis__${mint}` });
+
+  Descripción:
+    Hay una ventana entre getJob() y add() donde otro timer podría encolar
+    el mismo job. BullMQ usa jobId único que previene duplicados reales,
+    pero la excepción del add() duplicado queda sin manejar.
+
+  Fix recomendado:
+    Eliminar el pre-check. Usar add() directamente con jobId; BullMQ rechaza
+    duplicados automáticamente. La verificación de estado del token ya se
+    hace dentro del callback del timer.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N7: Intervalo de memory monitor sin cleanup posible                     │
+│ Severidad: MEDIO                                                            │
+│ Archivo:   src/shared/memMonitor.ts:5                                       │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    export function startMemoryMonitoring(serviceName: string, intervalMs = 60000) {
+      setInterval(() => { ... }, intervalMs);
+      // No retorna el handle!
+    }
+
+  Descripción:
+    La función no retorna el intervalId, por lo que no se puede cancelar en
+    shutdown. Es una fuga menor (no crece) pero es un recurso huérfano.
+
+  Fix recomendado:
+    Retornar el intervalId para que el caller pueda hacer clearInterval()
+    durante shutdown.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N8: Posibles queries sin índices adecuados en Trade                     │
+│ Severidad: MEDIO                                                            │
+│ Archivos:  src/engines/alpha/AlphaScoreEngine.ts                            │
+│            src/engines/risk/RugDetectors.ts                                 │
+│            src/engines/momentum/MomentumEngine.ts                           │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Queries frecuentes sin índice verificado:
+    - Trade.countDocuments({ mint })
+    - Trade.distinct('wallet', { mint, side: 'buy' })
+    - Trade.find({ mint, side: 'buy' }).select({ wallet: 1 })
+    - Trade.find({ mint }).sort({ timestamp: 1 })
+
+  Descripción:
+    Si el campo 'mint' en la colección Trade no tiene índice, estas queries
+    hacen collection scans sobre potencialmente millones de documentos en cada
+    ciclo de análisis. Esto degrada el performance de MongoDB y aumenta la
+    latencia de todo el pipeline.
+
+  Fix recomendado:
+    Crear índices:
+      Trade.createIndex({ mint: 1, side: 1 })
+      Trade.createIndex({ mint: 1, timestamp: 1 })
+      Trade.createIndex({ wallet: 1, timestamp: -1 })
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N9: Redis Pub/Sub sin garantía de delivery                              │
+│ Severidad: MEDIO                                                            │
+│ Archivo:   src/ingestion/index.ts:83-113                                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    await redisSubscriber.subscribe('pulse:ingestion:commands');
+    redisSubscriber.on('message', async (channel, message) => { ... });
+
+  Descripción:
+    Redis Pub/Sub es fire-and-forget: si el subscriber se desconecta
+    momentáneamente, pierde todos los mensajes durante ese tiempo. Comandos
+    como subscribe_token o unsubscribe_account pueden perderse silenciosamente,
+    dejando el sistema en un estado inconsistente.
+
+  Fix recomendado:
+    Migrar a Redis Streams (XADD/XREADGROUP) con consumer groups para
+    garantizar delivery at-least-once y poder hacer ACK después de procesar.
+
+
+🟡 BAJOS (6)
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N10: PumpPortalClient LRU eviction no es verdadero LRU                  │
+│ Severidad: BAJO                                                             │
+│ Archivo:   src/ingestion/PumpPortalClient.ts:98-102                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Código:
+    const oldest = this.subscribedTokens.values().next().value;
+
+  Descripción:
+    Set.values().next() devuelve el primer elemento insertado (orden de
+    inserción), no el menos recientemente usado. Si un token se usa
+    activamente pero fue el primero en suscribirse, será evictado injustamente.
+
+  Fix recomendado:
+    Usar lru-cache (ya está en package.json como dependencia) para las
+    suscripciones, o mover el elemento al final del Set en cada acceso.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N11: Blockhash pool con entradas stale sin limpieza proactiva           │
+│ Severidad: BAJO                                                             │
+│ Archivo:   src/utils/rpcHealth.ts:500-517                                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Descripción:
+    La limpieza de blockhashes viejos solo ocurre cuando se pide un nuevo
+    blockhash. Si el tráfico de transacciones es bajo, entradas expiradas
+    persisten en memoria indefinidamente.
+
+  Fix recomendado:
+    Agregar limpieza al inicio de getSharedBlockhash() sin depender de que
+    haya nuevos requests, o usar un setInterval ligero de limpieza.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N12: QUICKNODE_RPC_URL ausente en ecosystem.config.js                   │
+│ Severidad: BAJO                                                             │
+│ Archivo:   ecosystem.config.js                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Descripción:
+    El config de PM2 no pasa QUICKNODE_RPC_URL en env_production para ninguno
+    de los 3 procesos, pero config.ts sí lo lee de process.env. Si la variable
+    está en .env pero no en ecosystem.config.js, QuickNode no estará disponible.
+
+  Fix recomendado:
+    Agregar QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL a los 3 bloques
+    de env_production en ecosystem.config.js.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N13: Código muerto — crons importados pero deshabilitados               │
+│ Severidad: BAJO                                                             │
+│ Archivos:  src/queue/index.ts:33-34                                         │
+│            src/workers/HeartbeatCron.ts (DISABLED)                           │
+│            src/workers/ObservabilityCron.ts (DISABLED)                      │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Descripción:
+    heartbeatCron y observabilityCron se importan y cargan sus dependencias,
+    pero sus .start() están comentados. Esto desperdicia memoria y tiempo de
+    startup sin beneficio.
+
+  Fix recomendado:
+    Eliminar los imports y usar importación dinámica condicional si se
+    planea re-activar en el futuro.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N14: DmpemRouter retorna null si todos los providers están QUARANTINED  │
+│ Severidad: BAJO                                                             │
+│ Archivo:   src/providers/DmpemRouter.ts:53                                  │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Descripción:
+    Si todos los providers están QUARANTINED, calculateWeight retorna 0 para
+    todos y selectDeterministic/selectSoftmax retornan null. Los callers
+    (getConnection, getConnectionSync) manejan esto con fallbacks, pero es
+    frágil.
+
+  Fix recomendado:
+    Devolver un fallback aleatorio entre TODOS los providers (incluso
+    quarantined) si no hay ninguno activo, para que el sistema pueda seguir
+    funcionando en modo degradado.
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ BUG-N15: PumpDevClient y WebSocketManager duplican lógica                   │
+│ Severidad: BAJO                                                             │
+│ Archivos:  src/ingestion/WebSocketManager.ts                                │
+│            src/ingestion/PumpDevClient.ts                                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+  Descripción:
+    Ambos implementan heartbeats, reconnection, y cleanup de forma casi
+    idéntica pero con diferencias sutiles (ej. EIO=4 en PumpDev). Esto
+    duplica bugs y hace más difícil el mantenimiento. PumpPortalClient ya
+    usa WebSocketManager correctamente; PumpDevClient debería hacer lo mismo.
+
+  Fix recomendado:
+    Extender WebSocketManager para soportar el protocolo EIO=4 de Socket.IO
+    y hacer que PumpDevClient lo use en lugar de reimplementar todo.
+
+================================================================================
+  RESUMEN DE SEVERIDAD
+================================================================================
+
+  Severidad    Cantidad    Impacto
+  ─────────    ────────    ───────────────────────────────────────────────
+  🔴 Crítico      4        Pérdida de datos, fallos silenciosos, hangs
+  🟠 Medio         5        Degradación, race conditions, fugas de recursos
+  🟡 Bajo          6        Ineficiencias, código muerto, edge cases
+  ─────────    ────────
+  TOTAL          15
+
+================================================================================
+  FORTALEZAS DEL SISTEMA
+================================================================================
+
+  ✅ Excelente uso de bullmq con reintentos y backoff exponencial
+  ✅ Circuit breaker DMPEM bien diseñado con estados progresivos
+     (HEALTHY → DEGRADED → PROBATION → QUARANTINED)
+  ✅ Monitoreo de memoria con alertas de heap > 85%
+  ✅ Redis fallback a token bucket local si Redis no disponible
+  ✅ PM2 con max_memory_restart configurado para cada proceso
+  ✅ Muchos bugs ya corregidos (BUG-1 a BUG-17) muestran madurez del código
+  ✅ Sistema de doble fuente (PumpPortal + PumpDev) con Normalizer
+  ✅ Event Lake para auditoría inmutable de eventos
+  ✅ Decision Tracing para feedback loop de validación
+  ✅ RPC Pool Manager multi-proveedor con tier-based routing
+
+================================================================================
+  RECOMENDACIONES PRIORITARIAS
+================================================================================
+
+  1. [CRÍTICO] Agregar timeout de shutdown en ingestion/index.ts y
+     queue/index.ts (BUG-N3)
+  2. [CRÍTICO] Reemplazar locks en memoria con Redis mutex en
+     HybridRequestManager (BUG-N2)
+  3. [CRÍTICO] Eliminar catch vacíos y loguear errores (BUG-N1)
+  4. [CRÍTICO] Agregar removeAllListeners() en disconnect de
+     PumpPortalClient y PumpDevClient (BUG-N4)
+  5. [MEDIO]  Crear índices en colección Trade (BUG-N8)
+  6. [MEDIO]  Migrar Redis Pub/Sub a Streams (BUG-N9)
+  7. [MEDIO]  Validar tokensNeeded en TokenBucket.acquire() (BUG-N5)
+
+================================================================================

@@ -2,7 +2,7 @@ import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
 import https from 'https';
 import { connectDB } from '../utils/db';
-import { getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
+import { getRpcErrorsLast60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { RpcPoolManager, RpcEndpoint } from '../providers/RpcPoolManager';
 
 dotenv.config();
@@ -212,7 +212,7 @@ async function getCachedPm2List(): Promise<string | null> {
 
 async function buildDetailedRpcHealthPanel(): Promise<string> {
   const endpoints = RpcPoolManager.getEndpoints();
-  const err429 = await getErrors429Last60s();
+  const errRpc = await getRpcErrorsLast60s();
 
   let panel = `🩺 *SALUD DETALLADA DE RPCs*\n${'━'.repeat(28)}\n\n`;
 
@@ -250,12 +250,12 @@ async function buildDetailedRpcHealthPanel(): Promise<string> {
     panel += `\n`;
   }
 
-  // 429 errors summary
-  if (err429 === 0) {
-    panel += `*📊 Errores 429 (último minuto)*\n  ✅ Sin errores 429 recientes\n\n`;
+  // RPC errors summary
+  if (errRpc === 0) {
+    panel += `*📊 Errores RPC (último minuto)*\n  ✅ Sin abortos ni errores recientes\n\n`;
   } else {
-    const severity = err429 <= 3 ? '🟨' : err429 <= 8 ? '🟧' : '🟥';
-    panel += `*📊 Errores 429 (último minuto)*\n  ${severity} *${err429}* errores 429\n\n`;
+    const severity = errRpc <= 3 ? '🟨' : errRpc <= 8 ? '🟧' : '🟥';
+    panel += `*📊 Errores RPC (último minuto)*\n  ${severity} *${errRpc}* errores de red/429\n\n`;
   }
 
   // Pool summary

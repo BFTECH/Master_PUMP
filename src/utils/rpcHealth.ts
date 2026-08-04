@@ -56,7 +56,7 @@ export function getValidationCloudRpcStatus(): RpcStatus { return validationClou
 
 // ─── 429 COUNTER — SHARED VIA MONGODB ────────────────────────────────────────
 // Worker writes; Bot reads. Both see the same data.
-export async function register429Error(): Promise<void> {
+export async function registerRpcError(): Promise<void> {
   const now = Date.now();
   const cutoff = now - 60000; // keep only last 60s
   try {
@@ -68,11 +68,11 @@ export async function register429Error(): Promise<void> {
       [
         {
           $set: {
-            errors429Timestamps: {
+            errorsRpcTimestamps: {
               $concatArrays: [
                 {
                   $filter: {
-                    input: { $ifNull: ['$errors429Timestamps', []] },
+                    input: { $ifNull: ['$errorsRpcTimestamps', []] },
                     cond: { $gte: ['$$this', cutoff] }
                   }
                 },
@@ -90,12 +90,12 @@ export async function register429Error(): Promise<void> {
   }
 }
 
-export async function getErrors429Last60s(): Promise<number> {
+export async function getRpcErrorsLast60s(): Promise<number> {
   try {
     const cutoff = Date.now() - 60000;
     const doc = await SystemHealth.findOne({ key: 'main' }).lean();
     if (!doc) return 0;
-    const timestamps = (doc.errors429Timestamps as number[]) || [];
+    const timestamps = (doc.errorsRpcTimestamps as number[]) || [];
     return timestamps.filter((t: number) => t > cutoff).length;
   } catch {
     return 0;

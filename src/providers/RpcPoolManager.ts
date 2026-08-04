@@ -5,6 +5,7 @@ import { QueueManager } from '../queue/QueueManager';
 import { DmpemRouter, CircuitBreakerState, ProviderStats } from './DmpemRouter';
 import { globalRpcBucket, TokenBucket } from '../utils/rpcRateLimiter';
 import { HealthMonitor } from '../shared/HealthMonitor'; // BUG-5 FIX: Static import instead of dynamic
+import { registerRpcError } from '../utils/rpcHealth';
 
 const PROVIDER_LIMITS: Record<string, { maxTokens: number; refillRate: number }> = {
   validationcloud: { maxTokens: 12, refillRate: 10 }, // QuickNode: 15 req/s limit, use 10 req/s refill
@@ -469,6 +470,10 @@ class RpcPoolManagerService {
         const endpointName = this.endpoints.find(e => e.connection === conn)?.name || 'unknown';
         // 429 circuit-breaker: quarantine this endpoint for 60s (Helius) or 30s (others)
         const isRateLimit = error.message?.includes('429') || error.message?.includes('Too Many Requests') || error.status === 429;
+        
+        // Report error to MongoDB (Telegram uses this for visibility)
+        registerRpcError().catch(err => logger.error(`[RpcPoolManager] Failed to register RPC error: ${err.message}`));
+
         if (isRateLimit) {
           logger.warn(`[RpcPoolManager] 429 on ${endpointName} (tier '${tier}'). Quarantining via DMPEM.`);
           const ep = this.endpoints.find(e => e.connection === conn);
@@ -476,6 +481,15 @@ class RpcPoolManagerService {
             // BUG-7 FIX: Only set quarantine state here. Recovery is handled
             // exclusively by the constructor's setInterval (60s cooldown loop)
             // to prevent competing setTimeout/setInterval race conditions.
+            ep.state = 'QUARANTINED';
+            ep.lastStateTransition = Date.now();
+            ep.isUp = false;
+          }
+        } else if (error.message?.includes('fetch failed') || error.message?.includes('aborted')) {
+          // Si es un error de red o timeout, también ponemos el endpoint en cuarentena para que descanse
+          logger.warn(`[RpcPoolManager] Network error on ${endpointName} (tier '${tier}'). Quarantining via DMPEM.`);
+          const ep = this.endpoints.find(e => e.connection === conn);
+          if (ep) {
             ep.state = 'QUARANTINED';
             ep.lastStateTransition = Date.now();
             ep.isUp = false;

@@ -37,7 +37,6 @@ class Semaphore {
 }
 
 class HybridRequestManagerService {
-  private tokenLocks = new Map<string, Promise<void>>();
   private semaphore = new Semaphore(MAX_CONCURRENT_HEAVY_ANALYSIS);
   private _redisConnection: ReturnType<typeof QueueManager.getRedisConnection> | null = null;
 
@@ -138,13 +137,7 @@ class HybridRequestManagerService {
         return;
       }
 
-      // 3. Token Lock (prevent concurrent analysis for the same token cross-process & in-memory)
-      if (this.tokenLocks.has(mint)) {
-        logger.debug(`[HYBRID_REQ_MANAGER] Analysis already running for ${mint} (local memory).`);
-        return;
-      }
-
-      // Redis cross-process lock (NX)
+      // 3. Token Lock (prevent concurrent analysis for the same token cross-process)      // Redis cross-process lock (NX)
       try {
         const lockKey = `pulse:lock:analysis:${mint}`;
         const acquired = await this.redisConnection.set(lockKey, '1', 'PX', 30000, 'NX');
@@ -160,14 +153,12 @@ class HybridRequestManagerService {
         try {
           await this.executeAnalysisWorkflow(mint);
         } finally {
-          this.tokenLocks.delete(mint);
           try {
             await this.redisConnection.del(`pulse:lock:analysis:${mint}`);
           } catch (e: any) {}
         }
       })();
 
-      this.tokenLocks.set(mint, lockPromise);
       // Fire-and-forget: don't await so the ingestion loop isn't blocked
       lockPromise.catch((err: any) => logger.error(`[HYBRID_REQ_MANAGER] Analysis error for ${mint}:`, err.message));
     } catch (err: any) {
