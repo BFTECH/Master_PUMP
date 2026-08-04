@@ -295,7 +295,7 @@ export function startRpcHealthPolling(
     await refreshRpcHealth();
     if (!onAlert) return;
 
-    const err429 = await getErrors429Last60s();
+    const err429 = await getRpcErrorsLast60s();
     const rec = getDelayRecommendation(err429, publicRpcStatus.latencyMs);
 
     // Alert: Public RPC down
@@ -373,7 +373,7 @@ export async function isRpcHealthy(): Promise<boolean> {
   const status = getPublicRpcStatus();
   if (status.status === 'down') return false;
   if (status.latencyMs !== null && status.latencyMs > 2000) return false;
-  const err429 = await getErrors429Last60s();
+  const err429 = await getRpcErrorsLast60s();
   return err429 < 3;
 }
 
@@ -396,7 +396,7 @@ export async function acquireExecutionSlot(): Promise<void> {
     throw new Error('RPC público caído. No se pueden ejecutar transacciones de compra ahora.');
   }
 
-  const err429 = await getErrors429Last60s();
+  const err429 = await getRpcErrorsLast60s();
 
   if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
     // Hard circuit breaker — wait before allowing any further tx
@@ -428,9 +428,9 @@ export async function adaptiveDelay(): Promise<number> {
 
 /**
  * Convenience wrapper to record a 429 error from within the entry engine.
- * Delegates to the existing register429Error() function.
+ * Delegates to the existing registerRpcError() function.
  */
-export { register429Error as report429 };
+export { registerRpcError as report429 };
 
 // ─── QUEUE SYSTEM ─────────────────────────────────────────────────────────────
 
@@ -466,7 +466,7 @@ async function processQueue() {
           await globalRpcBucket.acquire(1);
 
           // 2. Wait for circuit breaker if degraded
-          const err429 = await getErrors429Last60s();
+          const err429 = await getRpcErrorsLast60s();
           if (err429 >= CIRCUIT_BREAKER_THRESHOLD) {
             await new Promise(r => setTimeout(r, CIRCUIT_BREAKER_PAUSE_MS));
           } else if (err429 > 0) {
@@ -479,7 +479,7 @@ async function processQueue() {
         } catch (err: any) {
           const errMsg = err instanceof Error ? err.message : String(err);
           if (errMsg.includes('429') || errMsg.includes('Too Many')) {
-            await register429Error().catch(() => {});
+            await registerRpcError().catch(() => {});
           }
           req.reject(err);
         } finally {

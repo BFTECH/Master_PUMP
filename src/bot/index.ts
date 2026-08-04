@@ -1,7 +1,7 @@
 import { Telegraf, Markup, Context } from 'telegraf';
 import dotenv from 'dotenv';
 import { connectDB } from '../utils/db';
-import { getErrors429Last60s, startRpcHealthPolling } from '../utils/rpcHealth';
+import { getRpcErrorsLast60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { RpcPoolManager, RpcEndpoint } from '../providers/RpcPoolManager';
 
 dotenv.config();
@@ -181,7 +181,7 @@ function endpointDisplayName(ep: RpcEndpoint): string {
 
 async function buildDetailedRpcHealthPanel(): Promise<string> {
   const endpoints = RpcPoolManager.getEndpoints();
-  const err429 = await getErrors429Last60s();
+  const err429 = await getRpcErrorsLast60s();
 
   let panel = `🩺 *SALUD DETALLADA DE RPCs*\n${'━'.repeat(28)}\n\n`;
 

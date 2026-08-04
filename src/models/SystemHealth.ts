@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
 const schema = new mongoose.Schema({
   key: { type: String, default: 'main', unique: true },
   // Rolling window: array of Unix timestamps (ms) of 429 errors
-  errors429Timestamps: { type: [Number], default: [] },
+  errorsRpcTimestamps: { type: [Number], default: [] },
   updatedAt: { type: Date, default: Date.now },
 }, { strict: false });
 
