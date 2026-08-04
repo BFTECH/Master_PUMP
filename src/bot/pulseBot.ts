@@ -193,15 +193,19 @@ async function getCachedPm2List(): Promise<string | null> {
   }
   try {
     const { exec } = require('child_process');
+    const customPath = `${process.env.PATH || ''}:/usr/local/bin:/usr/bin:/bin:/root/.nvm/versions/node/v20.0.0/bin`;
     const output = await new Promise<string>((resolve, reject) => {
-      exec('pm2 jlist', { encoding: 'utf8', timeout: 5000 }, (err: any, stdout: string) => {
-        if (err) reject(err);
-        else resolve(stdout);
+      exec('pm2 jlist || npx --no-install pm2 jlist', { encoding: 'utf8', timeout: 5000, env: { ...process.env, PATH: customPath } }, (err: any, stdout: string) => {
+        if (err || !stdout || !stdout.trim().startsWith('[')) {
+          reject(err || new Error('Invalid PM2 output'));
+        } else {
+          resolve(stdout.trim());
+        }
       });
     });
     pm2Cache = { data: output, cachedAt: Date.now() };
     return output;
-  } catch {
+  } catch (e: any) {
     return pm2Cache.data; // Return stale cache on failure
   }
 }
