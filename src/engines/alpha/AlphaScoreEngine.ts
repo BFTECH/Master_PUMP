@@ -178,6 +178,14 @@ export class AlphaScoreEngine {
         }
       }
 
+      const isSniperSignal = ageMs >= 20000 &&          // Mínimo 20s de vida (suficiente para ver actividad real)
+                             ageMs <= 60000 &&           // Máximo 60s (ventana temprana)
+                             (isPureOrganic || isActiveOrganic) && // Two-gate: Pure OR Active Organic
+                             bundledSup < 0.2 &&         // Sin bundle masivo
+                             recDeployer === 0 &&        // Creador sin historial de rug
+                             fakeMom < 0.7 &&            // Sin momentum falso
+                             tradeCount >= 5;            // Al menos 5 trades reales
+
       if (isSniperSignal) {
         const gate = isPureOrganic ? 'PURE_ORGANIC' : 'ACTIVE_ORGANIC';
         logger.info(`[ALPHA_SCORE_ENGINE] 🎯 SNIPER BYPASS [${gate}] triggered for ${token.symbol} (${mint}) | HHI=${hhi.toFixed(3)} sells=${sellCount} buyers=${uniqueBuyers} creatorSells=${creatorSells}`);
