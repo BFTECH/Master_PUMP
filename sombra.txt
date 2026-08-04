@@ -1,0 +1,14 @@
+Ejecuta la auditoría del Modo Sombra (Shadow Mode) acumulada en las últimas 24 horas y dame un informe detallado para tomar decisiones sobre si activar la ventana de 120s en producción:
+
+1. Ejecuta el script de auditoría:
+   NODE_PATH=/var/www/master_pump/node_modules node /root/workspace/master_pump/scratch/audit_shadow_performance.js
+
+2. Analiza los datos de MongoDB de las últimas 24 horas para responder:
+   - ¿Cuántas señales totales fueron generadas en Producción (20s-60s) vs en Modo Sombra (60s-120s)?
+   - De las señales sombra (60s-120s), ¿cuántas alcanzaron un MarketCap >= $30k, $50k o $100k (Winners)?
+   - ¿Cuál fue la tasa de Rugs o Falsos Positivos en la ventana Sombra comparada con Producción?
+   - ¿Cuál sería el impacto estimado en el Profit Factor y en la frecuencia de alertas por hora si pasamos la ventana de edad a 120s en Producción?
+
+3. Dame tu recomendación empírica final:
+   - Opción A: Mantener Producción en 60s (si el Modo Sombra generó mucho ruido o incremento de rugs).
+   - Opción B: Pasar la ventana a 120s en Producción (si el Modo Sombra demostró capturar ganadores limpios sin degradar el Profit Factor).
