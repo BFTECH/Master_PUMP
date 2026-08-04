@@ -100,6 +100,7 @@ async function startWorkers() {
 
     MetricsCollector.stopReporting();
     AutoProfiler.stop();
+    PollingScheduler.cancelAll();
     await QueueManager.closeAll();
     process.exit(0);
   };

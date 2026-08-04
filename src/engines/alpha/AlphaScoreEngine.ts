@@ -203,7 +203,7 @@ export class AlphaScoreEngine {
         if (shouldCheckAlert) {
           try {
             const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-            const recentAlert = await Alert.findOne({ tokenMint: mint, engineVersion: 'shadow_v2', createdAt: { $gte: fiveMinutesAgo } });
+            const recentAlert = await Alert.findOne({ tokenMint: mint, engineVersion: 'shadow_v2', createdAt: { $gte: fiveMinutesAgo } }).lean();
             
             if (!recentAlert) {
               const finalScore = 99;

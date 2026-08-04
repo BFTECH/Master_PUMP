@@ -15,7 +15,13 @@ export function startMemoryMonitoring(serviceName: string, intervalMs = 60000) {
     const arrayBuffersMB = ((mem.arrayBuffers || 0) / 1024 / 1024).toFixed(1);
     const limitMB = (heapLimit / 1024 / 1024).toFixed(1);
     
-    logger.info(`[MEMORY_MONITOR] [${serviceName}] rss: ${rssMB}MB | heapUsed: ${heapUsedMB}MB / ${limitMB}MB (${(heapUsedRatio * 100).toFixed(1)}%) | heapTotal: ${heapTotalMB}MB | external: ${externalMB}MB | arrayBuffers: ${arrayBuffersMB}MB`);
+    let activeTimersStr = '';
+    try {
+      const { PollingScheduler } = require('../engines/pollingScheduler/PollingScheduler');
+      activeTimersStr = ` | activeTimers: ${PollingScheduler.getActiveCount()}`;
+    } catch (e) {}
+
+    logger.info(`[MEMORY_MONITOR] [${serviceName}] rss: ${rssMB}MB | heapUsed: ${heapUsedMB}MB / ${limitMB}MB (${(heapUsedRatio * 100).toFixed(1)}%) | heapTotal: ${heapTotalMB}MB | external: ${externalMB}MB | arrayBuffers: ${arrayBuffersMB}MB${activeTimersStr}`);
     
     if (heapUsedRatio > 0.95) {
       logger.error(`[MEMORY_MONITOR] [${serviceName}] CRITICAL: Heap usage is at ${(heapUsedRatio * 100).toFixed(1)}%! Near OOM limit!`);

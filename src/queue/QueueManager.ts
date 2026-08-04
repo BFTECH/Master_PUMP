@@ -26,8 +26,8 @@ export class QueueManager {
       const queueOptions: QueueOptions = {
         connection: connection as any,
         defaultJobOptions: {
-          removeOnComplete: 1000,
-          removeOnFail: 500,
+          removeOnComplete: { count: 100, age: 1800 },
+          removeOnFail: { count: 100, age: 3600 },
           attempts: 3,
           backoff: {
             type: 'exponential',

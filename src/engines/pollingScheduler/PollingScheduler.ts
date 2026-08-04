@@ -115,9 +115,13 @@ class PollingSchedulerService {
     if (timer) {
       clearInterval(timer);
       this.activeTimers.delete(mint);
-      this.activeIntervals.delete(mint);
       logger.debug(`[POLLING_SCHEDULER] Cancelled polling scheduler for token: ${mint}`);
     }
+    this.activeIntervals.delete(mint);
+  }
+
+  public getActiveCount(): number {
+    return this.activeTimers.size;
   }
 
   /**
