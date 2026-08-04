@@ -238,6 +238,36 @@ async function buildDetailedRpcHealthPanel(): Promise<string> {
   panel += `*🏊 Pool General*\n`;
   panel += `  ${poolHealth} ${healthy}/${total} endpoints operativos\n\n`;
 
+  // PM2 Process Stats (Uptime and Restart Count)
+  try {
+    const { execSync } = require('child_process');
+    const output = execSync('pm2 jlist', { encoding: 'utf8' });
+    const list = JSON.parse(output);
+    panel += `*🤖 Procesos del Sistema (PM2)*\n`;
+    for (const app of list) {
+      const name = app.name;
+      const statusEmoji = app.pm2_env.status === 'online' ? '🟢' : '🔴';
+      const restarts = app.pm2_env.restart_time;
+      const uptimeMs = Date.now() - app.pm2_env.pm_uptime;
+      
+      let uptimeStr = '';
+      const uptimeSec = Math.floor(uptimeMs / 1000);
+      if (uptimeSec < 60) {
+        uptimeStr = `${uptimeSec}s`;
+      } else if (uptimeSec < 3600) {
+        uptimeStr = `${Math.floor(uptimeSec / 60)}m`;
+      } else {
+        const hrs = Math.floor(uptimeSec / 3600);
+        const mins = Math.floor((uptimeSec % 3600) / 60);
+        uptimeStr = `${hrs}h ${mins}m`;
+      }
+      panel += `  ${statusEmoji} *${name}* | Uptime: \`${uptimeStr}\` | Reinicios: \`${restarts}\`\n`;
+    }
+    panel += `\n`;
+  } catch (err) {
+    panel += `*🤖 Procesos del Sistema (PM2)*\n  ⚠️ No disponible\n\n`;
+  }
+
   panel += `🕐 _Actualizado: ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} UTC_`;
 
   return panel;
