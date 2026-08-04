@@ -179,7 +179,7 @@ export class AlphaScoreEngine {
       }
 
       const isSniperSignal = ageMs >= 20000 &&          // Mínimo 20s de vida (suficiente para ver actividad real)
-                             ageMs <= 60000 &&           // Máximo 60s (ventana temprana)
+                             ageMs <= 120000 &&          // Máximo 120s (ventana ampliada a 120s)
                              (isPureOrganic || isActiveOrganic) && // Two-gate: Pure OR Active Organic
                              bundledSup < 0.2 &&         // Sin bundle masivo
                              recDeployer === 0 &&        // Creador sin historial de rug
