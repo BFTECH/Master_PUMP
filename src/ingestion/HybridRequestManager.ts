@@ -138,11 +138,22 @@ class HybridRequestManagerService {
         return;
       }
 
-      // 3. Token Lock (prevent concurrent analysis for the same token)
-      let lockPromise = this.tokenLocks.get(mint);
-      if (lockPromise) {
-        logger.debug(`[HYBRID_REQ_MANAGER] Analysis already running for ${mint}.`);
+      // 3. Token Lock (prevent concurrent analysis for the same token cross-process & in-memory)
+      if (this.tokenLocks.has(mint)) {
+        logger.debug(`[HYBRID_REQ_MANAGER] Analysis already running for ${mint} (local memory).`);
         return;
+      }
+
+      // Redis cross-process lock (NX)
+      try {
+        const lockKey = `pulse:lock:analysis:${mint}`;
+        const acquired = await this.redisConnection.set(lockKey, '1', 'PX', 30000, 'NX');
+        if (!acquired) {
+          logger.debug(`[HYBRID_REQ_MANAGER] Analysis already locked for ${mint} (Redis cross-process).`);
+          return;
+        }
+      } catch (err: any) {
+        logger.warn(`[HYBRID_REQ_MANAGER] Redis lock error for ${mint}: ${err.message}`);
       }
 
       lockPromise = (async () => {
@@ -150,6 +161,9 @@ class HybridRequestManagerService {
           await this.executeAnalysisWorkflow(mint);
         } finally {
           this.tokenLocks.delete(mint);
+          try {
+            await this.redisConnection.del(`pulse:lock:analysis:${mint}`);
+          } catch (e: any) {}
         }
       })();
 

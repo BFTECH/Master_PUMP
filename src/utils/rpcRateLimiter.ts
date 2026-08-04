@@ -32,6 +32,10 @@ export class TokenBucket {
   }
 
   public async acquire(tokensNeeded = 1): Promise<void> {
+    if (tokensNeeded > this.maxTokens) {
+      logger.warn(`[TokenBucket] tokensNeeded (${tokensNeeded}) > maxTokens (${this.maxTokens}), capping to maxTokens`);
+      tokensNeeded = this.maxTokens;
+    }
     while (true) {
       try {
         const redis = QueueManager.getRedisConnection();

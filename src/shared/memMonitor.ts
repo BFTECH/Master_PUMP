@@ -1,8 +1,8 @@
 import v8 from 'v8';
 import { logger } from './logger';
 
-export function startMemoryMonitoring(serviceName: string, intervalMs = 60000) {
-  setInterval(() => {
+export function startMemoryMonitoring(serviceName: string, intervalMs = 60000): NodeJS.Timeout {
+  return setInterval(() => {
     const mem = process.memoryUsage();
     const stats = v8.getHeapStatistics();
     const heapLimit = stats.heap_size_limit;

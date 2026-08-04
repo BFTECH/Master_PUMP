@@ -198,6 +198,11 @@ async function startIngestion() {
   // Handle graceful shutdown
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}. Shutting down Ingestion Service...`);
+    const forceExitTimeout = setTimeout(() => {
+      logger.error('[INGESTION] Forced exit after 15s shutdown timeout');
+      process.exit(1);
+    }, 15000);
+
     if (refreshInterval) clearInterval(refreshInterval);
     if (redisSubscriber) {
       try {
@@ -216,6 +221,7 @@ async function startIngestion() {
     pumpDevClient.disconnect();
     dexClient.stop();
     
+    clearTimeout(forceExitTimeout);
     process.exit(0);
   };
 

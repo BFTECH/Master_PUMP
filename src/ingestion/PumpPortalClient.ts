@@ -88,7 +88,14 @@ export class PumpPortalClient extends EventEmitter {
    * Maintains a maximum size limit using LRU eviction.
    */
   public subscribeToken(mint: string) {
-    if (!this.wsManager || this.subscribedTokens.has(mint)) return;
+    if (!this.wsManager) return;
+
+    if (this.subscribedTokens.has(mint)) {
+      // LRU refresh: move mint to end of Set
+      this.subscribedTokens.delete(mint);
+      this.subscribedTokens.add(mint);
+      return;
+    }
 
     // Evict oldest if limit exceeded
     if (this.subscribedTokens.size >= this.maxTokenSubscriptions) {
@@ -122,7 +129,14 @@ export class PumpPortalClient extends EventEmitter {
    * Maintains a maximum size limit.
    */
   public subscribeAccount(wallet: string) {
-    if (!this.wsManager || this.subscribedAccounts.has(wallet)) return;
+    if (!this.wsManager) return;
+
+    if (this.subscribedAccounts.has(wallet)) {
+      // LRU refresh: move wallet to end of Set
+      this.subscribedAccounts.delete(wallet);
+      this.subscribedAccounts.add(wallet);
+      return;
+    }
 
     if (this.subscribedAccounts.size >= this.maxAccountSubscriptions) {
       const oldest = this.subscribedAccounts.values().next().value;
@@ -159,6 +173,7 @@ export class PumpPortalClient extends EventEmitter {
   }
 
   public disconnect() {
+    this.removeAllListeners();
     if (this.wsManager) {
       this.wsManager.close();
       this.wsManager = null;

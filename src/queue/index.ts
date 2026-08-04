@@ -24,7 +24,6 @@ import { closeWalletProfileUpdateWorker } from './workers/walletProfileUpdateWor
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
 import { marketRegimeCron } from '../workers/MarketRegimeCron';
 import { observabilityCron } from '../workers/ObservabilityCron';
-import { heartbeatCron } from '../workers/HeartbeatCron';
 import { analyticsCron } from '../workers/AnalyticsCron';
 import { dailyWinnersCron } from '../workers/DailyWinnersCron';
 import Token from '../models/Token';
@@ -84,7 +83,11 @@ async function startWorkers() {
   // Handle graceful shutdown
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}. Shutting down workers...`);
-    
+    const forceExitTimeout = setTimeout(() => {
+      logger.error('[WORKERS] Forced exit after 15s shutdown timeout');
+      process.exit(1);
+    }, 15000);
+
     try {
       await closeTokenAnalysisWorkers();
       await closeSmartMoneyWorker();
@@ -102,6 +105,7 @@ async function startWorkers() {
     AutoProfiler.stop();
     PollingScheduler.cancelAll();
     await QueueManager.closeAll();
+    clearTimeout(forceExitTimeout);
     process.exit(0);
   };
 

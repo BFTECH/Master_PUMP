@@ -36,6 +36,7 @@ module.exports = {
         PULSE_ALERT_CHAT_ID: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID,
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
         JUPITER_API_KEY: process.env.JUPITER_API_KEY,
+        QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
       },
     },
     {
@@ -70,6 +71,7 @@ module.exports = {
         PULSE_ALERT_CHAT_ID: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID,
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
         JUPITER_API_KEY: process.env.JUPITER_API_KEY,
+        QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
       },
     },
     {
@@ -104,6 +106,7 @@ module.exports = {
         PULSE_ALERT_CHAT_ID: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID,
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
         JUPITER_API_KEY: process.env.JUPITER_API_KEY,
+        QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
       },
     },
   ],

@@ -231,7 +231,9 @@ export class AlphaScoreEngine {
                 try {
                   const { ExecutionEngine } = await import('./ExecutionEngine');
                   await ExecutionEngine.openTrade(alertDoc, token, 0.5, 0.5, 0.2, 'NORMAL');
-                } catch (e: any) {}
+                } catch (e: any) {
+                  logger.error(`[ALPHA_SCORE_ENGINE] ExecutionEngine.openTrade failed for ${token.symbol || mint}: ${e.message}`, e.stack);
+                }
 
                 await alertsQueue.add('send-telegram-alert', { alertId: alertDoc._id.toString() });
               }
@@ -241,7 +243,9 @@ export class AlphaScoreEngine {
               try {
                 const redis = QueueManager.getRedisConnection();
                 await redis.del(lockKey);
-              } catch(e:any) {}
+              } catch (e: any) {
+                logger.warn(`[ALPHA_SCORE_ENGINE] Failed to release Redis lock ${lockKey}: ${e.message}`);
+              }
             }
           }
         }

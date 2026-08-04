@@ -282,6 +282,7 @@ export class PumpDevClient extends EventEmitter {
 
   public close() {
     this.cleanup();
+    this.removeAllListeners();
     if (this.ws) {
       this.ws.removeAllListeners();
       try {
