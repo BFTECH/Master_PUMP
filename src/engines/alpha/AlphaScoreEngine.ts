@@ -121,13 +121,62 @@ export class AlphaScoreEngine {
       const isPureOrganic = hhi < 0.15 && sellCount === 0;           // Tier 1: distribución perfecta, sin ventas
       const isActiveOrganic = uniqueBuyers >= 5 && creatorSells === 0; // Tier 2: 5+ compradores, creador limpio
 
-      const isSniperSignal = ageMs >= 20000 &&          // Mínimo 20s de vida (suficiente para ver actividad real)
-                             ageMs <= 60000 &&           // Máximo 60s (ventana temprana)
-                             (isPureOrganic || isActiveOrganic) && // Two-gate: Pure OR Active Organic
-                             bundledSup < 0.2 &&         // Sin bundle masivo
-                             recDeployer === 0 &&        // Creador sin historial de rug
-                             fakeMom < 0.7 &&            // Sin momentum falso
-                             tradeCount >= 5;            // Al menos 5 trades reales
+      const isShadowSniperSignal = ageMs > 60000 &&
+                                    ageMs <= 120000 &&
+                                    (isPureOrganic || isActiveOrganic) &&
+                                    bundledSup < 0.2 &&
+                                    recDeployer === 0 &&
+                                    fakeMom < 0.7 &&
+                                    tradeCount >= 5;
+
+      if (isShadowSniperSignal) {
+        const gate = isPureOrganic ? 'PURE_ORGANIC' : 'ACTIVE_ORGANIC';
+        logger.info(`[SHADOW_SNIPER] 👻 SHADOW SNIPER (120s) candidate detected for ${token.symbol} (${mint}) | Gate=${gate} HHI=${hhi.toFixed(3)} sells=${sellCount} buyers=${uniqueBuyers} age=${(ageMs/1000).toFixed(1)}s`);
+        
+        try {
+          let trace = await DecisionTrace.findOne({ token: mint });
+          if (!trace) {
+            const shadowSnapshot: ISnapshot = {
+              rawScore: 95,
+              finalScore: 95,
+              timestamp: new Date(),
+              features: {
+                walletScore: 1, qualityScore: 1, momentumScore: 1, socialScore: 1,
+                liquidityScore: 1, distributionScore: 1, marketCapScore: 1
+              },
+              gates: { momentumPassed: true, walletPassed: true, rugPassed: true, liquidityPassed: true },
+              thresholds: { earlyThreshold: 40, hcThreshold: 70 },
+              regime: 'SHADOW_120S',
+              rejectReasons: []
+            };
+
+            trace = new DecisionTrace({
+              token: mint,
+              timestamp: new Date(),
+              needsRoiResolution: true,
+              first: shadowSnapshot,
+              best: shadowSnapshot,
+              last: shadowSnapshot,
+              firstSignalGenerated: 'high',
+              highestSignalReached: 'high',
+              marketcapAtDecision: token.marketcap || 0,
+              tokenAgeAtDecisionMs: ageMs,
+              liquidityAtDecision: token.liquidity || 0,
+              uniqueBuyersAtDecision: uniqueBuyers,
+              isShadowSignal: true,
+              shadowSignalType: 'sniper_120s',
+              riskTier: 'LOW'
+            });
+            await trace.save();
+          } else {
+            trace.isShadowSignal = true;
+            trace.shadowSignalType = 'sniper_120s';
+            await trace.save();
+          }
+        } catch (shadowErr: any) {
+          logger.error(`[SHADOW_SNIPER] Failed to record shadow trace: ${shadowErr.message}`);
+        }
+      }
 
       if (isSniperSignal) {
         const gate = isPureOrganic ? 'PURE_ORGANIC' : 'ACTIVE_ORGANIC';

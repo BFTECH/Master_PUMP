@@ -90,6 +90,9 @@ export interface IDecisionTrace extends Document {
 
   analysisLatencyMs: number;
   ageAtBestScoreMs: number;
+
+  isShadowSignal?: boolean;
+  shadowSignalType?: string;
 }
 
 const FeatureSchema = new Schema<ITraceFeatures>({
@@ -161,7 +164,10 @@ const DecisionTraceSchema = new Schema<IDecisionTrace>({
   riskTier: { type: String, enum: ['LOW', 'MEDIUM', 'HIGH'], default: 'LOW' },
 
   analysisLatencyMs: { type: Number, default: 0 },
-  ageAtBestScoreMs: { type: Number, default: 0 }
+  ageAtBestScoreMs: { type: Number, default: 0 },
+
+  isShadowSignal: { type: Boolean, default: false, index: true },
+  shadowSignalType: { type: String, index: true }
 });
 
 // Configure TTL index (60 days retention)
