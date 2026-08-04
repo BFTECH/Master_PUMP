@@ -6,7 +6,7 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 
 ## ⚠️ 3 REGLAS GLOBALES INQUEBRANTABLES (LEER ANTES DE EMPEZAR)
 
-> **REGLA #1 — FREETIER RPC:** Este sistema opera exclusivamente con planes **Free Tier** de Helius, Alchemy, Shyft/GetBlock, QuickNode y ValidationCloud. Cada endpoint tiene límites durísimos (10 req/s en Helius, créditos diarios limitados en el resto). **NUNCA** introduzcas bucles de polling intensivos, consultas paralelas masivas, ni modifiques los valores de rate-limiting (`RPC_MAX_TOKENS`, `RPC_REFILL_RATE`) sin autorización explícita. Siempre usa `RpcPoolManager` y respeta las cuarentenas de 60s por 429.
+> **REGLA #1 — RPCs EN FREETIER:** Todos los endpoints RPC de Solana operan bajo planes **Free Tier** (Helius, Alchemy, Shyft/GetBlock, QuickNode, ValidationCloud). Cada uno tiene límites durísimos: 10 req/s en Helius, créditos diarios limitados en el resto. **NUNCA** introduzcas bucles de polling intensivos, consultas paralelas masivas, ni modifiques los valores de rate-limiting (`RPC_MAX_TOKENS`, `RPC_REFILL_RATE`) sin autorización explícita. Siempre usa `RpcPoolManager` y respeta las cuarentenas de 60s por 429. Esto aplica SOLO a las conexiones RPC — otros servicios (MongoDB, Redis, VPS) no están limitados por Free Tier.
 
 > **REGLA #2 — JAMÁS BUILD LOCAL:** El código TypeScript **NO se compila localmente**. No ejecutes `npm run build`, `tsc`, `npx tsc`, ni `npm install`. Todo el build ocurre remotamente via **GitHub Actions** (`.github/workflows/deploy.yml`). Escribe TypeScript correcto, haz commit, y empuja. El CI/CD se encarga del resto.
 
@@ -36,9 +36,9 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 
 ---
 
-## 4. Environment & RPC Constraints (REGLA GLOBAL #1)
+## 4. RPC Constraints — Free Tier Endpoints (REGLA GLOBAL #1)
 
-*   **FREE TIER ONLY — NO UPGRADED PLANS:** This bot runs on **Free Tier** for ALL Solana RPC connections:
+*   **RPC FREE TIER — NO UPGRADED PLANS:** All Solana RPC connections use **Free Tier** plans exclusively. This applies ONLY to RPC endpoints, not to MongoDB, Redis, or the VPS itself:
     *   **Helius:** Hard cap of 10 req/s, limited daily credits
     *   **Alchemy:** Limited daily credits
     *   **Shyft/GetBlock:** Limited daily credits
