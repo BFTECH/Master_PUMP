@@ -156,7 +156,7 @@ class HybridRequestManagerService {
         logger.warn(`[HYBRID_REQ_MANAGER] Redis lock error for ${mint}: ${err.message}`);
       }
 
-      lockPromise = (async () => {
+      const lockPromise = (async () => {
         try {
           await this.executeAnalysisWorkflow(mint);
         } finally {
@@ -169,7 +169,7 @@ class HybridRequestManagerService {
 
       this.tokenLocks.set(mint, lockPromise);
       // Fire-and-forget: don't await so the ingestion loop isn't blocked
-      lockPromise.catch(err => logger.error(`[HYBRID_REQ_MANAGER] Analysis error for ${mint}:`, err.message));
+      lockPromise.catch((err: any) => logger.error(`[HYBRID_REQ_MANAGER] Analysis error for ${mint}:`, err.message));
     } catch (err: any) {
       logger.error(`[HYBRID_REQ_MANAGER] Failed to handle candidate ${mint}:`, err.message);
     }
