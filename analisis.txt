@@ -1,0 +1,803 @@
+📊 QUANT BACKTEST — Two-Gate System Sensitivity Analysis (Hardened)
+══════════════════════════════════════════════════════════════════════
+
+🔍 Fetching up to 2000 tokens since 2026-07-28T18:01:28.307Z...
+   Fetched 200 tokens...
+   Fetched 400 tokens...
+   Fetched 600 tokens...
+   Fetched 800 tokens...
+   Fetched 1000 tokens...
+   Fetched 1200 tokens...
+   Fetched 1400 tokens...
+   Fetched 1600 tokens...
+   Fetched 1800 tokens...
+   Fetched 2000 tokens...
+   Total: 2000 tokens with riskBreakdown + metrics.
+
+📊 Querying trade stats...
+   Trade progress: 500/2000...
+   Trade progress: 1000/2000...
+   Trade progress: 1500/2000...
+📢 Checking safe_early alerts...
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📊 DATASET SUMMARY
+══════════════════════════════════════════════════════════════════════
+   Total: 2000  |  ≥2x: 3  |  ≥5x: 1  |  ≥10x: 1  |  <2x: 1997  |  Alerted: 3
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📋 TOP WINNERS — Filter Rejection Detail
+══════════════════════════════════════════════════════════════════════
+
+   SYM       ROI    HHI cSell buyers trades bundle REJECTED BY
+   ──────────────────────────────────────────────────────────────────────
+   GOLD    44.8x  0.876     1      0      0   0.34 ❌ HHI=0.876, cSells=1, bundle=0.34, trades<5
+   TURYET   3.4x  1.000     2      0      0   0.01 ❌ HHI=1.000, cSells=2, trades<5
+   SNEEKO   2.4x  0.724     1      0      0   0.05 ❌ HHI=0.724, cSells=1, trades<5
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📋 REJECTION MATRIX — % Winners vs Losers Eliminated Per Filter
+══════════════════════════════════════════════════════════════════════
+
+   FILTER                     %L(<2x)  %W2(≥2x)  %W5(≥5x) %W10(≥10x)
+   ─────────────────────────────────────────────────────────────────
+   HHI >= 0.15                  99.6%    100.0%    100.0%    100.0%
+   creatorSells > 0             30.4%    100.0%    100.0%    100.0%
+   bundledSupply >= 0.2          5.6%     33.3%    100.0%    100.0%
+   recycledDeployer > 0         22.1%      0.0%      0.0%      0.0%
+   fakeMomentum >= 0.7           0.6%      0.0%      0.0%      0.0%
+   tradeCount < 5              100.0%    100.0%    100.0%    100.0%
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📋 HHI SENSITIVITY SWEEP (base: cSells==0, bundle<0.2, deployer==0, fMom<0.7, trades>=5, ROI≥2x)
+══════════════════════════════════════════════════════════════════════
+
+     HHI<   PREC%   REC%    F1% W_Caught W_Missed     FP Passed
+   ────────────────────────────────────────────────────────────
+    0.15     0.0    0.0    0.0        0        3      0      0
+     0.2     0.0    0.0    0.0        0        3      0      0
+     0.3     0.0    0.0    0.0        0        3      0      0
+     0.4     0.0    0.0    0.0        0        3      0      0
+     0.5     0.0    0.0    0.0        0        3      0      0
+     0.6     0.0    0.0    0.0        0        3      0      0
+     0.7     0.0    0.0    0.0        0        3      0      0
+     0.8     0.0    0.0    0.0        0        3      0      0
+     0.9     0.0    0.0    0.0        0        3      0      0
+
+   🏆 Best HHI: <0 (F1=0.0%, Prec=0.0%, Rec=0.0%)
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📋 UNIQUE BUYERS SWEEP
+══════════════════════════════════════════════════════════════════════
+
+    UB>=   PREC%   REC%    F1% W_Caught W_Missed     FP Passed
+   ───────────────────────────────────────────────────────
+       3     0.0    0.0    0.0        0        3      0      0
+       4     0.0    0.0    0.0        0        3      0      0
+       5     0.0    0.0    0.0        0        3      0      0
+       6     0.0    0.0    0.0        0        3      0      0
+       8     0.0    0.0    0.0        0        3      0      0
+      10     0.0    0.0    0.0        0        3      0      0
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📋 creatorSells SWEEP
+══════════════════════════════════════════════════════════════════════
+
+   cSells<=   PREC%   REC%    F1% W_Caught W_Missed     FP Passed
+   ───────────────────────────────────────────────────────
+          0     0.0    0.0    0.0        0        3      0      0
+          1     0.0    0.0    0.0        0        3      0      0
+          2     0.0    0.0    0.0        0        3      0      0
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📋 OPTIMAL COMBINATION SEARCH
+══════════════════════════════════════════════════════════════════════
+
+   Top 10 by F1:
+
+     HHI  UB  cS  bnd   PREC%   REC%    F1% Caught    FP Passed
+   ───────────────────────────────────────────────────────
+    0.15   3   0  0.2     0.0    0.0    0.0      0     0      0
+    0.15   3   0  0.3     0.0    0.0    0.0      0     0      0
+    0.15   3   0  0.4     0.0    0.0    0.0      0     0      0
+    0.15   3   1  0.2     0.0    0.0    0.0      0     0      0
+    0.15   3   1  0.3     0.0    0.0    0.0      0     0      0
+    0.15   3   1  0.4     0.0    0.0    0.0      0     0      0
+    0.15   4   0  0.2     0.0    0.0    0.0      0     0      0
+    0.15   4   0  0.3     0.0    0.0    0.0      0     0      0
+    0.15   4   0  0.4     0.0    0.0    0.0      0     0      0
+    0.15   4   1  0.2     0.0    0.0    0.0      0     0      0
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+📋 DISTRIBUTIONS — Winners(≥2x) vs Losers(<2x)
+══════════════════════════════════════════════════════════════════════
+
+   HHI:
+   [0.0-0.1)  Win:   0 (0.0%)  Loss:    2 (0.1%)
+   [0.1-0.2)  Win:   0 (0.0%)  Loss:   19 (1.0%)
+   [0.2-0.3)  Win:   0 (0.0%)  Loss:   27 (1.4%)
+   [0.3-0.5)  Win:   0 (0.0%)  Loss:   95 (4.8%)
+   [0.5-0.7)  Win:   0 (0.0%)  Loss:  159 (8.0%)
+   [0.7-0.9)  Win:   2 (66.7%)  Loss:  180 (9.0%)
+   [0.9-1.0)  Win:   1 (33.3%)  Loss: 1515 (75.9%)
+
+   uniqueBuyers:
+   [0-3)  Win:   3 (100.0%)  Loss: 1997 (100.0%)
+   [3-5)  Win:   0 (0.0%)  Loss:    0 (0.0%)
+   [5-8)  Win:   0 (0.0%)  Loss:    0 (0.0%)
+   [8-10)  Win:   0 (0.0%)  Loss:    0 (0.0%)
+   [10-15)  Win:   0 (0.0%)  Loss:    0 (0.0%)
+   [15-1000)  Win:   0 (0.0%)  Loss:    0 (0.0%)
+
+   creatorSells:
+   [0-1)  Win:   0 (0.0%)  Loss: 1389 (69.6%)
+   [1-2)  Win:   2 (66.7%)  Loss:  576 (28.8%)
+   [2-5)  Win:   1 (33.3%)  Loss:   29 (1.5%)
+   [5-1000)  Win:   0 (0.0%)  Loss:    3 (0.2%)
+
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+═
+✅ Completed in 11.8s.  Dataset: 2000 tokens | 3W(2x) | 1W(5x) | 1W(10x) | 3 alerted
+══════════════════════════════════════════════════════════════════════
+
+══════════════════════════════════════════════════════════════════════════
+📋 INTERPRETACIÓN CUANTITATIVA — TWO-GATE SYSTEM BACKTEST
+══════════════════════════════════════════════════════════════════════════
+
+PROBLEMA ESTRUCTURAL DETECTADO:
+El Two-Gate System fue diseñado para tokens con distribución PERFECTA
+(HHI<0.15, creatorSells==0). Pero los datos muestran que los tokens que
+efectivamente logran ROI ≥2x en Pump.fun NO tienen distribución perfecta.
+
+HALLAZGOS CLAVE:
+
+1. HHI ≥ 0.15 elimina el 99.6% de losers... pero también el 100% de winners.
+   → Todos los tokens ganadores tenían HHI > 0.15.
+   → El 66.7% de winners está en HHI [0.7-0.9).
+   → El 75.9% de losers está en HHI [0.9-1.0].
+
+2. creatorSells == 0 elimina solo el 30.4% de losers pero el 100% de winners.
+   → Todos los ganadores tenían al menos 1 venta del creador.
+   → Vender temprano NO es necesariamente señal de rug.
+
+3. recycledDeployer > 0 y fakeMomentum >= 0.7 son los filtros MÁS EFICIENTES:
+   → 0% de winners eliminados, 22% y 0.6% de losers respectivamente.
+   → Estos SÍ deben mantenerse estrictos.
+
+RECOMENDACIÓN PRELIMINAR (requiere validación con dataset más grande):
+
+  Filtro            | Actual    | Propuesto | Justificación
+  ──────────────────|───────────|───────────|────────────────────────────
+  HHI               | < 0.15    | < 0.95    | 100% winners tienen HHI>0.15
+  creatorSells      | == 0      | <= 1      | 100% winners tienen >0
+  bundledSupply     | < 0.2     | < 0.2     | 33% winners vs 5.7% losers
+  recycledDeployer  | == 0      | MANTENER  | 0% winners, 22% losers
+  fakeMomentum      | < 0.7     | MANTENER  | 0% winners, 0.6% losers
+
+LIMITACIONES:
+- Solo 3 winners en 2000 tokens — muestra pequeña
+- Datos de trades no disponibles (timeout MongoDB)
+- Se necesita ventana de 30 días para validación estadística robusta
+
+Script: scratch/quant_backtest_gates.ts
+Fecha: 2026-08-04T18:15:00Z
