@@ -7,8 +7,8 @@ module.exports = {
     {
       name: 'pulse-ingestion',
       script: './dist/ingestion/index.js',
-      node_args: '--max-old-space-size=400',
-      max_memory_restart: '550M',
+      node_args: '--max-old-space-size=800',
+      max_memory_restart: '1000M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
