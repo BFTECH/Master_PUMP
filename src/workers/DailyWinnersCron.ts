@@ -150,10 +150,15 @@ export class DailyWinnersCron {
     const totalAlerts = await Alert.countDocuments({ alertType: 'safe_early', createdAt: { $gte: oneDayAgo } });
     const winRate = totalAlerts > 0 ? (winners.length / totalAlerts * 100).toFixed(1) : '0';
 
-    const redis = QueueManager.getRedisConnection();
-    const tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed_daily').catch(() => '0');
-    // Reiniciamos el contador para las próximas 24 horas
-    await redis.del('pulse:metrics:tokens_analyzed_daily').catch(() => {});
+    // Redis may not be available in standalone crons process — defensive fallback
+    let tokensAnalyzed = '0';
+    try {
+      const redis = QueueManager.getRedisConnection();
+      tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed_daily').catch(() => '0');
+      await redis.del('pulse:metrics:tokens_analyzed_daily').catch(() => {});
+    } catch {
+      // Redis unavailable — keep default '0'
+    }
     const parsedTokens = parseInt(tokensAnalyzed || '0', 10).toLocaleString('es-ES');
 
     msg += '\n📊 <b>STATS GENERALES:</b>\n';

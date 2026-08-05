@@ -21,11 +21,7 @@ import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
 import { closeMomentumWorker } from './workers/momentumWorker';
 import { closeAlertWorker } from './workers/alertWorker';
 import { closeWalletProfileUpdateWorker } from './workers/walletProfileUpdateWorker';
-import { roiTrackerCron } from '../workers/RoiTrackerCron';
-import { marketRegimeCron } from '../workers/MarketRegimeCron';
-import { observabilityCron } from '../workers/ObservabilityCron';
-import { analyticsCron } from '../workers/AnalyticsCron';
-import { dailyWinnersCron } from '../workers/DailyWinnersCron';
+// Crons moved to src/crons/index.ts (pulse-crons process) to survive OOM in workers
 import Token from '../models/Token';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
@@ -40,26 +36,12 @@ async function startWorkers() {
   // Start metrics reporting
   MetricsCollector.startReporting(60000);
 
-  // Start ROI tracking cron
-  roiTrackerCron.start();
+  // ─── Crons moved to pulse-crons process for OOM resilience ────────────────
+  // ROI tracker, Market Regime, Analytics, Daily Winners, Observability
+  // now run in src/crons/index.ts as a separate PM2 process.
 
-  // Start Market Regime tracking cron
-  marketRegimeCron.start();
-
-  // Start Heartbeat tracking cron (DISABLED per user request)
-  // heartbeatCron.start();
-
-  // Start Quant Analytics cron (daily report)
-  analyticsCron.start();
-
-  // Start Daily Winners Report cron (10:00 UTC)
-  dailyWinnersCron.start();
-
-  // P4: Start Smart Wallet auto-profiler cron
+  // P4: Start Smart Wallet auto-profiler cron (kept in workers — lightweight)
   AutoProfiler.start();
-
-  // Start Observability Dashboard cron (hourly)
-  observabilityCron.start();
 
   // Load recent active tokens and reschedule their reanalysis timers to survive process restarts
   try {
