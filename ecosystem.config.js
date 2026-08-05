@@ -37,13 +37,14 @@ module.exports = {
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
         JUPITER_API_KEY: process.env.JUPITER_API_KEY,
         QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
+        SOLANA_TRACKER_API_KEY: process.env.SOLANA_TRACKER_API_KEY,
       },
     },
     {
       name: 'pulse-workers',
       script: './dist/queue/index.js',
-      node_args: '--max-old-space-size=600 --expose-gc --optimize-for-size',
-      max_memory_restart: '750M',
+      node_args: '--max-old-space-size=800 --expose-gc --optimize-for-size',
+      max_memory_restart: '1000M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
@@ -72,6 +73,7 @@ module.exports = {
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
         JUPITER_API_KEY: process.env.JUPITER_API_KEY,
         QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
+        SOLANA_TRACKER_API_KEY: process.env.SOLANA_TRACKER_API_KEY,
       },
     },
     {
@@ -107,6 +109,7 @@ module.exports = {
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
         JUPITER_API_KEY: process.env.JUPITER_API_KEY,
         QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
+        SOLANA_TRACKER_API_KEY: process.env.SOLANA_TRACKER_API_KEY,
       },
     },
     {
@@ -142,6 +145,7 @@ module.exports = {
         PULSE_LOG_LEVEL: process.env.PULSE_LOG_LEVEL,
         JUPITER_API_KEY: process.env.JUPITER_API_KEY,
         QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
+        SOLANA_TRACKER_API_KEY: process.env.SOLANA_TRACKER_API_KEY,
       },
     },
   ],

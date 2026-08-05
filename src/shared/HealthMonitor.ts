@@ -10,7 +10,7 @@ export interface ProviderHealth {
   lastChecked: Date;
 }
 
-export type ProviderName = 'helius' | 'alchemy' | 'pumpdev' | 'pumpportal' | 'validationcloud' | 'getblock';
+export type ProviderName = 'helius' | 'alchemy' | 'pumpdev' | 'pumpportal' | 'validationcloud' | 'getblock' | 'quicknode';
 
 class HealthMonitorService {
   private healthData: Record<ProviderName, ProviderHealth> = {
@@ -20,6 +20,7 @@ class HealthMonitorService {
     pumpportal: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
     validationcloud: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
     getblock: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
+    quicknode: { latencyMs: 0, failureRate: 0, isUp: true, lastChecked: new Date() },
   };
 
   private recentResults: Record<ProviderName, boolean[]> = {
@@ -29,6 +30,7 @@ class HealthMonitorService {
     pumpportal: [],
     validationcloud: [],
     getblock: [],
+    quicknode: [],
   };
 
   private readonly HISTORY_SIZE = 10;
@@ -145,26 +147,15 @@ class HealthMonitorService {
   private async persistToRedis(): Promise<void> {
     try {
       const redis = QueueManager.getRedisConnection();
-      const data = {
-        helius: {
-          latencyMs: this.healthData.helius.latencyMs,
-          failureRate: this.healthData.helius.failureRate,
-          isUp: this.healthData.helius.isUp,
-          lastChecked: this.healthData.helius.lastChecked.toISOString(),
-        },
-        alchemy: {
-          latencyMs: this.healthData.alchemy.latencyMs,
-          failureRate: this.healthData.alchemy.failureRate,
-          isUp: this.healthData.alchemy.isUp,
-          lastChecked: this.healthData.alchemy.lastChecked.toISOString(),
-        },
-        validationcloud: {
-          latencyMs: this.healthData.validationcloud.latencyMs,
-          failureRate: this.healthData.validationcloud.failureRate,
-          isUp: this.healthData.validationcloud.isUp,
-          lastChecked: this.healthData.validationcloud.lastChecked.toISOString(),
-        },
-      };
+      const data: Record<string, any> = {};
+      for (const provider of ['helius', 'alchemy', 'validationcloud', 'quicknode'] as const) {
+        data[provider] = {
+          latencyMs: this.healthData[provider].latencyMs,
+          failureRate: this.healthData[provider].failureRate,
+          isUp: this.healthData[provider].isUp,
+          lastChecked: this.healthData[provider].lastChecked.toISOString(),
+        };
+      }
       await redis.set('pulse:health:providers', JSON.stringify(data), 'EX', 300);
     } catch (error: any) {
       // Non-fatal — Redis might not be available during startup
@@ -182,7 +173,7 @@ class HealthMonitorService {
       if (!raw) return;
 
       const data = JSON.parse(raw);
-      for (const provider of ['helius', 'alchemy', 'validationcloud'] as const) {
+      for (const provider of ['helius', 'alchemy', 'validationcloud', 'quicknode'] as const) {
         if (data[provider]) {
           this.healthData[provider].latencyMs = data[provider].latencyMs ?? 0;
           this.healthData[provider].failureRate = data[provider].failureRate ?? 0;
@@ -233,7 +224,7 @@ class HealthMonitorService {
     try {
       const redis = QueueManager.getRedisConnection();
       const raw = await redis.hgetall('pulse:health:request_counts_hash');
-      const counts: Record<ProviderName, number> = { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0 };
+      const counts: Record<ProviderName, number> = { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0, quicknode: 0 };
       if (raw && Object.keys(raw).length > 0) {
         for (const [key, val] of Object.entries(raw)) {
           counts[key as ProviderName] = parseInt(val as string, 10) || 0;
@@ -245,7 +236,7 @@ class HealthMonitorService {
       if (!legacyRaw) return counts;
       return JSON.parse(legacyRaw);
     } catch {
-      return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0 };
+      return { helius: 0, alchemy: 0, validationcloud: 0, pumpdev: 0, pumpportal: 0, getblock: 0, quicknode: 0 };
     }
   }
 }
