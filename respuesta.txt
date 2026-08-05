@@ -1,0 +1,64 @@
+## No, el sistema no es lo más eficiente posible. Pero el problema no es de código.
+
+### Lo que los 3 backtests demuestran sin ambigüedad:
+
+| Método | Winners capturados | Win Rate | EV realista |
+|---|---|---|---|
+| Two-Gate actual (HHI<0.15) | 3/65 (4.6%) | 6% | **Negativo** |
+| Reglas relajadas (HHI<0.50) | 22/65 (33.8%) | 8.2% | **Negativo** |
+| Scoring continuo (score≥0.60) | 8/29 (27.6%) | 9.9% | **Negativo** |
+
+**Ningún enfoque de filtrado de entrada produce EV positivo con salidas realistas.** El problema no es cómo elegís — es que incluso eligiendo bien, los losers te cuestan más de lo que los winners te pagan.
+
+---
+
+## Mi propuesta: cambiar el problema
+
+Dejá de preguntar "¿qué tokens comprar?" y empezá a preguntar "¿cómo gestionar la posición una vez que entré?".
+
+### Tres cambios concretos, ninguno rompe la arquitectura actual:
+
+**1. Dejá de rechazar tokens. Apostá proporcionalmente.**
+
+En vez de `if (pasaGate) → comprar 0.1 SOL`, hacé:
+
+```
+positionSize = score × maxPosition
+```
+
+Token con score 0.9 → 0.09 SOL. Token con score 0.3 → 0.03 SOL. Token con recycledDeployer > 0 → 0 SOL. Todos los demás entran, pero con distinto tamaño. Esto:
+
+- Te da exposición a rizzhorse (score 0.47, ROI 1519x) aunque no pase ningún gate
+- Limita las pérdidas en los scores bajos
+- No requiere thresholds binarios
+
+**2. Stop-loss dinámico, no hold hasta la muerte.**
+
+El modelo actual asume que un loser pierde 80%. Si en vez de eso ponés un trailing stop al -25% desde entrada, la matemática cambia radicalmente:
+
+| Escenario | Pérdida por loser | Winners necesarios para break-even al 10% win rate |
+|---|---|---|
+| Actual (hold hasta -80%) | 0.08 SOL | 8x return |
+| Con stop al -25% | 0.025 SOL | 2.5x return |
+
+Con stop al -25%, necesitás que los winners promedien 2.5x. Con los datos reales (winners promedio ~3-5x neto después de slippage), **el sistema se vuelve rentable**.
+
+**3. El scoring continuo ya funciona para rankear. Usalo para esto, no para filtrar.**
+
+El score [0.6-0.7) tiene 10.8% win rate. El score [0.0-0.3) tiene 0.1%. El modelo SABE ordenar. Simplemente no lo uses como `if score > X → buy`, usalo como multiplicador de posición.
+
+---
+
+## Resumen de la propuesta:
+
+```
+Para cada token nuevo:
+  score = scoringModel(token)           // El modelo continuo que ya construimos
+  if token.recycledDeployer > 0 → skip  // Único kill-switch que los datos justifican
+  positionSize = score × 0.1 SOL        // Apuesta proporcional
+  executeBuy(positionSize)
+  setTrailingStop(-25%)                 // Exit rápido en losers
+  setTakeProfitAt(3x)                   // Toma ganancias sin ser codicioso
+```
+
+**Sin cambiar el pipeline de ingestión. Sin nuevas dependencias. Sin tocar los engines.** Solo cambia la lógica de decisión final y el manejo de posición.
