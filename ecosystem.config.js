@@ -42,8 +42,8 @@ module.exports = {
     {
       name: 'pulse-workers',
       script: './dist/queue/index.js',
-      node_args: '--max-old-space-size=800',
-      max_memory_restart: '1000M',
+      node_args: '--max-old-space-size=800 --expose-gc --optimize-for-size',
+      max_memory_restart: '1100M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',

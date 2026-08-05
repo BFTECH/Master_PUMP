@@ -23,12 +23,26 @@ export function startMemoryMonitoring(serviceName: string, intervalMs = 60000): 
 
     logger.info(`[MEMORY_MONITOR] [${serviceName}] rss: ${rssMB}MB | heapUsed: ${heapUsedMB}MB / ${limitMB}MB (${(heapUsedRatio * 100).toFixed(1)}%) | heapTotal: ${heapTotalMB}MB | external: ${externalMB}MB | arrayBuffers: ${arrayBuffersMB}MB${activeTimersStr}`);
     
+    // Force GC when heap pressure is high (requires --expose-gc)
+    if (heapUsedRatio > 0.75 && typeof global.gc === 'function') {
+      const before = mem.heapUsed;
+      const gcStart = Date.now();
+      global.gc();
+      const gcMs = Date.now() - gcStart;
+      const after = process.memoryUsage().heapUsed;
+      const freedMB = ((before - after) / 1024 / 1024).toFixed(1);
+      logger.info(`[MEMORY_MONITOR] [${serviceName}] Forced GC: freed ${freedMB}MB in ${gcMs}ms (${((before-after)/before*100).toFixed(1)}% of heapUsed)`);
+    }
+
     if (heapUsedRatio > 0.95) {
       logger.error(`[MEMORY_MONITOR] [${serviceName}] CRITICAL: Heap usage is at ${(heapUsedRatio * 100).toFixed(1)}%! Near OOM limit!`);
+      // Aggressive double-GC at critical level
+      if (typeof global.gc === 'function') {
+        global.gc();
+        setTimeout(() => { if (typeof global.gc === 'function') global.gc(); }, 100);
+      }
     } else if (heapUsedRatio > 0.85) {
       logger.warn(`[MEMORY_MONITOR] [${serviceName}] WARNING: Heap usage is at ${(heapUsedRatio * 100).toFixed(1)}%`);
-    } else if (heapUsedRatio > 0.75) {
-      logger.warn(`[MEMORY_MONITOR] [${serviceName}] NOTICE: Heap usage is at ${(heapUsedRatio * 100).toFixed(1)}%`);
     }
   }, intervalMs);
 }
