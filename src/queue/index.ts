@@ -43,6 +43,14 @@ async function startWorkers() {
   // P4: Start Smart Wallet auto-profiler cron (kept in workers — lightweight)
   AutoProfiler.start();
 
+  // Clean up stale tokens (zombies left by OOM crashes) before rescheduling
+  try {
+    await PollingScheduler.cleanupStaleTokens();
+    PollingScheduler.startPeriodicSweep();
+  } catch (err: any) {
+    logger.error('[WORKERS_STARTUP] Error during stale token cleanup:', err.message);
+  }
+
   // Load recent active tokens and reschedule their reanalysis timers to survive process restarts
   try {
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
