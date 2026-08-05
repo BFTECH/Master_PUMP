@@ -154,7 +154,7 @@ export class DailyWinnersCron {
     let tokensAnalyzed = '0';
     try {
       const redis = QueueManager.getRedisConnection();
-      tokensAnalyzed = await redis.get('pulse:metrics:tokens_analyzed_daily').catch(() => '0');
+      tokensAnalyzed = (await redis.get('pulse:metrics:tokens_analyzed_daily').catch(() => null)) ?? '0';
       await redis.del('pulse:metrics:tokens_analyzed_daily').catch(() => {});
     } catch {
       // Redis unavailable — keep default '0'
