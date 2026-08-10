@@ -97,10 +97,11 @@ export class AlertFormatter {
       if (alert.alertType === 'smart_money_entry') {
         // Extract stats passed from SignalEngine
         const rawAlert = alert as any;
-        const cTime = rawAlert.convergenceTimeSec || alert.scoreSnapshot?.convergenceTimeSec || 'N/D';
-        const elite = rawAlert.eliteWalletCount || alert.scoreSnapshot?.eliteWalletCount || 0;
-        const trusted = rawAlert.trustedWalletCount || alert.scoreSnapshot?.trustedWalletCount || 0;
-        const totalSmart = rawAlert.smartWalletCount || alert.scoreSnapshot?.smartMoneyCount || 0;
+        const snap = alert.scoreSnapshot as any;
+        const cTime = rawAlert.convergenceTimeSec || snap?.convergenceTimeSec || 'N/D';
+        const elite = rawAlert.eliteWalletCount || snap?.eliteWalletCount || 0;
+        const trusted = rawAlert.trustedWalletCount || snap?.trustedWalletCount || 0;
+        const totalSmart = rawAlert.smartWalletCount || snap?.smartMoneyCount || 0;
 
         return `
 ${header}
