@@ -5,7 +5,6 @@ import { logger } from '../../shared/logger';
 import { QueueManager } from '../../queue/QueueManager';
 import { TokenMetricsUpdate } from './types';
 import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
-import { riskAnalysisQueue } from '../../queue/queues';
 import { MetricsCollector as SystemMetrics } from '../../shared/metrics';
 import { SupplyResolver } from '../../providers/SupplyResolver';
 
@@ -197,34 +196,7 @@ export class MetricsCollector {
       // Single atomic save — eliminates race condition from previous double save()
       await token.save();
 
-      // 9. Enqueue to Risk analysis (P3: throttle — max 1 job per token per 30s)
-      const riskThrottleKey = `pulse:risk:throttle:${mint}`;
-      const confidence = token.confidenceScore || 0;
-      
-      let isSpike = (volumeSol60s > 10 || buyVelocity > 15) && confidence >= 0.3;
-
-      let shouldEnqueue = false;
-      if (isSpike) {
-        logger.info(`[METRICS_COLLECTOR] Event-driven bump triggered for ${token.symbol || mint} (Vol: ${volumeSol60s.toFixed(2)} SOL, Buys: ${buyVelocity}, Conf: ${confidence.toFixed(2)}). Bypassing throttle.`);
-        shouldEnqueue = true;
-        await redis.set(riskThrottleKey, '1', 'PX', 30000);
-      } else {
-        const canEnqueueRisk = await redis.set(riskThrottleKey, '1', 'PX', 30000, 'NX');
-        if (canEnqueueRisk === 'OK') {
-          shouldEnqueue = true;
-        }
-      }
-
-      if (shouldEnqueue) {
-        const existingJob = await riskAnalysisQueue.getJob(`risk-analysis__${mint}`);
-        if (!existingJob) {
-          await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis__${mint}`, removeOnComplete: true, removeOnFail: true });
-        } else {
-          logger.debug(`[METRICS_COLLECTOR] Job risk-analysis__${mint} already exists in queue. Skipping duplicate enqueue.`);
-        }
-      } else {
-        logger.debug(`[METRICS_COLLECTOR] Risk analysis throttled for ${mint}`);
-      }
+      // Note: Legacy Risk Analysis enqueue logic has been removed as part of P0 hardening
 
       return {
         mint,
