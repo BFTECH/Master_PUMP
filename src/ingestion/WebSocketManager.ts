@@ -45,7 +45,6 @@ export class WebSocketManager extends EventEmitter {
     });
 
     this.ws.on('message', (data: WebSocket.Data) => {
-      this.isAlive = true;
       MetricsCollector.incrementEvents();
       try {
         const messageStr = data.toString();

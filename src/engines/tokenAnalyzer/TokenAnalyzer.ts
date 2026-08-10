@@ -34,19 +34,19 @@ export class TokenAnalyzer {
         });
         await token.save();
         MetricsCollector.incrementTokensAnalyzed();
-      }
 
-      // 2. Publish message to Redis pub/sub to notify Ingestion service to subscribe to trades
-      const redisConnection = QueueManager.getRedisConnection();
-      await redisConnection.publish(
-        'pulse:ingestion:commands',
-        JSON.stringify({
-          command: 'subscribe_token',
-          mint: event.mint,
-        })
-      );
-      
-      logger.info(`[TOKEN_ANALYZER] Token ${event.mint} registered and subscription request published.`);
+        // 2. Publish message to Redis pub/sub to notify Ingestion service to subscribe to trades
+        const redisConnection = QueueManager.getRedisConnection();
+        await redisConnection.publish(
+          'pulse:ingestion:commands',
+          JSON.stringify({
+            command: 'subscribe_token',
+            mint: event.mint,
+          })
+        );
+        
+        logger.info(`[TOKEN_ANALYZER] Token ${event.mint} registered and subscription request published.`);
+      }
     } catch (error: any) {
       logger.error(`[TOKEN_ANALYZER] Error processing new token ${event.mint}:`, error.message);
       MetricsCollector.incrementError('TOKEN_ANALYZER');

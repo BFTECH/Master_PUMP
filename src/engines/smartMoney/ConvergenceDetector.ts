@@ -85,40 +85,8 @@ export class ConvergenceDetectorService {
     // Basic deduplication for signals already emitted
     if (CacheManager.analysisLockCache.has(mint)) return;
 
-    const now = Date.now();
-    
-    // Enforce buffer limit
-    if (this.buffer.size >= this.MAX_BUFFER_SIZE && !this.buffer.has(mint)) {
-      this.enforceBufferLimit();
-    }
-
-    let item = this.buffer.get(mint);
-
-    if (!item) {
-      item = {
-        mint,
-        uniqueBuyers: new Map(),
-        firstSmartWalletAt: now,
-        lastSmartWalletAt: now,
-        marketCapAtTrigger: marketCap,
-        signaled: false
-      };
-    }
-
-    // Ignore if window expired since the first buy
-    if (now - item.firstSmartWalletAt > this.CONVERGENCE_WINDOW_MS) {
-      // Window expired, reset it
-      item = {
-        mint,
-        uniqueBuyers: new Map(),
-        firstSmartWalletAt: now,
-        lastSmartWalletAt: now,
-        marketCapAtTrigger: marketCap,
-        signaled: false
-      };
-    }
-
-    // P0 FIX: Determine reputation and intelligence metrics from the real production WalletProfile
+    // AWAIT FIRST: Do all async network/DB operations BEFORE reading and mutating the buffer
+    // to prevent race conditions during concurrent events.
     const profile = await WalletProfile.findOne({ wallet: walletAddress }).lean();
 
     let reputation = 'OBSERVED';
@@ -140,21 +108,39 @@ export class ConvergenceDetectorService {
         reputation = 'TRUSTED';
       } else if (winRate >= 0.40 && totalTrades >= config.minTradesForWatch) {
         reputation = 'WATCH';
-      }
+      } // else OBSERVED
 
       // Quality: map from 0.0-1.0 to 0-100
       qualityScore = (profile.qualityScore || 0) * 100;
-      
-      // Confidence: use as is (0.0-1.0)
       confidence = profile.qualityConfidence || 0;
       
-      // Recency: use existing decay calculation
       const lastActionAt = profile.lastOutcomeAt || profile.lastSeenAt;
       recencyWeight = WalletIntelligence.calculateRecencyWeight(lastActionAt);
       
       if (profile.discoveryMetadata) {
-          discoverySource = profile.discoveryMetadata.discoverySource;
-          firstDiscoveredBy = profile.discoveryMetadata.firstDiscoveredBy;
+          discoverySource = profile.discoveryMetadata.discoverySource || 'ONCHAIN';
+          firstDiscoveredBy = profile.discoveryMetadata.firstDiscoveredBy || 'ONCHAIN';
+      }
+    } else {
+      // P0 FIX: Secondary Fallback to SmartWallet if WalletProfile does not exist
+      const sw: any = await SmartWallet.findOne({
+        $or: [{ address: walletAddress }, { wallet: walletAddress }]
+      }).lean();
+      
+      if (sw) {
+        if (sw.reputation === 'ELITE' || sw.reputation === 'TRUSTED') {
+          reputation = sw.reputation;
+        } // missing/invalid reputation defaults to OBSERVED
+        
+        qualityScore = sw.qualityScore || 0;
+        confidence = sw.confidence || 0;
+        const lastActionAt = sw.lastActiveAt || sw.firstSeenAt;
+        recencyWeight = WalletIntelligence.calculateRecencyWeight(lastActionAt);
+        
+        if (sw.discoveryMetadata) {
+          discoverySource = sw.discoveryMetadata.discoverySource || 'ONCHAIN';
+          firstDiscoveredBy = sw.discoveryMetadata.firstDiscoveredBy || 'ONCHAIN';
+        }
       }
     }
 
@@ -163,6 +149,37 @@ export class ConvergenceDetectorService {
     const fomoIdentity = await FomoDiscoveryProvider.resolveIdentity(walletAddress);
     if (fomoIdentity && fomoIdentity.handle) {
       fomoHandle = fomoIdentity.handle;
+    }
+
+    // SYNCHRONOUS BLOCK: Now update the memory buffer safely
+    const now = Date.now();
+    
+    // Enforce buffer limit
+    if (this.buffer.size >= this.MAX_BUFFER_SIZE && !this.buffer.has(mint)) {
+      this.enforceBufferLimit();
+    }
+
+    let item = this.buffer.get(mint);
+
+    if (!item) {
+      item = {
+        mint,
+        uniqueBuyers: new Map(),
+        firstSmartWalletAt: now,
+        lastSmartWalletAt: now,
+        marketCapAtTrigger: marketCap,
+        signaled: false
+      };
+    } else if (now - item.firstSmartWalletAt > this.CONVERGENCE_WINDOW_MS) {
+      // Window expired, reset it
+      item = {
+        mint,
+        uniqueBuyers: new Map(),
+        firstSmartWalletAt: now,
+        lastSmartWalletAt: now,
+        marketCapAtTrigger: marketCap,
+        signaled: false
+      };
     }
 
     if (!item.uniqueBuyers.has(walletAddress)) {
@@ -286,14 +303,39 @@ export class ConvergenceDetectorService {
   }
 
   private enforceBufferLimit() {
-    let deleted = 0;
+    const now = Date.now();
+    const entries = Array.from(this.buffer.values());
+    
+    // Priorities for eviction:
+    // 0: Expired (now - firstSmartWalletAt > CONVERGENCE_WINDOW_MS)
+    // 1: Active + Unsignaled
+    // 2: Active + Signaled (highest priority to keep)
+    
+    const getEvictionPriority = (item: ConvergenceBufferItem) => {
+      if (now - item.firstSmartWalletAt > this.CONVERGENCE_WINDOW_MS) return 0;
+      if (!item.signaled) return 1;
+      return 2;
+    };
+
+    entries.sort((a, b) => {
+      const pA = getEvictionPriority(a);
+      const pB = getEvictionPriority(b);
+      if (pA !== pB) return pA - pB;
+      return a.firstSmartWalletAt - b.firstSmartWalletAt; // older first
+    });
+
     const targetDeletes = Math.floor(this.MAX_BUFFER_SIZE * 0.1);
-    for (const [mint, item] of this.buffer.entries()) {
-      this.buffer.delete(mint);
-      deleted++;
+    let deleted = 0;
+    
+    for (const item of entries) {
       if (deleted >= targetDeletes) break;
+      this.buffer.delete(item.mint);
+      deleted++;
     }
-    logger.warn(`[CONVERGENCE] Buffer limit exceeded. Evicted ${deleted} oldest entries.`);
+    
+    if (deleted > 0) {
+      logger.warn(`[CONVERGENCE] Buffer limit exceeded. Evicted ${deleted} entries.`);
+    }
   }
 }
 

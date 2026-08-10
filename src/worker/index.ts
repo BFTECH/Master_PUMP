@@ -15,13 +15,9 @@ dotenv.config();
 
 // El worker solo hace monitoreo en segundo plano. Para ahorrar créditos de Helius,
 // utiliza exclusivamente el RPC Público de Solana y deja Helius libre de consumo para ventas de pánico.
-const monitorRpc = new Proxy({} as Connection, {
-  get(target, prop, receiver) {
-    const conn = RpcPoolManager.getConnectionSync('monitoring');
-    const value = Reflect.get(conn, prop);
-    return typeof value === 'function' ? value.bind(conn) : value;
-  }
-});
+// P1-3 FIX: Retirar el Proxy inestable. Se usa una función para obtener una 
+// conexión estable al principio de cada ciclo de loop.
+const getMonitorRpc = () => RpcPoolManager.getConnectionSync('monitoring');
 const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '');
 const LOG_GROUP_ID = process.env.LOG_GROUP_ID;
 
@@ -55,6 +51,7 @@ const whaleAlertLoop = async () => {
   if (isWhaleLoopRunning) return;
   isWhaleLoopRunning = true;
   try {
+    const monitorRpc = getMonitorRpc();
     const project = await Project.findOne({});
     if (!project?.tokenAddress || project.whaleAlertsEnabled === false) {
       isWhaleLoopRunning = false;
@@ -107,6 +104,7 @@ const balanceCacheLoop = async () => {
   if (isBalanceLoopRunning) return;
   isBalanceLoopRunning = true;
   try {
+    const monitorRpc = getMonitorRpc();
     const project = await Project.findOne({});
     if (!project?.tokenAddress) {
       isBalanceLoopRunning = false;
@@ -194,6 +192,7 @@ const solvencyBufferLoop = async () => {
   if (isSolvencyLoopRunning) return;
   isSolvencyLoopRunning = true;
   try {
+    const monitorRpc = getMonitorRpc();
     await runSolvencyCheck(monitorRpc, sendLog);
   } catch (err) {
     console.error('Solvency buffer error:', err);

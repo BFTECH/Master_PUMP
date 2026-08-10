@@ -1,0 +1,177 @@
+================================================================================
+  REPORTE DE ANÁLISIS DE BUGS — master_pump
+  Fecha: 2026-08-10
+================================================================================
+
+Tras una auditoría exhaustiva de ~60 archivos del core del proyecto (sin tocar 
+código), se identificaron 15 bugs clasificados por severidad.
+
+================================================================================
+  🔴 CRÍTICOS (3)
+================================================================================
+
+BUG 1 — Duplicación de campos address/wallet en SmartWallet
+  Archivo: src/models/SmartWallet.ts
+  - El schema tiene ambos campos: address (required, unique) y wallet (sparse,
+    indexado).
+  - Todo el código consulta con $or: [{ address }, { wallet: address }],
+    creando inconsistencias de datos. No hay migración clara.
+  - Riesgo: Duplicados silenciosos, queries que fallan en encontrar wallets
+    legítimas.
+
+BUG 2 — Race condition en ConvergenceDetector.registerSmartMoneyBuy()
+  Archivo: src/engines/smartMoney/ConvergenceDetector.ts
+  - Dos eventos WebSocket para el mismo mint pueden llegar casi simultáneamente.
+  - Ambos harán this.buffer.get(mint) → undefined, crearán objetos separados,
+    y al hacer await WalletProfile.findOne(), el último en resolver
+    sobrescribirá al primero en this.buffer.set().
+  - NOTA: Esto ocurre incluso sin workers con concurrencia > 1, porque Node.js
+    maneja I/O asíncrono. Si dos eventos del mismo mint llegan rápido, ambos
+    pasan el await y el último gana.
+  - Riesgo: Pérdida silenciosa de compradores smart money en tokens de alto
+    volumen. Señales que nunca se generan.
+
+BUG 3 — Proxy roto en Connection de Solana (worker/index.ts)
+  Archivo: src/worker/index.ts
+  Código:
+    const monitorRpc = new Proxy({} as Connection, {
+      get(target, prop, receiver) {
+        const conn = RpcPoolManager.getConnectionSync('monitoring');
+        ...
+      }
+    });
+  - Cada acceso a una propiedad crea un nuevo Connection vía getConnectionSync.
+    Con DMPEM routing, llamadas consecutivas pueden ir a distintos providers,
+    causando lecturas inconsistentes (ej. getTokenLargestAccounts en provider A,
+    getTokenSupply en provider B).
+  - {} as Connection es un type assertion que enmascara que el objeto no es
+    realmente un Connection.
+
+================================================================================
+  🟠 ALTOS (3)
+================================================================================
+
+BUG 4 — enforceBufferLimit() evicta entradas activas/señalizadas
+  Archivo: src/engines/smartMoney/ConvergenceDetector.ts
+  - El método evicta las entradas más antiguas del Map sin verificar
+    signaled: true.
+  - Las ventanas de convergencia que ya dispararon señal pero aún no han
+    expirado pueden ser eliminadas, perdiendo el lock de deduplicación.
+  - Riesgo: Señales duplicadas para el mismo token si el buffer se llena
+    rápido.
+
+BUG 5 — Token.source no acepta 'raydium' ni 'orca'
+  Archivos: src/models/Token.ts, src/ingestion/HybridRequestManager.ts
+  - El enum del modelo Token: ['pumpportal', 'pumpdev', 'manual', 'meteora']
+  - HybridRequestManager.handleCandidate() recibe eventos con source 'raydium'
+    y 'orca' que vendrán del DexPollingClient.
+  - Riesgo: Error de validación de Mongoose, el token no se guarda, eventos
+    del DEX polling se pierden silenciosamente.
+
+BUG 6 — executionRiskEngine.ts y executionRiskEngine.js coexisten
+  Archivos: src/utils/executionRiskEngine.ts, src/utils/executionRiskEngine.js
+  - Dos implementaciones del mismo módulo en TypeScript y JavaScript.
+  - Si algún import apunta al .js, usará una versión potencialmente
+    desactualizada.
+  - Riesgo: Divergencia de lógica, bugs fantasmas difíciles de rastrear.
+
+================================================================================
+  🟡 MEDIOS (6)
+================================================================================
+
+BUG 7 — computeRealizedMetrics() ejecuta agregaciones pesadas cada 60s
+  Archivo: src/shared/metrics.ts
+  - Cada minuto se ejecutan Alert.find(), Token.find(), Trade.aggregate(),
+    ExecutionTrade.find() sobre ventanas de 24h.
+  - Sin caché entre llamadas de report(). Si createdAt no tiene índice, esto
+    degrada MongoDB severamente.
+  - Riesgo: Carga innecesaria de BD, timeouts en métricas.
+
+BUG 8 — FomoEnrichmentService hace import() dinámico dentro de un loop
+  Archivo: src/engines/smartMoney/FomoEnrichmentService.ts
+  Código:
+    const { WalletReputationEngine } = await import('./WalletReputation');
+    await WalletReputationEngine.evaluateReputation(address);
+  - Llamado dentro de un for loop que procesa batches de hasta 100 wallets.
+  - Riesgo: Overhead innecesario de resolución de módulos. Debe ser un import
+    top-level.
+
+BUG 9 — SupplyResolver.locks es un Set en memoria, no distribuido
+  Archivo: src/providers/SupplyResolver.ts
+  - private static locks = new Set<string>() — solo protege contra stampedes
+    dentro del mismo proceso Node.
+  - Si múltiples workers (PM2) intentan resolver el mismo supply
+    simultáneamente, no hay protección cross-process.
+  - Riesgo: Múltiples llamadas RPC/API redundantes para el mismo mint.
+
+BUG 10 — TokenAnalyzer siempre publica comando Redis de suscripción
+  Archivo: src/engines/tokenAnalyzer/TokenAnalyzer.ts
+  - En handleNewToken(), incluso si el token ya existía en DB, publica
+    subscribe_token a Redis.
+  - En reinicios del worker, todos los tokens existentes se re-encolan y se
+    re-suscriben.
+  - Riesgo: Exceder el límite de 200 suscripciones en PumpPortalClient,
+    causando evicciones LRU no deseadas.
+
+BUG 11 — WebSocketManager heartbeat confunde mensajes con pongs
+  Archivo: src/ingestion/WebSocketManager.ts
+  - isAlive se pone a true tanto en message como en pong.
+  - El heartbeat check (!this.isAlive) debería verificar solo respuesta a
+    ping, no tráfico de datos. Si el servidor manda datos pero no responde
+    pings, la conexión nunca se marca como muerta.
+  - Riesgo: El mecanismo de heartbeat no detecta conexiones zombie que reciben
+    datos pero no responden pings.
+
+BUG 12 — WalletDiscovery.ts y OnChainDiscoverySource.ts son implementaciones
+         duplicadas
+  Archivos: src/engines/smartMoney/WalletDiscovery.ts,
+            src/engines/discovery/OnChainDiscoverySource.ts
+  - WalletDiscovery.ts NO se importa en ninguna parte del código principal.
+    OnChainDiscoverySource.ts es la versión activa.
+  - Riesgo: Código muerto que confunde mantenimiento; si alguien modifica
+    WalletDiscovery.ts pensando que está activo, los cambios no tendrán efecto.
+
+================================================================================
+  🟢 BAJOS (3)
+================================================================================
+
+BUG 13 — pulseBot.ts y bot/index.ts son duplicados casi idénticos
+  - Ambos contienen la misma implementación completa del bot de Telegram
+    (~200 líneas cada uno).
+  - ecosystem.config.js referencia ./dist/bot/pulseBot.js como entry point.
+  - Riesgo: Cambios aplicados a uno pero no al otro.
+
+BUG 14 — metrics.ts usa require() dinámicos en puntos calientes
+  Archivo: src/shared/metrics.ts
+  - computeRealizedMetrics() y getSnapshot() usan
+    require('../models/Alert').default mezclados con imports top-level.
+  - Riesgo: Posibles problemas de dependencias circulares. Inconsistencia con
+    el resto del código.
+
+BUG 15 — Ingestión crea dos conexiones Redis independientes
+  Archivo: src/ingestion/index.ts
+  - redisSubscriber = new IORedis(config.redisUrl) para pub/sub +
+    QueueManager.getRedisConnection() para BullMQ.
+  - La conexión del subscriber no se recrea correctamente en el ciclo de
+    loadTrackedWallets.
+  - Riesgo: Bajo — múltiples conexiones Redis son normales, pero el lifecycle
+    no está del todo claro.
+
+================================================================================
+  📊 RESUMEN
+================================================================================
+
+  Severidad   Cantidad   Bugs
+  ─────────────────────────────────────────────────────────────────────────
+  🔴 Crítico      3       Schema duplicado, race condition en
+                          ConvergenceDetector, Proxy roto en Connection
+  🟠 Alto         3       Buffer eviction destructiva, enum roto de
+                          Token.source, .ts/.js duplicados
+  🟡 Medio        6       Agregaciones pesadas sin caché, import dinámico en
+                          loop, lock no distribuido, resubscribe innecesario,
+                          heartbeat roto, código muerto
+  🟢 Bajo         3       Bot duplicado, require() dinámicos, doble conexión
+                          Redis
+
+  Los bugs más urgentes a arreglar: BUG 1 (schema), BUG 2 (race condition),
+  BUG 3 (proxy Connection), BUG 5 (enum Token.source).

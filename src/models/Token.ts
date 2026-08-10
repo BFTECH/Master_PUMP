@@ -172,7 +172,7 @@ const TokenSchema = new Schema<IToken>({
   buyVelocity: { type: Number, default: 0 },
   momentum: { type: Number, default: 0 },
   status: { type: String, enum: ['new', 'candidate', 'promising', 'high_conviction_candidate', 'watching', 'graduated', 'dead', 'dead_early', 'rugged'], default: 'candidate', index: true },
-  source: { type: String, enum: ['pumpportal', 'pumpdev', 'manual', 'meteora'], default: 'pumpportal' },
+  source: { type: String, enum: ['pumpportal', 'pumpdev', 'manual', 'meteora', 'raydium', 'orca'], default: 'pumpportal' },
   totalSupply: { type: Number },
   fdv: { type: Number },
   metrics: { type: [TokenMetricSchema], default: [] },
