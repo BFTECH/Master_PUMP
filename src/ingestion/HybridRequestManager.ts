@@ -198,8 +198,9 @@ class HybridRequestManagerService {
 
     // 3. Acquire global concurrency semaphore
     await this.semaphore.acquire();
-    logger.debug(`[HYBRID_REQ_MANAGER] Semaphore acquired for ${mint}. Running RiskEngine.`);
+    logger.debug(`[HYBRID_REQ_MANAGER] Semaphore acquired for ${mint}.`);
 
+    try {
       // 4. (FASE 1) RiskEngine and AlphaScoring are disabled.
       // Will be replaced by Smart Money Convergence in FASE 2-5.
       logger.debug(`[HYBRID_REQ_MANAGER] Heavy analysis disabled (Phase 1). Token ${mint} is canonical and saved.`);
