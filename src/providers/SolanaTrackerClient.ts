@@ -120,7 +120,7 @@ class SolanaTrackerClientService {
 
       const raw = await this.rateLimitedFetch(`${BASE_URL}/tokens/${mint}`) as SolanaTrackerTokenResponse;
 
-      const token = raw.token || {};
+      const token: any = raw.token || {};
       const pools: any[] = token.pools || raw.pools || [];
 
       // Detect if Raydium exists
@@ -137,10 +137,8 @@ class SolanaTrackerClientService {
         marketCap: token.marketCap || 0,
         liquidity: token.liquidity || 0,
         holders: token.holders || 0,
-        riskScore: (token as any).risk?.score ?? null,
+        riskScore: token.risk?.score ?? null,
         graduated: !!pools.some((p: any) => p.dex === 'raydium' || p.program?.includes('whirlpool')),
-        hasBondingCurve: !!bondingPool,
-        bondingCurveProgress: 0,
         bondingPool: bondingPool ? {
           poolAddress: bondingPool.poolId,
           baseReserve: bondingPool.baseReserve || 0,
