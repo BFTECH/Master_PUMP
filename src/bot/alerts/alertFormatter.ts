@@ -6,7 +6,7 @@ export class AlertFormatter {
   /**
    * Formats a token alert in a premium, Bloomberg-terminal style.
    */
-  public static async format(alert: IAlert): Promise<string | null> {
+  public static async format(alert: IAlert, context?: any): Promise<string | null> {
     try {
       const token = await Token.findOne({ mint: alert.tokenMint });
       if (!token) {
@@ -95,13 +95,12 @@ export class AlertFormatter {
 
       // ─── NEW PAYLOAD FORMATTING (Direct to Production) ───
       if (alert.alertType === 'smart_money_entry') {
-        // Extract stats passed from SignalEngine
-        const rawAlert = alert as any;
-        const snap = alert.scoreSnapshot as any;
-        const cTime = rawAlert.convergenceTimeSec || snap?.convergenceTimeSec || 'N/D';
-        const elite = rawAlert.eliteWalletCount || snap?.eliteWalletCount || 0;
-        const trusted = rawAlert.trustedWalletCount || snap?.trustedWalletCount || 0;
-        const totalSmart = rawAlert.smartWalletCount || snap?.smartMoneyCount || 0;
+        const cTime = context?.convergenceTimeSec || 'N/D';
+        const elite = context?.eliteWalletCount || 0;
+        const trusted = context?.trustedWalletCount || 0;
+        const totalSmart = context?.smartWalletCount || 0;
+        const deployerRisk = context?.deployerRisk || 'LOW';
+        const validationStatus = context?.validationStatus || 'UNKNOWN';
 
         return `
 ${header}
@@ -119,7 +118,7 @@ ${header}
 🧠 <b>${totalSmart} Total Smart Wallets</b>
 
 <b>Validación On-Chain:</b>
-${rawAlert.validationStatus === 'PASSED' ? '✅ PASSED' : '⚠️ UNKNOWN'} (Riesgo: ${rawAlert.deployerRisk || 'LOW'})
+${validationStatus === 'PASSED' ? '✅ PASSED' : '⚠️ UNKNOWN'} (Riesgo: ${deployerRisk})
 
 <b>Estado:</b>
 <u><b>${statusLabel}</b></u>

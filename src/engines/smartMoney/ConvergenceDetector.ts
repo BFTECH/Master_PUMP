@@ -38,10 +38,11 @@ export class ConvergenceDetectorService {
   private buffer = new Map<string, ConvergenceBufferItem>();
   
   // env configurables
-  private readonly MIN_SMART_WALLETS = Number(process.env.MIN_SMART_WALLETS || 3);
-  private readonly MIN_ELITE_WALLETS = Number(process.env.MIN_ELITE_WALLETS || 1);
-  private readonly MIN_TRUSTED_WALLETS = Number(process.env.MIN_TRUSTED_WALLETS || 2);
-  private readonly CONVERGENCE_WINDOW_MS = Number(process.env.CONVERGENCE_WINDOW_SECONDS || 15) * 1000;
+  private readonly MIN_SMART_WALLETS = config.minSmartWallets;
+  private readonly MIN_ELITE_WALLETS = config.minEliteWallets;
+  private readonly MIN_TRUSTED_WALLETS = config.minTrustedWallets;
+  private readonly CONVERGENCE_WINDOW_MS = config.convergenceWindowSeconds * 1000;
+  private readonly MAX_BUFFER_SIZE = 5000;
   private cleanupTimer: NodeJS.Timeout | null = null;
 
   public initialize() {
@@ -60,6 +61,12 @@ export class ConvergenceDetectorService {
     if (CacheManager.analysisLockCache.has(mint)) return;
 
     const now = Date.now();
+    
+    // Enforce buffer limit
+    if (this.buffer.size >= this.MAX_BUFFER_SIZE && !this.buffer.has(mint)) {
+      this.enforceBufferLimit();
+    }
+
     let item = this.buffer.get(mint);
 
     if (!item) {
@@ -165,8 +172,19 @@ export class ConvergenceDetectorService {
       }
     }
     if (removed > 0) {
-      logger.debug(`[CONVERGENCE] Cleaned ${removed} stale convergence windows.`);
+      logger.debug(`[CONVERGENCE] Cleaned ${removed} stale convergence windows. Current buffer size: ${this.buffer.size}`);
     }
+  }
+
+  private enforceBufferLimit() {
+    let deleted = 0;
+    const targetDeletes = Math.floor(this.MAX_BUFFER_SIZE * 0.1);
+    for (const [mint, item] of this.buffer.entries()) {
+      this.buffer.delete(mint);
+      deleted++;
+      if (deleted >= targetDeletes) break;
+    }
+    logger.warn(`[CONVERGENCE] Buffer limit exceeded. Evicted ${deleted} oldest entries.`);
   }
 }
 

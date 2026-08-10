@@ -17,6 +17,7 @@ import { observabilityCron } from '../workers/ObservabilityCron';
 import { analyticsCron } from '../workers/AnalyticsCron';
 import { dailyWinnersCron } from '../workers/DailyWinnersCron';
 import { bondingCurveTrackerCron } from '../workers/BondingCurveTrackerCron';
+import { smartWalletPerformanceTrackerCron } from '../engines/smartMoney/SmartWalletPerformanceTracker';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -41,6 +42,9 @@ async function startCrons() {
   // Start Bonding Curve Tracker cron — captures curveProgress from Solana Tracker API
   // Requires SOLANA_TRACKER_API_KEY in .env. Silently disables if not set.
   bondingCurveTrackerCron.start();
+
+  // Start Smart Wallet Performance Tracker cron (every 30 min)
+  smartWalletPerformanceTrackerCron.start();
 
   logger.info('Pulse CRONS initialized. All report & tracking crons active.');
 

@@ -32,6 +32,7 @@ export interface ISmartWallet extends Document {
   firstSeenAt: Date;
   lastActiveAt: Date;
   lastFomoCheckAt?: Date; // To handle cooldowns
+  lastEvaluatedAt?: Date;
 }
 
 const SmartWalletSchema: Schema = new Schema({
@@ -69,7 +70,8 @@ const SmartWalletSchema: Schema = new Schema({
 
   firstSeenAt: { type: Date, default: Date.now },
   lastActiveAt: { type: Date, default: Date.now, index: true },
-  lastFomoCheckAt: { type: Date, index: true }
+  lastFomoCheckAt: { type: Date, index: true },
+  lastEvaluatedAt: { type: Date, index: true }
 }, {
   timestamps: true,
 });

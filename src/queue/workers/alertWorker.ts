@@ -47,7 +47,7 @@ export const alertWorker = new Worker(
       }
 
       // Format Bloomberg style HTML message
-      const formattedMessage = await AlertFormatter.format(alert);
+      const formattedMessage = await AlertFormatter.format(alert, job.data.smartMoneyContext);
       if (!formattedMessage) {
         logger.warn(`[alertWorker] Failed to format message for alert: ${alertId}`);
         return;

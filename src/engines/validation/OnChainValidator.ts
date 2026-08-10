@@ -3,6 +3,10 @@ import { OpportunitySnapshot } from '../smartMoney/ConvergenceDetector';
 import { RPCBudgetGuard } from '../../providers/RPCBudgetGuard';
 import { SupplyResolver } from '../../providers/SupplyResolver';
 import { SignalEngine } from '../SignalEngine';
+import { RpcPoolManager } from '../../providers/RpcPoolManager';
+import { PublicKey } from '@solana/web3.js';
+import Token from '../../models/Token';
+import SmartWallet from '../../models/SmartWallet';
 
 export class OnChainValidatorService {
   /**
@@ -28,16 +32,20 @@ export class OnChainValidatorService {
 
     if (result === 'DEFERRED') {
       logger.warn(`[ONCHAIN_VALIDATOR] Validation deferred for ${snapshot.mint} due to RPC exhaustion.`);
-      // We could optionally pass it to SignalEngine with "UNVALIDATED" warning, or drop it.
       // Dropping it prevents blind signals when RPCs are down.
       return;
     }
 
     snapshot.validationResult = result;
 
+    if (result.bundledSupply?.status === 'UNKNOWN' || result.bundledSupply?.status === 'ERROR' || result.deployerRisk === 'UNKNOWN') {
+      logger.warn(`[ONCHAIN_VALIDATOR] Snapshot for ${snapshot.mint} REJECTED due to UNKNOWN/ERROR validation status.`);
+      return;
+    }
+
     // Filter rules
-    if (result.deployerRisk === 'HIGH' || (result.bundledSupply && result.bundledSupply > 80)) {
-      logger.warn(`[ONCHAIN_VALIDATOR] Snapshot for ${snapshot.mint} REJECTED (Risk: ${result.deployerRisk}, Bundle: ${result.bundledSupply}%)`);
+    if (result.deployerRisk === 'HIGH' || (result.bundledSupply?.value !== undefined && result.bundledSupply.value > 80)) {
+      logger.warn(`[ONCHAIN_VALIDATOR] Snapshot for ${snapshot.mint} REJECTED (Risk: ${result.deployerRisk}, Bundle: ${result.bundledSupply?.value?.toFixed(2)}%)`);
       return;
     }
 
@@ -45,23 +53,51 @@ export class OnChainValidatorService {
     await SignalEngine.processValidatedSnapshot(snapshot);
   }
 
-  private async checkBundledSupply(mint: string): Promise<number | null> {
+  private async checkBundledSupply(mint: string): Promise<{ value: number, status: 'VALID' | 'UNKNOWN' | 'ERROR' }> {
     try {
-      // Uses existing SupplyResolver (or simple RPC logic) to estimate bundled supply
       const supply = await SupplyResolver.resolveSupply(mint);
-      // Mocked percentage check based on actual implementation
-      // Return percentage (e.g. 50 = 50%)
-      return 0; // Temporarily 0 if not implemented yet in SupplyResolver
+      if (!supply || supply <= 0) return { value: -1, status: 'UNKNOWN' };
+
+      const largestAccounts = await RpcPoolManager.executeWithTierFallback('analysis', async (connection) => {
+        return await connection.getTokenLargestAccounts(new PublicKey(mint));
+      });
+
+      if (!largestAccounts || !largestAccounts.value) {
+        return { value: -1, status: 'UNKNOWN' };
+      }
+
+      // Sum top 5 accounts
+      let top5Sum = 0;
+      const accounts = largestAccounts.value.slice(0, 5);
+      for (const account of accounts) {
+        if (account.uiAmount) {
+          top5Sum += account.uiAmount;
+        }
+      }
+
+      const percentage = (top5Sum / supply) * 100;
+      return { value: percentage, status: 'VALID' };
     } catch (err: any) {
       logger.error(`[ONCHAIN_VALIDATOR] Error checking bundled supply for ${mint}: ${err.message}`);
-      return null;
+      return { value: -1, status: 'ERROR' };
     }
   }
 
-  private async checkDeployerRisk(mint: string, provider: string): Promise<'LOW' | 'MEDIUM' | 'HIGH'> {
-    // Example lightweight check using the given provider.
-    // E.g. Check if deployer sold completely.
-    return 'LOW'; // Stub for direct production (can be filled with lightweight RPC call later)
+  private async checkDeployerRisk(mint: string, provider: string): Promise<'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN'> {
+    try {
+      const token = await Token.findOne({ mint }).select('creator').lean();
+      if (!token || !token.creator) return 'UNKNOWN';
+
+      const wallet = await SmartWallet.findOne({ address: token.creator }).select('reputation').lean();
+      if (!wallet) return 'LOW'; // Unknown creators are assumed low risk until proven blacklisted
+
+      if (wallet.reputation === 'BLACKLISTED') return 'HIGH';
+
+      return 'LOW';
+    } catch (err: any) {
+      logger.error(`[ONCHAIN_VALIDATOR] Error checking deployer risk for ${mint}: ${err.message}`);
+      return 'UNKNOWN';
+    }
   }
 }
 

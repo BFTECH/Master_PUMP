@@ -1,9 +1,8 @@
 import SmartWallet, { ISmartWallet, SmartWalletReputation, FomoClassification } from '../../models/SmartWallet';
 import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
 
 export class WalletReputationEngine {
-  // Configurable Thresholds (Can be moved to DB/Config later)
-  private static readonly MIN_TRADES_OBSERVED = 3;
   private static readonly MIN_WIN_RATE_TRUSTED = 0.60;
   private static readonly MIN_WIN_RATE_ELITE = 0.75;
   private static readonly MIN_MEDIAN_ROI_TRUSTED = 0.50; // 50%
@@ -30,12 +29,12 @@ export class WalletReputationEngine {
 
     // Do not auto-upgrade blacklisted wallets
     if (oldReputation !== 'BLACKLISTED') {
-      if (totalTrades < this.MIN_TRADES_OBSERVED) {
+      if (totalTrades < config.minTradesForWatch) {
         newReputation = 'OBSERVED';
       } else {
-        if (wallet.winRate >= this.MIN_WIN_RATE_ELITE && wallet.medianROI >= this.MIN_MEDIAN_ROI_ELITE) {
+        if (totalTrades >= config.minTradesForElite && wallet.winRate >= this.MIN_WIN_RATE_ELITE && wallet.medianROI >= this.MIN_MEDIAN_ROI_ELITE) {
           newReputation = 'ELITE';
-        } else if (wallet.winRate >= this.MIN_WIN_RATE_TRUSTED && wallet.medianROI >= this.MIN_MEDIAN_ROI_TRUSTED) {
+        } else if (totalTrades >= config.minTradesForTrusted && wallet.winRate >= this.MIN_WIN_RATE_TRUSTED && wallet.medianROI >= this.MIN_MEDIAN_ROI_TRUSTED) {
           newReputation = 'TRUSTED';
         } else if (wallet.winRate >= 0.4) {
           newReputation = 'WATCH';

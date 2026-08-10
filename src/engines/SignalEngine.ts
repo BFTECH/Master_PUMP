@@ -1,63 +1,72 @@
 import { logger } from '../shared/logger';
 import { OpportunitySnapshot } from './smartMoney/ConvergenceDetector';
 import { alertsQueue } from '../queue/queues';
+import Alert from '../models/Alert';
 
 export class SignalEngineService {
   /**
-   * Processes a validated opportunity snapshot and generates a simple, explainable signal.
+   * Processes a validated opportunity snapshot:
+   * 1. Creates an Alert document in MongoDB (for trazability + ROI tracking)
+   * 2. Enqueues the alertId to BullMQ for Telegram delivery
    */
   public async processValidatedSnapshot(snapshot: OpportunitySnapshot): Promise<void> {
     logger.info(`[SIGNAL_ENGINE] Processing validated snapshot for ${snapshot.mint}`);
 
-    // Create the explainable payload (Wallet Attribution & Simple Stats)
-    const payload = {
-      mint: snapshot.mint,
-      alertType: 'smart_money_entry', // Type supported by current alertFormatter
-      timestamp: snapshot.timestamp,
-      
-      // Simple metrics
-      tokenAge: snapshot.tokenAge,
-      marketcap: snapshot.marketCap,
-      liquidity: snapshot.liquidity,
-      
-      // Smart Money Metrics
-      smartWalletCount: snapshot.smartWalletCount,
-      eliteWalletCount: snapshot.eliteWalletCount,
-      trustedWalletCount: snapshot.trustedWalletCount,
-      convergenceTimeSec: snapshot.convergenceWindowSeconds,
-      
-      // Wallet Attribution (Array of addresses that participated)
-      walletAttribution: Array.from(snapshot.uniqueBuyers),
-      
-      // Validation Result
-      validationStatus: snapshot.validationResult ? 'PASSED' : 'UNKNOWN',
-      deployerRisk: snapshot.validationResult?.deployerRisk || 'UNKNOWN',
-      bundledSupply: snapshot.validationResult?.bundledSupply || 0,
-      
-      // Legacy compatibility for alertFormatter (it expects scoreSnapshot even if we don't use ML)
-      scoreSnapshot: {
-        alphaScore: 99, // Dummy high score to bypass any legacy filters if they still exist in alertFormatter
-        riskScore: 0,
-        momentumScore: 0,
-        buyVelocity: 0,
-        smartMoneyCount: snapshot.smartWalletCount
-      }
-    };
+    // Build wallet attribution with FOMO context if available
+    const walletAttribution = Array.from(snapshot.uniqueBuyers);
 
-    // Send to Telegram Queue (BullMQ)
+    // Determine validation status — fail-closed
+    const validationPassed = snapshot.validationResult && snapshot.validationResult.deployerRisk !== 'UNKNOWN';
+    const validationStatus = validationPassed ? 'PASSED' : 'UNKNOWN';
+
+    // Create Alert document in MongoDB for trazability and ROI tracking
     try {
+      const alertDoc = new Alert({
+        tokenMint: snapshot.mint,
+        alertType: 'smart_money_entry',
+        scoreSnapshot: {
+          alphaScore: 0,       // Not used in new system
+          riskScore: 0,        // Not used in new system
+          momentumScore: 0,    // Not used in new system
+          buyVelocity: 0,      // Not used in new system
+          smartMoneyCount: snapshot.smartWalletCount,
+        },
+        marketcapAtAlert: snapshot.marketCap,
+        telegramSent: false,
+        isShadow: false,
+        engineVersion: 'legacy', // Reusing existing enum value for compatibility
+        engineName: 'legacy',    // Reusing existing enum value for compatibility
+      });
+
+      await alertDoc.save();
+
+      // Enqueue the alertId to BullMQ — compatible with existing alertWorker
       const job = await alertsQueue.add(
-        'send-alert', 
-        { alert: payload }, 
-        { 
-          jobId: `alert__${snapshot.mint}__${snapshot.timestamp.getTime()}`,
+        'send-alert',
+        {
+          alertId: alertDoc._id.toString(),
+          // Extra context for alertFormatter (accessed via job.data if needed)
+          smartMoneyContext: {
+            smartWalletCount: snapshot.smartWalletCount,
+            eliteWalletCount: snapshot.eliteWalletCount,
+            trustedWalletCount: snapshot.trustedWalletCount,
+            convergenceTimeSec: snapshot.convergenceWindowSeconds,
+            walletAttribution,
+            validationStatus,
+            deployerRisk: snapshot.validationResult?.deployerRisk || 'UNKNOWN',
+            bundledSupply: snapshot.validationResult?.bundledSupply ?? null,
+          }
+        },
+        {
+          jobId: `alert__${snapshot.mint}__${Date.now()}`,
           removeOnComplete: true,
-          removeOnFail: false
+          removeOnFail: false,
         }
       );
-      logger.info(`[SIGNAL_ENGINE] Signal dispatched to Telegram queue (Job ID: ${job.id})`);
+
+      logger.info(`[SIGNAL_ENGINE] Alert created (${alertDoc._id}) and dispatched to Telegram queue (Job ID: ${job.id})`);
     } catch (err: any) {
-      logger.error(`[SIGNAL_ENGINE] Failed to enqueue signal for ${snapshot.mint}: ${err.message}`);
+      logger.error(`[SIGNAL_ENGINE] Failed to create alert for ${snapshot.mint}: ${err.message}`);
     }
   }
 }

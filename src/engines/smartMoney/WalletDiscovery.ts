@@ -1,5 +1,6 @@
 import { logger } from '../../shared/logger';
 import SmartWallet, { ISmartWallet } from '../../models/SmartWallet';
+import SmartWalletTrade from '../../models/SmartWalletTrade';
 import { FomoEnrichmentService } from './FomoEnrichmentService';
 import { ConvergenceDetector } from './ConvergenceDetector';
 
@@ -33,6 +34,15 @@ export class WalletDiscoveryEngine {
       if (isBuy) {
         // Trigger convergence check
         ConvergenceDetector.registerSmartMoneyBuy(tokenMint, walletAddress, marketCap);
+        
+        // Log trade for performance tracking and ROI attribution
+        SmartWalletTrade.create({
+          address: walletAddress,
+          mint: tokenMint,
+          side: 'buy',
+          amountSol: 0, // Omitted for performance, entry MC is what matters
+          entryMarketCap: marketCap
+        }).catch(() => {});
       }
       return;
     }
@@ -45,8 +55,19 @@ export class WalletDiscoveryEngine {
       // Update its lastActive in background
       SmartWallet.updateOne({ address: walletAddress }, { $set: { lastActiveAt: new Date() } }).exec().catch(()=>{});
 
-      if (isBuy && (existingWallet.reputation === 'ELITE' || existingWallet.reputation === 'TRUSTED')) {
-        ConvergenceDetector.registerSmartMoneyBuy(tokenMint, walletAddress, marketCap);
+      if (isBuy) {
+        // Log trade for performance tracking
+        SmartWalletTrade.create({
+          address: walletAddress,
+          mint: tokenMint,
+          side: 'buy',
+          amountSol: 0,
+          entryMarketCap: marketCap
+        }).catch(() => {});
+
+        if (existingWallet.reputation === 'ELITE' || existingWallet.reputation === 'TRUSTED') {
+          ConvergenceDetector.registerSmartMoneyBuy(tokenMint, walletAddress, marketCap);
+        }
       }
       return;
     }
