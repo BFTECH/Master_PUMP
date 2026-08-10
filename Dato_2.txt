@@ -1,0 +1,338 @@
+Definir claramente el evento objetivo
+
+No quiero únicamente saber:
+
+"¿Llegó al 60%?"
+
+Quiero saber:
+
+¿Cuándo cruza el 60% por primera vez?
+
+Porque el backtest debe generar exactamente una señal.
+
+Por ejemplo:
+
+Token
+
+55%
+
+↓
+
+58%
+
+↓
+
+61%
+
+← GENERAR SEÑAL
+
+↓
+
+72%
+
+↓
+
+100%
+
+No debe volver a generar otra.
+
+2. Definir exactamente qué significa "60%"
+
+Esto es importantísimo.
+
+Hay que definir:
+
+bondingProgress =
+currentBondingLiquidity /
+graduationLiquidity
+
+o la fórmula exacta que usa Pump.fun.
+
+Si no, diferentes scripts pueden medir cosas distintas.
+
+3. Agregar la métrica más importante
+
+No preguntaría solamente:
+
+¿Graduó?
+
+Preguntaría:
+
+¿Cuánto tiempo tardó?
+
+Porque un token que tarda
+
+3 minutos
+
+es completamente distinto de otro que tarda
+
+45 minutos
+
+Yo construiría una curva:
+
+Probabilidad de graduar
+vs
+Tiempo
+4. El drawdown
+
+Aquí haría algo mejor.
+
+No mediría únicamente:
+
+Drawdown máximo
+
+También:
+
+Drawdown antes de graduar
+
+Ejemplo
+
+Entrada
+
+↓
+
+-12%
+
+↓
+
++60%
+
+↓
+
+Graduación
+
+Eso es muy distinto de:
+
+Entrada
+
+↓
+
+-68%
+
+↓
+
+Graduación
+
+Porque psicológicamente muy pocos operadores soportan un -68%.
+
+5. Supervivencia
+
+Yo agregaría Kaplan-Meier.
+
+Sí.
+
+Curvas de supervivencia.
+
+Ejemplo:
+
+Después del 60%
+
+¿Cuánto tiempo sobrevive un token
+sin rug?
+
+Eso responde muchísimo mejor el riesgo.
+
+6. Lo más importante de todo
+
+No analizaría solamente
+
+60%
+
+Sino
+
+50
+
+↓
+
+55
+
+↓
+
+60
+
+↓
+
+65
+
+↓
+
+70
+
+↓
+
+75
+
+↓
+
+80
+
+Y construiría esta gráfica:
+
+Bonding %
+
+↓
+
+P(graduación)
+
+Probablemente no sea lineal.
+
+7. El error más común
+
+No usaría:
+
+ROI hasta graduación
+
+Usaría:
+
+ROI disponible
+
+Porque ocurre esto:
+
+60%
+
+↓
+
+120%
+
+↓
+
+100%
+
+↓
+
+Graduación
+
+Si solo miras la graduación...
+
+pierdes que hubo una subida enorme antes.
+
+8. Lo que yo realmente quiero saber
+
+Esta tabla.
+
+Bonding	P(graduación)	ROI medio	Tiempo	Drawdown	EV
+40%	12%	...	...	...	...
+50%	26%	...	...	...	...
+60%	51%	...	...	...	...
+70%	83%	...	...	...	...
+80%	95%	...	...	...	...
+
+Eso solo ya justificaría el estudio.
+
+9. El modelo predictivo
+
+Aquí creo que puedes ir mucho más lejos.
+
+No entrenaría:
+
+¿Gradua?
+
+Sí
+
+No
+
+Entrenaría:
+
+P(graduación | estado actual)
+
+Es decir
+
+P(graduación)
+
+=
+
+f(
+
+Bonding %
+
+Trade Velocity
+
+Holder Growth
+
+Buy Pressure
+
+HHI
+
+Smart Money
+
+...)
+
+Ese modelo probablemente termine siendo el nuevo corazón del bot.
+
+10. Lo que falta
+
+Esto para mí es lo más importante.
+
+Agregar una sección llamada:
+
+Coste de oportunidad
+
+Ejemplo.
+
+Supongamos:
+
+Esperar al 70%
+
+↓
+
+solo graduan 95%
+
+Perfecto.
+
+Pero...
+
+¿cuánto ROI dejaste escapar esperando?
+
+Tal vez:
+
+Entrando al 40%
+
+↓
+
+ROI medio 120%
+
+Entrando al 70%
+
+↓
+
+ROI medio 18%
+
+Entonces:
+
+Sí.
+
+Ganas casi siempre.
+
+Pero ganas muy poco.
+
+Eso es una compensación (trade-off) que hay que cuantificar.
+
+Mi mejora más importante
+
+Yo cambiaría completamente el objetivo del estudio.
+
+En vez de preguntar:
+
+¿Cuál es el mejor porcentaje de Bonding Curve?
+
+Preguntaría:
+
+¿En qué punto de la Bonding Curve se maximiza el Expected Value (EV) ajustado por riesgo?
+
+Eso cambia todo.
+
+Porque el mejor porcentaje no necesariamente será el que tenga:
+
+mayor ROI,
+ni mayor probabilidad de graduación.
+
+Será el que optimice simultáneamente:
+
+Probabilidad de graduación.
+ROI esperado.
+Drawdown esperado.
+Tiempo hasta el evento.
+Capital inmovilizado.
+Coste de oportunidad por entrar más tarde.
+
+En otras palabras, el estudio no debería buscar el punto con mayor tasa de éxito, sino el punto donde el rendimiento esperado por unidad de riesgo sea máximo. Ese resultado tendría mucho más valor para decidir si vale la pena crear una nueva categoría de alertas basada en la progresión de la Bonding Curve.

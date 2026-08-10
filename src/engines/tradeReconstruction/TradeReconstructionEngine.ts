@@ -9,7 +9,7 @@ import Trade from '../../models/Trade';
 import Token from '../../models/Token';
 import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
 import { MetricsCollector } from '../../shared/metrics';
-import { MarketRegimeManager } from '../alpha/MarketRegimeManager';
+
 import { QueueManager } from '../../queue/QueueManager';
 
 
@@ -44,15 +44,6 @@ export class TradeReconstructionEngine {
 
     if (tokenDocStatus === 'candidate' || tokenDocStatus === 'promising') {
       let isDeepFetchAllowed = true;
-      try {
-        const regimeParams = await MarketRegimeManager.getActiveParameters();
-        if (regimeParams.deepFetchDisabled && confidence < 0.6) {
-          isDeepFetchAllowed = false;
-          logger.info(`[TRADE_RECON_ENGINE] Deep fetch blocked by Market Regime Policy for ${mint} (Conf: ${confidence.toFixed(2)})`);
-        }
-      } catch (err: any) {
-        logger.error(`[TRADE_RECON_ENGINE] Error loading regime parameters:`, err.message);
-      }
 
       if (isDeepFetchAllowed && lastVolume > 15 && confidence > 0.4) {
         limit = 30; // Selective deep fetch for highly promising candidates

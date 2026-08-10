@@ -45,6 +45,7 @@ export class EventNormalizer {
             side: txType === 'buy' ? 'buy' : 'sell',
             amountSol: Number(raw.solAmount),
             amountToken: Number(raw.tokenAmount),
+            marketCapSol: raw.marketCapSol ? Number(raw.marketCapSol) : undefined,
             timestamp: new Date(),
             txSignature: raw.signature ? String(raw.signature) : undefined,
             source,

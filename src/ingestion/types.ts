@@ -17,6 +17,7 @@ export interface NormalizedTrade {
   side: 'buy' | 'sell';
   amountSol: number;
   amountToken: number;
+  marketCapSol?: number;
   timestamp: Date;
   txSignature?: string;
   source: 'pumpportal' | 'pumpdev' | 'meteora' | 'raydium' | 'orca';

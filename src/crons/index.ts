@@ -13,10 +13,10 @@ process.on('uncaughtException', (error: Error) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { roiTrackerCron } from '../workers/RoiTrackerCron';
-import { marketRegimeCron } from '../workers/MarketRegimeCron';
 import { observabilityCron } from '../workers/ObservabilityCron';
 import { analyticsCron } from '../workers/AnalyticsCron';
 import { dailyWinnersCron } from '../workers/DailyWinnersCron';
+import { bondingCurveTrackerCron } from '../workers/BondingCurveTrackerCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -28,8 +28,6 @@ async function startCrons() {
   // Start ROI tracking cron (every 15 min)
   roiTrackerCron.start();
 
-  // Start Market Regime tracking cron (every 2 min)
-  marketRegimeCron.start();
 
   // Start Quant Analytics cron (daily at midnight)
   analyticsCron.start();
@@ -39,6 +37,10 @@ async function startCrons() {
 
   // Start Observability Dashboard cron (DISABLED — noop)
   observabilityCron.start();
+
+  // Start Bonding Curve Tracker cron — captures curveProgress from Solana Tracker API
+  // Requires SOLANA_TRACKER_API_KEY in .env. Silently disables if not set.
+  bondingCurveTrackerCron.start();
 
   logger.info('Pulse CRONS initialized. All report & tracking crons active.');
 

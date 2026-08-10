@@ -65,8 +65,15 @@ export const config = {
   pumpPortalApiKey: process.env.PUMPPORTAL_API_KEY || '',
   pumpPortalWsUrl: process.env.PUMPPORTAL_WS_URL || 'wss://pumpportal.fun/api/data',
   pumpDevApiKey: process.env.PUMPDEV_API_KEY || '',
+  
+  // FomoScan API
+  fomoScanApiKey: process.env.FOMOSCAN_API_KEY || '',
   // PumpDev Socket.IO v4 WebSocket — free, no API key required
   pumpDevWsUrl: process.env.PUMPDEV_WS_URL || 'wss://frontend-api.pump.fun/socket.io/?EIO=4&transport=websocket',
+
+  // Solana Tracker Data API — Pump.fun bonding curve + risk scores
+  // Free tier: 2,500 req/month. Get key at https://www.solanatracker.io/account/data-api
+  solanaTrackerApiKey: process.env.SOLANA_TRACKER_API_KEY || '',
 
   // System Settings
   logLevel: process.env.PULSE_LOG_LEVEL || 'info',

@@ -1,0 +1,139 @@
+══════════════════════════════════════════════════════════════════════
+  AUDITORÍA COMPLETA — Backtest Bonding Curve V2
+  Fecha: 2026-08-05
+══════════════════════════════════════════════════════════════════════
+
+🔍 SE AUDITARON 10 TOKENS PASO A PASO (5 graduated + 5 non-graduated)
+   Metodología: Para cada token, se imprimió cada snapshot de metrics[],
+   el MC de entrada por threshold, el MC pico posterior, ROI y drawdown.
+
+══════════════════════════════════════════════════════════════════════
+  HALLAZGO #1: Los valores de MC en metrics[] NO son USD
+══════════════════════════════════════════════════════════════════════
+
+Ejemplo: Token "PTARDIO" (EPjFWdd5Aufq...) — graduado de Pump.fun
+
+  Top-level MC reportado: $640,289,638,554  (¡$640 BILLONES!)
+  Liquidez:               $10,197
+
+Esto NO es posible para un token de Pump.fun. El MC máximo en la bonding
+curve es ~$75,000. Los números en metrics[].marketcap representan:
+
+  → Market cap POST-GRADUACIÓN en Raydium, en unidades raw (no USD)
+
+Los snapshots para PTARDIO muestran MCs que van desde $78 hasta $640B —
+claramente no son valores de bonding curve sino de Raydium post-migración.
+
+══════════════════════════════════════════════════════════════════════
+  HALLAZGO #2: El 80% de los tokens tiene 1 solo snapshot
+══════════════════════════════════════════════════════════════════════
+
+De los 10 tokens auditados:
+  - 8 tokens = 1 snapshot
+  - 1 token  = 2 snapshots
+  - 1 token  = 53 snapshots (PTARDIO — extreme outlier)
+
+Con 1 solo snapshot:
+  entryMC == peakMC  →  ROI = 0%
+  minMC  == entryMC  →  DD   = 0%
+
+Esto explica por qué el V2 mostraba:
+  - Mediana ROI = 0.0% en TODOS los thresholds
+  - Mediana DD  = 0.0% en TODOS los thresholds
+  - 99.88% de tokens entre 0% y +50% ROI
+
+NO es que los tokens no se muevan. Es que no tenemos datos de sus movimientos.
+
+══════════════════════════════════════════════════════════════════════
+  HALLAZGO #3: La liquidez NUNCA cambia ($9,000 fijo)
+══════════════════════════════════════════════════════════════════════
+
+Cada snapshot de metrics[] muestra liq=$9,000. Esto es el valor inicial
+de la bonding curve de Pump.fun (~$9K), no la liquidez real de Raydium.
+El campo metrics[].liquidity no se actualiza — es un valor constante.
+
+══════════════════════════════════════════════════════════════════════
+  HALLAZGO #4: El "HHI" solo existe en tokens con riskBreakdown
+══════════════════════════════════════════════════════════════════════
+
+De 10 tokens auditados:
+  - 2 tienen HHI (PTARDIO: 0.98, WU: 0.11)
+  - 8 tienen HHI=?
+
+El HHI solo se calcula durante el análisis de riesgo (riskAnalysisWorker),
+no está disponible para todos los tokens en el momento de la entrada.
+
+══════════════════════════════════════════════════════════════════════
+  HALLAZGO #5: El único token con ROI > 0 es un outlier masivo
+══════════════════════════════════════════════════════════════════════
+
+Token "WCB" (CeVKtv6XTESx...):
+  40%: MC=$42,075 → pico=$103,408,163,265 | ROI=245,770,935%
+
+Este token pasó de $42K a $103B en Raydium. Es el outlier que inflaba
+los promedios en el V1 (2,457,709x). Con el filtro de MC < $200K del V2,
+este token se habría excluido... pero el problema es que el MC=$42K
+estaba DENTRO del rango aceptable mientras que el MC pico estaba fuera.
+
+══════════════════════════════════════════════════════════════════════
+  CONCLUSIÓN DEFINITIVA
+══════════════════════════════════════════════════════════════════════
+
+El backtest de Bonding Curve NO es viable con los datos actuales de MongoDB.
+
+Razones:
+
+1. ❌ metrics[].marketcap NO es el MC de bonding curve.
+   Es el MC de Raydium post-graduación, en unidades que no son USD.
+   La fórmula bondingProgress = MC / 75000 no tiene sentido con estos datos.
+
+2. ❌ Granularidad insuficiente (1 snapshot por token en el 80% de casos).
+   No se puede calcular ROI real ni drawdown con un solo punto de datos.
+
+3. ❌ La liquidez en metrics[] es un valor constante ($9K inicial de Pump.fun).
+   No refleja la liquidez real del pool en ningún momento.
+
+4. ❌ El marketcap de nivel superior (top-level) viene de DEX externos (Raydium),
+   no de la bonding curve de Pump.fun. Un token con status:'graduated' puede
+   tener MC=$640B porque ya está listado en Raydium hace meses.
+
+══════════════════════════════════════════════════════════════════════
+  QUÉ SE NECESITA PARA UN BACKTEST REAL
+══════════════════════════════════════════════════════════════════════
+
+Opción A — Datos históricos externos:
+  - Solana Tracker API (plan Advanced/Pro): consultar curveProgress histórico
+  - Helius Archive RPC: leer el estado on-chain de la bonding curve en bloques pasados
+  - Bitquery GraphQL: datos indexados de bonding curve events
+
+Opción B — Acumular datos propios hacia adelante:
+  - El BondingCurveTrackerCron (ya diseñado) capturará curveProgress cada 15 min
+  - En 2-4 semanas habrá suficientes snapshots granulares para un backtest real
+  - Limitación: solo sirve para tokens NUEVOS, no para datos históricos
+
+Opción C — Reconstruir desde trades on-chain (muy costoso):
+  - Leer TODOS los trades de cada token desde el RPC
+  - Reconstruir la curva de bonding a partir de buys/sells acumulados
+  - Costo computacional extremadamente alto para 15K+ tokens
+
+══════════════════════════════════════════════════════════════════════
+  VEREDICTO
+══════════════════════════════════════════════════════════════════════
+
+El backtest V1 y V2 NO midieron lo que pretendían medir.
+
+Los datos disponibles en MongoDB (metrics[], marketcap, liquidity) describen
+el estado POST-GRADUACIÓN de los tokens en Raydium, no la progresión de la
+bonding curve de Pump.fun.
+
+Afirmar que "la estrategia de Bonding Curve no funciona" basándose en estos
+datos sería una conclusión inválida — el problema no está en la estrategia
+sino en los datos.
+
+Para un backtest válido se requiere:
+  1. Datos de curveProgress (%) reales de Pump.fun (no MC de Raydium)
+  2. Múltiples snapshots por token (>10) durante la fase de bonding curve
+  3. Valores en USD consistentes o porcentajes de llenado de curva
+
+El BondingCurveTrackerCron proporcionará estos datos para tokens FUTUROS,
+pero para un backtest histórico se necesita una fuente externa.

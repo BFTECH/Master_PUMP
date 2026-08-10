@@ -14,16 +14,8 @@ process.on('uncaughtException', (error: Error) => {
 });
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { closeTokenAnalysisWorkers } from './workers/tokenAnalysisWorker';
-import { closeSmartMoneyWorker } from './workers/smartMoneyWorker';
-import { closeRiskAnalysisWorker } from './workers/riskAnalysisWorker';
-import { closeAlphaScoreWorker } from './workers/alphaScoreWorker';
-import { closeMomentumWorker } from './workers/momentumWorker';
 import { closeAlertWorker } from './workers/alertWorker';
 import { closeWalletProfileUpdateWorker } from './workers/walletProfileUpdateWorker';
-// Crons moved to src/crons/index.ts (pulse-crons process) to survive OOM in workers
-import Token from '../models/Token';
-import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
 
 async function startWorkers() {
@@ -43,30 +35,8 @@ async function startWorkers() {
   // P4: Start Smart Wallet auto-profiler cron (kept in workers — lightweight)
   AutoProfiler.start();
 
-  // Clean up stale tokens (zombies left by OOM crashes) before rescheduling
-  try {
-    await PollingScheduler.cleanupStaleTokens();
-    PollingScheduler.startPeriodicSweep();
-  } catch (err: any) {
-    logger.error('[WORKERS_STARTUP] Error during stale token cleanup:', err.message);
-  }
-
-  // Load recent active tokens and reschedule their reanalysis timers to survive process restarts
-  try {
-    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    const activeTokens = await Token.find({
-      status: { $in: ['candidate', 'promising', 'high_conviction_candidate'] },
-      firstSeenAt: { $gte: twoHoursAgo }
-    });
-    if (activeTokens.length > 0) {
-      logger.info(`[WORKERS_STARTUP] Rescheduling reanalysis for ${activeTokens.length} active tokens found in DB.`);
-      for (const t of activeTokens) {
-        PollingScheduler.scheduleReanalysis(t.mint, t.alphaScore, t.status);
-      }
-    }
-  } catch (err: any) {
-    logger.error('[WORKERS_STARTUP] Error rescheduling active tokens on startup:', err.message);
-  }
+  // Legacy token reanalysis polling and stale token cleanup has been removed
+  // in favor of the new Event-Driven Convergence Detector.
 
   logger.info('Pulse Workers initialized. Ready to process queues.');
 
@@ -79,11 +49,6 @@ async function startWorkers() {
     }, 15000);
 
     try {
-      await closeTokenAnalysisWorkers();
-      await closeSmartMoneyWorker();
-      await closeRiskAnalysisWorker();
-      await closeAlphaScoreWorker();
-      await closeMomentumWorker();
       await closeAlertWorker();
       await closeWalletProfileUpdateWorker();
       logger.info('All worker connections closed successfully.');
@@ -93,7 +58,6 @@ async function startWorkers() {
 
     MetricsCollector.stopReporting();
     AutoProfiler.stop();
-    PollingScheduler.cancelAll();
     await QueueManager.closeAll();
     clearTimeout(forceExitTimeout);
     process.exit(0);

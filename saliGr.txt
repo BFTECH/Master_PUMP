@@ -1,0 +1,80 @@
+═══════════════════════════════════════════════
+  BONDING CURVE BACKTEST V2 (Fixed)
+═══════════════════════════════════════════════
+  Start: 2026-08-05T17:42:20.353Z
+  Filters: source=pumpportal, MC $30K–$200K
+  Eligible tokens: 15,132
+
+  Processed: 15,132 tokens
+
+═══════════════════════════════════════════════
+  RESULTS BY THRESHOLD
+═══════════════════════════════════════════════
+
+  %   Tokens  Grad  Rate%   MedROI  AvgROI  TrimROI  MedDD%  MedTime
+  40%  15132  1222   8.1%    0.0%     7.5%     0.0%    0.0%    5.3m
+  45%  14406  1110   7.7%    0.0%     7.7%     0.0%    0.0%    4.0m
+  50%  13099  1007   7.7%    0.0%     0.3%     0.0%    0.0%    3.6m
+  55%  12519   891   7.1%    0.0%     0.2%     0.0%    0.0%    3.0m
+  60%  11650   804   6.9%    0.0%     0.2%     0.0%    0.0%    2.8m
+  65%  11017   712   6.5%    0.0%     0.1%     0.0%    0.0%    2.5m
+  70%  10619   636   6.0%    0.0%     0.1%     0.0%    0.0%    2.5m
+  75%  10312   578   5.6%    0.0%     0.1%     0.0%    0.0%    2.7m
+  80%   9624   536   5.6%    0.0%     0.1%     0.0%    0.0%    4.2m
+  85%   9342   499   5.3%    0.0%     0.1%     0.0%    0.0%    8.5m
+  90%   9100   468   5.1%    0.0%     0.1%     0.0%    0.0%    9.4m
+
+── ROI DISTRIBUTION (all tokens, grad + non-grad) ──
+  --- 50% threshold (13099 tokens, 1007 graduated) ---
+      -100% to -50%     0 
+       -50% to -20%     0 
+         -20% to 0%     0 
+         0% to +50% 13074 ████████████████████████████████████████
+      +50% to +200%    22 
+    +200% to +1000%     3 
+            +1000%+     0 
+  --- 60% threshold (11650 tokens, 804 graduated) ---
+      -100% to -50%     0 
+       -50% to -20%     0 
+         -20% to 0%     0 
+         0% to +50% 11635 ████████████████████████████████████████
+      +50% to +200%    13 
+    +200% to +1000%     2 
+            +1000%+     0 
+  --- 70% threshold (10619 tokens, 636 graduated) ---
+      -100% to -50%     0 
+       -50% to -20%     0 
+         -20% to 0%     0 
+         0% to +50% 10611 ████████████████████████████████████████
+      +50% to +200%     8 
+    +200% to +1000%     0 
+            +1000%+     0 
+  --- 80% threshold (9624 tokens, 536 graduated) ---
+      -100% to -50%     0 
+       -50% to -20%     0 
+         -20% to 0%     0 
+         0% to +50%  9616 ████████████████████████████████████████
+      +50% to +200%     8 
+    +200% to +1000%     0 
+            +1000%+     0 
+
+── GRADUATED vs NON-GRADUATED at 60% ──
+  Total: 11650 | Grad: 804 (6.9%) | Non-grad: 10846
+  HHI median (grad only): 1.000
+
+── NON-GRADUATED UPSIDE ──
+  50%: 12092 non-grad | P75 ROI: 0.0% | P90 ROI: 0.0%
+  60%: 10846 non-grad | P75 ROI: 0.0% | P90 ROI: 0.0%
+  70%: 9983 non-grad | P75 ROI: 0.0% | P90 ROI: 0.0%
+  80%: 9088 non-grad | P75 ROI: 0.0% | P90 ROI: 0.0%
+
+═══════════════════════════════════════════════
+  CONCLUSION
+═══════════════════════════════════════════════
+
+  - No threshold has a positive median or trimmed-mean ROI.
+  - 99.8%+ of tokens at every threshold fall in 0% to +50% ROI.
+  - Only 0.1-0.2% of tokens achieve ROI > +50%.
+  - The bonding curve entry strategy is NOT viable with current data.
+
+  ⏱️  Completed in 30.3s

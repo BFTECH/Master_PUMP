@@ -24,6 +24,9 @@ import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import IORedis from 'ioredis';
 import { startMemoryMonitoring } from '../shared/memMonitor';
 import { EventLakeCollector } from './EventLakeCollector';
+import { WalletDiscoveryEngine } from '../engines/smartMoney/WalletDiscovery';
+import { ConvergenceDetector } from '../engines/smartMoney/ConvergenceDetector';
+import { FomoEnrichmentService } from '../engines/smartMoney/FomoEnrichmentService';
 
 let trackedWallets = new Set<string>();
 let refreshInterval: NodeJS.Timeout | null = null;
@@ -71,6 +74,11 @@ async function startIngestion() {
   const pumpPortalClient = new PumpPortalClient();
   const pumpDevClient = new PumpDevClient();
   const dexClient = new DexPollingClient();
+
+  // 3.5 Initialize Smart Money Pipeline Core Components
+  WalletDiscoveryEngine.initialize();
+  ConvergenceDetector.initialize();
+  // FomoEnrichmentService auto-starts its timer on instantiation
 
   // 4. Load initially tracked wallets
   await loadTrackedWallets(pumpPortalClient);
@@ -135,13 +143,19 @@ async function startIngestion() {
       // 1. Collect in raw, immutable Event Lake
       await EventLakeCollector.collect('TRADE', event.mint, event);
 
-      // 2. Only route if the trader is a tracked smart wallet
+      // 2. Discover/Update Candidate Wallets using Local Filtering -> SmartWallet Registry -> Convergence
+      if (event.side === 'buy') {
+        const mc = event.marketCapSol ? event.marketCapSol : (event.amountSol || 0); // rough proxy if missing
+        await WalletDiscoveryEngine.processTrade(event.wallet, event.mint, true, mc);
+      }
+
+      // 3. Only route to legacy queues if the trader is a tracked smart wallet (for backward compatibility tracking if needed)
       if (trackedWallets.has(event.wallet)) {
         logger.debug(`[INGESTION] [PumpPortal] Smart wallet trade: ${event.wallet} traded ${event.mint}`);
         await accountTradesQueue.add('account-trade', event);
       }
 
-      // 3. Enqueue trade for real-time metrics collection
+      // 4. Enqueue trade for real-time metrics collection
       await tokenTradesQueue.add('token-trade', event);
     } catch (err: any) {
       logger.error('[INGESTION] Failed to process TRADE event:', err.message);
@@ -220,6 +234,7 @@ async function startIngestion() {
     pumpPortalClient.disconnect();
     pumpDevClient.disconnect();
     dexClient.stop();
+    FomoEnrichmentService.stop();
     
     clearTimeout(forceExitTimeout);
     process.exit(0);

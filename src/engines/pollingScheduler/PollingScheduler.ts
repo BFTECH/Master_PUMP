@@ -4,7 +4,7 @@ import {
   POLLING_INTERVAL_MEDIUM, 
   POLLING_INTERVAL_LOW 
 } from '../../shared/config';
-import { riskAnalysisQueue } from '../../queue/queues';
+
 import Token from '../../models/Token';
 
 const MAX_ACTIVE_TIMERS = 500;
@@ -97,13 +97,8 @@ class PollingSchedulerService {
           return;
         }
 
-        logger.debug(`[POLLING_SCHEDULER] Triggering scheduled reanalysis for token: ${mint}`);
-        const job = await riskAnalysisQueue.add('risk-analysis', { mint }, { jobId: `risk-analysis__${mint}`, removeOnComplete: true, removeOnFail: true });
-        if (!job) {
-          const { MetricsCollector } = await import('../../shared/metrics');
-          await MetricsCollector.incrementRpcAvoidedDedup();
-          logger.debug(`[POLLING_SCHEDULER] Job risk-analysis:${mint} already active/queued. Skipped duplicate.`);
-        }
+        // (FASE 1) Disabled risk-analysis enqueuing.
+        logger.debug(`[POLLING_SCHEDULER] Triggering scheduled reanalysis for token: ${mint} (Temporarily no-op Phase 1)`);
       } catch (err: any) {
         logger.error(`[POLLING_SCHEDULER] Error during scheduled reanalysis for ${mint}:`, err.message);
       }

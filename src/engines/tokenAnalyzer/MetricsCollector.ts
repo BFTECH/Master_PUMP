@@ -202,16 +202,6 @@ export class MetricsCollector {
       const confidence = token.confidenceScore || 0;
       
       let isSpike = (volumeSol60s > 10 || buyVelocity > 15) && confidence >= 0.3;
-      try {
-        const { MarketRegimeManager } = await import('../alpha/MarketRegimeManager');
-        const regimeParams = await MarketRegimeManager.getActiveParameters();
-        if (regimeParams.eventBumpIgnored && confidence < 0.6) {
-          isSpike = false;
-          logger.info(`[METRICS_COLLECTOR] Event-driven bump ignored by Market Regime Policy for ${mint} (Conf: ${confidence.toFixed(2)})`);
-        }
-      } catch (err: any) {
-        logger.error(`[METRICS_COLLECTOR] Error loading regime parameters:`, err.message);
-      }
 
       let shouldEnqueue = false;
       if (isSpike) {

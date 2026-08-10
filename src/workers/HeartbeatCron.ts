@@ -6,7 +6,7 @@ import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { QueueManager } from '../queue/QueueManager';
-import { MarketRegimeManager } from '../engines/alpha/MarketRegimeManager';
+
 import { HealthMonitor } from '../shared/HealthMonitor';
 import { MetricsCollector } from '../shared/metrics';
 
@@ -134,7 +134,6 @@ export class HeartbeatCron {
         tokensAnalyzedResult,
         alertsGeneratedResult,
         snapshotResult,
-        regimeResult,
         rpcHealthResult,
       ] = await Promise.allSettled([
         withTimeout(
@@ -153,11 +152,6 @@ export class HeartbeatCron {
           'get metrics snapshot'
         ),
         withTimeout(
-          MarketRegimeManager.getActiveParameters(),
-          this.TIMEOUT_MS,
-          'get active regime parameters'
-        ),
-        withTimeout(
           HealthMonitor.loadFromRedis(),
           this.TIMEOUT_MS,
           'load RPC health status'
@@ -167,37 +161,16 @@ export class HeartbeatCron {
       const tokensAnalyzed15m = tokensAnalyzedResult.status === 'fulfilled' ? tokensAnalyzedResult.value : 'N/D';
       const alertsGenerated15m = alertsGeneratedResult.status === 'fulfilled' ? alertsGeneratedResult.value : 'N/D';
       const snapshot = snapshotResult.status === 'fulfilled' ? snapshotResult.value : null;
-      const regimeParams = regimeResult.status === 'fulfilled' ? regimeResult.value : null;
-
       let queueLag = 'N/D';
       if (snapshot && typeof snapshot.avgPipelineLatencyMs === 'number') {
         queueLag = `${(snapshot.avgPipelineLatencyMs / 1000).toFixed(1)} sec`;
       }
 
-      const regime = regimeParams?.regime || 'CHOP';
+      const regime = 'NORMAL';
       const isDegraded = rpcHealthResult.status === 'fulfilled' ? HealthMonitor.isDegradedMode() : false;
       const rpcStatus = isDegraded ? 'DEGRADED' : 'HEALTHY';
 
-      // 6. Format explanation based on regime
-      let explanation = '';
-      switch (regime) {
-        case 'MANIPULATION_CHOP':
-          explanation = 'El mercado está en régimen <b>MANIPULATION_CHOP</b> (Manipulación + Rango Lateral). El bot no debe enviar alertas de baja calidad. Los umbrales están correctamente calibrados para evitar falsos positivos en este régimen.';
-          break;
-        case 'MANIPULATION':
-          explanation = 'El mercado está en régimen <b>MANIPULATION</b> (Manipulación extrema/PvP). Los filtros y controles de seguridad están al máximo nivel para proteger el capital contra falsos breakouts y spikes coordinados.';
-          break;
-        case 'CHOP':
-          explanation = 'El mercado está en régimen <b>CHOP</b> (Mercado lateral sin tendencia clara). Los umbrales de alerta y el decaimiento están ajustados para evitar operar en rangos ruidosos sin volumen orgánico.';
-          break;
-        case 'BULL':
-          explanation = 'El mercado está en régimen <b>BULL</b> (Tendencia alcista saludable). El bot está monitoreando activamente pero no se han detectado tokens que cumplan con la puntuación mínima de Alpha Score requerida.';
-          break;
-        case 'NORMAL':
-        default:
-          explanation = 'El mercado está en régimen <b>NORMAL</b>. No se han detectado tokens con el volumen, velocidad y distribución de holders necesarios para calificar como alerta segura.';
-          break;
-      }
+      const explanation = 'El mercado está en régimen <b>NORMAL</b>. Esperando detección de Smart Money...';
 
       // 7. Dynamic severity levels based on silence duration
       const silenceMin = Math.floor(silenceDuration / 60000);

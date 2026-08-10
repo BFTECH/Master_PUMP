@@ -6,7 +6,6 @@ import {
   MAX_CONCURRENT_HEAVY_ANALYSIS,
 } from '../shared/config';
 import { QueueManager } from '../queue/QueueManager';
-import { RiskEngine } from '../engines/risk/RiskEngine';
 import Token from '../models/Token';
 import { SupplyResolver } from '../providers/SupplyResolver';
 
@@ -201,12 +200,9 @@ class HybridRequestManagerService {
     await this.semaphore.acquire();
     logger.debug(`[HYBRID_REQ_MANAGER] Semaphore acquired for ${mint}. Running RiskEngine.`);
 
-    try {
-      // 4. RiskEngine internally runs TradeReconstructionEngine and enqueues AlphaScoring
-      const riskEngine = new RiskEngine();
-      await riskEngine.analyzeToken(mint);
-    } catch (err: any) {
-      logger.error(`[HYBRID_REQ_MANAGER] Heavy analysis failed for ${mint}:`, err.message);
+      // 4. (FASE 1) RiskEngine and AlphaScoring are disabled.
+      // Will be replaced by Smart Money Convergence in FASE 2-5.
+      logger.debug(`[HYBRID_REQ_MANAGER] Heavy analysis disabled (Phase 1). Token ${mint} is canonical and saved.`);
     } finally {
       this.semaphore.release();
       logger.debug(`[HYBRID_REQ_MANAGER] Semaphore released for ${mint}.`);

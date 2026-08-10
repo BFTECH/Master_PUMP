@@ -90,17 +90,42 @@ export class AlertFormatter {
       }
 
       let header = '🚨 <b>SEÑAL DE ALPHA DETECTADA</b>';
-      if (alert.alertType === 'high_conviction') header = '🚀 <b>ALPHA DE ALTA CONVICCIÓN DETECTADO</b>';
-      else if (alert.alertType === 'early_alpha') header = '🟢 <b>SEÑAL TEMPRANA DETECTADA</b>';
-      else if (alert.alertType === 'safe_early') header = '🛡️ <b>[SOBREVIVIENTE] CRECIMIENTO ORGÁNICO DETECTADO</b>';
-      else if (alert.alertType === 'radar') header = '👁️ <b>TOKEN RADAR DETECTADO</b>';
-      else if (alert.alertType === 'momentum_surge') header = '🔥 <b>PUMP DE MOMENTUM DETECTADO</b>';
-      else if (alert.alertType === 'smart_money_entry') header = '🧠 <b>COMPRA COORDINADA DE SMART MONEY</b>';
+      if (alert.alertType === 'smart_money_entry') header = '🧠 <b>FOMO SMART MONEY DETECTADO</b>';
       else if (alert.alertType === 'migration') header = '📈 <b>MIGRACIÓN COMPLETADA A RAYDIUM</b>';
-      else if (alert.alertType === 'risk_warning') header = '⚠️ <b>ADVERTENCIA DE RIESGO DE RUG / DUMP</b>';
-      else if (alert.alertType === 'organic_momentum') header = '🌱 <b>MOMENTUM ORGÁNICO DETECTADO</b>';
 
-      // Generate HTML Message
+      // ─── NEW PAYLOAD FORMATTING (Direct to Production) ───
+      if (alert.alertType === 'smart_money_entry') {
+        // Extract stats passed from SignalEngine
+        const rawAlert = alert as any;
+        const cTime = rawAlert.convergenceTimeSec || alert.scoreSnapshot?.convergenceTimeSec || 'N/D';
+        const elite = rawAlert.eliteWalletCount || alert.scoreSnapshot?.eliteWalletCount || 0;
+        const trusted = rawAlert.trustedWalletCount || alert.scoreSnapshot?.trustedWalletCount || 0;
+        const totalSmart = rawAlert.smartWalletCount || alert.scoreSnapshot?.smartMoneyCount || 0;
+
+        return `
+${header}
+
+<b>Token:</b> <a href="https://dexscreener.com/solana/${token.mint}">$${token.symbol.toUpperCase()} (${token.name})</a>
+🔴 <b>Contrato:</b> <a href="https://pump.fun/${token.mint}"><code>${token.mint}</code></a>
+
+<b>Edad:</b> ${ageStr}
+<b>Precio:</b> <code>${priceStr}</code>
+<b>MCAP:</b> ${mcapStr}
+
+<b>Actividad de Smart Money (Convergencia en ${cTime}s):</b>
+👑 ${elite} Elite Wallets
+✅ ${trusted} Trusted Wallets
+🧠 <b>${totalSmart} Total Smart Wallets</b>
+
+<b>Validación On-Chain:</b>
+${rawAlert.validationStatus === 'PASSED' ? '✅ PASSED' : '⚠️ UNKNOWN'} (Riesgo: ${rawAlert.deployerRisk || 'LOW'})
+
+<b>Estado:</b>
+<u><b>${statusLabel}</b></u>
+`.trim();
+      }
+
+      // ─── LEGACY FORMATTING (For other generic alerts if they still trigger) ───
       const message = `
 ${header}
 
@@ -112,18 +137,8 @@ ${header}
 <b>MCAP:</b> ${mcapStr}
 <b>Liquidez:</b> ${liqStr}
 
-<b>Puntuación Alpha:</b> <b>${alert.scoreSnapshot.alphaScore}/100</b>
-<b>Momentum:</b> ${alert.scoreSnapshot.momentumScore !== undefined ? alert.scoreSnapshot.momentumScore : 'N/D'}/100
-<b>Perfil de Riesgo:</b> <b>${riskLabel}</b> (Prob. de Rug: ${alert.scoreSnapshot.riskScore}%)
-
 <b>Actividad de Smart Money:</b>
-🧠 ${alert.scoreSnapshot.smartMoneyCount} wallets rentables entraron
-
-<b>Velocidad de Compra:</b>
-🔥 +${alert.scoreSnapshot.buyVelocity} compras / 60s
-
-<b>Distribución de Holders:</b>
-👥 ${token.holders} holders únicos (${holderStatus})
+🧠 ${alert.scoreSnapshot?.smartMoneyCount || 0} wallets rentables entraron
 
 <b>Estado:</b>
 <u><b>${statusLabel}</b></u>

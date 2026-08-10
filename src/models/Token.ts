@@ -123,6 +123,19 @@ export interface IToken extends Document {
   devTrustScore?: number;
   clusterTrustScore?: number;
 
+  // ── Bonding Curve Snapshots (from Solana Tracker API) ─────────────────────
+  /** Time-series of bonding curve progress captured periodically. Enables backtesting. */
+  bondingCurveSnapshots?: Array<{
+    timestamp: Date;
+    curveProgress: number;   // 0-100 percentage
+    marketCap: number;
+    liquidity: number;
+    holders: number;
+    graduated: boolean;
+  }>;
+  /** Last time bonding curve snapshots were fetched */
+  lastCurveSnapshotAt?: Date;
+
   // ── Latency tracking & Canonical tagging
   firstSeenPumpPortal?: Date;
   firstSeenPumpDev?: Date;
@@ -216,6 +229,17 @@ const TokenSchema = new Schema<IToken>({
   devBehaviorScore: { type: Number, default: 0 },
   devTrustScore: { type: Number, default: 0 },
   clusterTrustScore: { type: Number, default: 0 },
+
+  // ── Bonding Curve Snapshots ────────────────────────────────────────────────
+  bondingCurveSnapshots: [{
+    timestamp: { type: Date, default: Date.now },
+    curveProgress: { type: Number },
+    marketCap: { type: Number },
+    liquidity: { type: Number },
+    holders: { type: Number },
+    graduated: { type: Boolean },
+  }],
+  lastCurveSnapshotAt: { type: Date },
 
   // Latency tracking & Canonical tagging
   firstSeenPumpPortal: { type: Date },
