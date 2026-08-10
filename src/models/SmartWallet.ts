@@ -58,8 +58,7 @@ const SmartWalletSchema: Schema = new Schema({
   fomoClassification: {
     type: String,
     enum: ['FOMO_SMART_MONEY', 'HIDDEN_SMART_MONEY', 'FOMO_POPULAR', 'UNKNOWN'],
-    default: 'UNKNOWN',
-    index: true
+    default: 'UNKNOWN'
   },
   fomoHandle: { type: String, index: true },
   fomoDisplayName: { type: String },
@@ -70,7 +69,7 @@ const SmartWalletSchema: Schema = new Schema({
 
   firstSeenAt: { type: Date, default: Date.now },
   lastActiveAt: { type: Date, default: Date.now, index: true },
-  lastFomoCheckAt: { type: Date, index: true },
+  lastFomoCheckAt: { type: Date },
   lastEvaluatedAt: { type: Date, index: true }
 }, {
   timestamps: true,
