@@ -3,6 +3,20 @@ import mongoose, { Schema, Document, Model } from 'mongoose';
 export type SmartWalletReputation = 'UNKNOWN' | 'OBSERVED' | 'WATCH' | 'TRUSTED' | 'ELITE' | 'BLACKLISTED';
 export type FomoClassification = 'FOMO_SMART_MONEY' | 'HIDDEN_SMART_MONEY' | 'FOMO_POPULAR' | 'UNKNOWN';
 
+export interface WalletDiscoveryMetadata {
+  discoverySource: 'FOMO' | 'ONCHAIN' | 'BOTH';
+  fomoHandle?: string;
+  fomoIdentityResolved?: boolean;
+  fomoResolvedAt?: Date;
+  firstDiscoveredAt: Date;
+  firstDiscoveredBy: 'FOMO' | 'ONCHAIN';
+  discoveryEvents?: Array<{
+    source: 'FOMO' | 'ONCHAIN';
+    timestamp: Date;
+    handle?: string;
+  }>;
+}
+
 export interface ISmartWallet extends Document {
   address: string;
   chain: 'solana' | 'evm';
@@ -45,6 +59,9 @@ export interface ISmartWallet extends Document {
   fomoFollowing?: number;
   fomoAvatar?: string;
   fomoAsOf?: Date;
+  
+  // New Strict Attribution
+  discoveryMetadata?: WalletDiscoveryMetadata;
   
   // Internal tracking
   firstSeenAt: Date;
@@ -102,6 +119,20 @@ const SmartWalletSchema: Schema = new Schema({
   fomoFollowing: { type: Number },
   fomoAvatar: { type: String },
   fomoAsOf: { type: Date },
+
+  discoveryMetadata: {
+    discoverySource: { type: String, enum: ['FOMO', 'ONCHAIN', 'BOTH'], default: 'ONCHAIN' },
+    fomoHandle: { type: String },
+    fomoIdentityResolved: { type: Boolean, default: false },
+    fomoResolvedAt: { type: Date },
+    firstDiscoveredAt: { type: Date, default: Date.now },
+    firstDiscoveredBy: { type: String, enum: ['FOMO', 'ONCHAIN'], default: 'ONCHAIN' },
+    discoveryEvents: [{
+      source: { type: String, enum: ['FOMO', 'ONCHAIN'], required: true },
+      timestamp: { type: Date, default: Date.now },
+      handle: { type: String }
+    }]
+  },
 
   firstSeenAt: { type: Date, default: Date.now },
   lastActiveAt: { type: Date, default: Date.now, index: true },

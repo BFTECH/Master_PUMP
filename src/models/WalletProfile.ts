@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import { WalletDiscoveryMetadata } from './SmartWallet';
 
 export interface IWalletProfile extends Document {
   wallet: string;
@@ -27,6 +28,7 @@ export interface IWalletProfile extends Document {
     outcome: 'graduated' | 'dead' | 'rugged';
     timestamp: Date;
   }[];
+  discoveryMetadata?: WalletDiscoveryMetadata;
 }
 
 const WalletProfileSchema = new Schema<IWalletProfile>({
@@ -55,7 +57,20 @@ const WalletProfileSchema = new Schema<IWalletProfile>({
     roi24h: { type: Number, required: true },
     outcome: { type: String, enum: ['graduated', 'dead', 'rugged'], required: true },
     timestamp: { type: Date, default: Date.now }
-  }]
+  }],
+  discoveryMetadata: {
+    discoverySource: { type: String, enum: ['FOMO', 'ONCHAIN', 'BOTH'], default: 'ONCHAIN' },
+    fomoHandle: { type: String },
+    fomoIdentityResolved: { type: Boolean, default: false },
+    fomoResolvedAt: { type: Date },
+    firstDiscoveredAt: { type: Date, default: Date.now },
+    firstDiscoveredBy: { type: String, enum: ['FOMO', 'ONCHAIN'], default: 'ONCHAIN' },
+    discoveryEvents: [{
+      source: { type: String, enum: ['FOMO', 'ONCHAIN'], required: true },
+      timestamp: { type: Date, default: Date.now },
+      handle: { type: String }
+    }]
+  }
 });
 
 export default mongoose.model<IWalletProfile>('WalletProfile', WalletProfileSchema);

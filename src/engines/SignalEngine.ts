@@ -13,7 +13,7 @@ export class SignalEngineService {
     logger.info(`[SIGNAL_ENGINE] Processing validated snapshot for ${snapshot.mint}`);
 
     // Build wallet attribution with FOMO context if available
-    const walletAttribution = Array.from(snapshot.uniqueBuyers);
+    const walletAttribution = snapshot.smartMoneyAttribution;
 
     // Determine validation status — fail-closed
     const validationPassed = snapshot.validationResult && snapshot.validationResult.deployerRisk !== 'UNKNOWN';
@@ -59,7 +59,6 @@ export class SignalEngineService {
             validationStatus,
             deployerRisk: snapshot.validationResult?.deployerRisk || 'UNKNOWN',
             bundledSupply: snapshot.validationResult?.bundledSupply ?? null,
-            fomoIdentities: snapshot.fomoIdentities,
           }
         },
         {

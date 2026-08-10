@@ -24,7 +24,7 @@ import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import IORedis from 'ioredis';
 import { startMemoryMonitoring } from '../shared/memMonitor';
 import { EventLakeCollector } from './EventLakeCollector';
-import { WalletDiscoveryEngine } from '../engines/smartMoney/WalletDiscovery';
+import { OnChainDiscoverySource } from '../engines/discovery/OnChainDiscoverySource';
 import { ConvergenceDetector } from '../engines/smartMoney/ConvergenceDetector';
 import { FomoEnrichmentService } from '../engines/smartMoney/FomoEnrichmentService';
 
@@ -76,7 +76,7 @@ async function startIngestion() {
   const dexClient = new DexPollingClient();
 
   // 3.5 Initialize Smart Money Pipeline Core Components
-  WalletDiscoveryEngine.initialize();
+  OnChainDiscoverySource.start();
   ConvergenceDetector.initialize();
   // FomoEnrichmentService auto-starts its timer on instantiation
 
@@ -146,7 +146,7 @@ async function startIngestion() {
       // 2. Discover/Update Candidate Wallets using Local Filtering -> SmartWallet Registry -> Convergence
       if (event.side === 'buy') {
         const mc = event.marketCapSol ? event.marketCapSol : (event.amountSol || 0); // rough proxy if missing
-        await WalletDiscoveryEngine.processTrade(event.wallet, event.mint, true, mc);
+        await OnChainDiscoverySource.processTrade(event.wallet, event.mint, true, mc);
       }
 
       // 3. Only route to legacy queues if the trader is a tracked smart wallet (for backward compatibility tracking if needed)
@@ -233,8 +233,9 @@ async function startIngestion() {
     // Disconnect clients
     pumpPortalClient.disconnect();
     pumpDevClient.disconnect();
-    dexClient.stop();
+    // Stop background services
     FomoEnrichmentService.stop();
+    OnChainDiscoverySource.stop();
     
     clearTimeout(forceExitTimeout);
     process.exit(0);
