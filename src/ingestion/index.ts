@@ -21,6 +21,7 @@ import { DexPollingClient } from './DexPollingClient';
 import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
+import WalletProfile from '../models/WalletProfile';
 import IORedis from 'ioredis';
 import { startMemoryMonitoring } from '../shared/memMonitor';
 import { EventLakeCollector } from './EventLakeCollector';
@@ -35,8 +36,20 @@ let redisSubscriber: IORedis | null = null;
 async function loadTrackedWallets(pumpPortalClient: PumpPortalClient) {
   try {
     const sysConfig = await getSystemConfig();
-    const currentWallets = sysConfig.trackedWallets || [];
+    const configWallets = sysConfig.trackedWallets || [];
     
+    // Query top ELITE/TRUSTED wallets from WalletProfile (up to 100 max) via indexed projection
+    const eliteProfiles = await WalletProfile.find({
+      $or: [
+        { historicalParticipations: { $gte: 5 }, winRate20pct: { $gte: 0.75 }, medianROI24h: { $gte: 1.00 } },
+        { historicalParticipations: { $gte: 3 }, winRate20pct: { $gte: 0.60 }, medianROI24h: { $gte: 0.50 } }
+      ]
+    }, { wallet: 1 }).limit(100).lean();
+
+    const dbWallets = eliteProfiles.map(p => p.wallet).filter(Boolean);
+    const walletSet = new Set([...configWallets, ...dbWallets]);
+    const currentWallets = Array.from(walletSet).slice(0, 100);
+
     // Clear and update the Set
     const oldWallets = new Set(trackedWallets);
     trackedWallets.clear();

@@ -19,6 +19,7 @@ export interface WalletDiscoveryMetadata {
 
 export interface ISmartWallet extends Document {
   address: string;
+  wallet?: string;
   chain: 'solana' | 'evm';
   
   // On-chain reputation
@@ -73,6 +74,7 @@ export interface ISmartWallet extends Document {
 
 const SmartWalletSchema: Schema = new Schema({
   address: { type: String, required: true, unique: true, index: true },
+  wallet: { type: String, index: true, sparse: true },
   chain: { type: String, enum: ['solana', 'evm'], default: 'solana', index: true },
   
   reputation: { 
