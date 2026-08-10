@@ -89,3 +89,12 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
     *   Si una feature nueva requiere >100MB adicionales, consulta primero con el usuario.
 
 *   **El VPS ejecuta MongoDB + Redis + 3 procesos Node.js simultáneamente.** Cualquier fuga de memoria o pico puede causar OOM kill y tumbar todo el sistema. Optimiza siempre para el perfil más bajo posible.
+
+---
+
+## 8. Git Credentials
+
+*   **GitHub Personal Access Token (PAT):**
+    The current active token for repository operations (e.g., `git push`) is:
+    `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`
+    Always use this token when updating remote URLs or interacting with GitHub.
