@@ -101,6 +101,9 @@ export class AlertFormatter {
         const totalSmart = context?.smartWalletCount || 0;
         const deployerRisk = context?.deployerRisk || 'LOW';
         const validationStatus = context?.validationStatus || 'UNKNOWN';
+        const avgQ = context?.averageQuality ? context.averageQuality.toFixed(1) : 'N/D';
+        const maxQ = context?.maxQuality ? context.maxQuality.toFixed(1) : 'N/D';
+        const conf = context?.combinedConfidence ? (context.combinedConfidence * 100).toFixed(1) + '%' : 'N/D';
 
         return `
 ${header}
@@ -116,6 +119,10 @@ ${header}
 👑 ${elite} Elite Wallets
 ✅ ${trusted} Trusted Wallets
 🧠 <b>${totalSmart} Total Smart Wallets</b>
+
+<b>📊 Inteligencia de Wallets:</b>
+⭐ <b>Calidad Promedio:</b> ${avgQ} / 100 (Max: ${maxQ})
+🛡️ <b>Confianza Combinada:</b> ${conf}
 
 <b>Validación On-Chain:</b>
 ${validationStatus === 'PASSED' ? '✅ PASSED' : '⚠️ UNKNOWN'} (Riesgo: ${deployerRisk})

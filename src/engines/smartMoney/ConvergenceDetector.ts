@@ -3,6 +3,7 @@ import { config } from '../../shared/config';
 import SmartWallet from '../../models/SmartWallet';
 import { OnChainValidator } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
+import { WalletIntelligence } from './WalletIntelligence';
 
 export interface OpportunitySnapshot {
   mint: string;
@@ -15,6 +16,12 @@ export interface OpportunitySnapshot {
   eliteWalletCount: number;
   trustedWalletCount: number;
   
+  // Wallet Intelligence Metrics
+  averageQuality: number;
+  maxQuality: number;
+  combinedConfidence: number;
+  weightedEvidence: number;
+  
   firstSmartWalletAt: Date;
   lastSmartWalletAt: Date;
   convergenceWindowSeconds: number;
@@ -25,9 +32,17 @@ export interface OpportunitySnapshot {
   signalDecision?: any;
 }
 
+interface BuyerInfo {
+  reputation: string;
+  timestamp: number;
+  qualityScore: number;
+  confidence: number;
+  recencyWeight: number;
+}
+
 interface ConvergenceBufferItem {
   mint: string;
-  uniqueBuyers: Map<string, { reputation: string, timestamp: number }>; // wallet -> {reputation, timestamp}
+  uniqueBuyers: Map<string, BuyerInfo>; // wallet -> BuyerInfo
   firstSmartWalletAt: number;
   lastSmartWalletAt: number;
   marketCapAtTrigger: number;
@@ -93,12 +108,18 @@ export class ConvergenceDetectorService {
       };
     }
 
-    // Determine reputation (if we have it cached from WalletDiscovery, or we fetch it)
-    const walletDoc = await SmartWallet.findOne({ address: walletAddress }, { reputation: 1 }).lean();
+    // Determine reputation and intelligence metrics
+    const walletDoc = await SmartWallet.findOne({ address: walletAddress }, { 
+      reputation: 1, qualityScore: 1, confidence: 1, lastTradeAt: 1 
+    }).lean();
+    
     const reputation = walletDoc?.reputation || 'OBSERVED';
+    const qualityScore = walletDoc?.qualityScore || 0;
+    const confidence = walletDoc?.confidence || 0;
+    const recencyWeight = WalletIntelligence.calculateRecencyWeight(walletDoc?.lastTradeAt);
 
     if (!item.uniqueBuyers.has(walletAddress)) {
-      item.uniqueBuyers.set(walletAddress, { reputation, timestamp: now });
+      item.uniqueBuyers.set(walletAddress, { reputation, timestamp: now, qualityScore, confidence, recencyWeight });
       item.lastSmartWalletAt = now;
       item.marketCapAtTrigger = marketCap; // Use latest MC
       this.buffer.set(mint, item);
@@ -113,28 +134,52 @@ export class ConvergenceDetectorService {
     let eliteCount = 0;
     let trustedCount = 0;
     let totalSmart = 0;
+    
+    let sumQuality = 0;
+    let maxQuality = 0;
+    let combinedConfidence = 0;
+    let weightedEvidence = 0;
 
     for (const buyer of item.uniqueBuyers.values()) {
       if (buyer.reputation === 'ELITE') eliteCount++;
       if (buyer.reputation === 'TRUSTED') trustedCount++;
       if (['ELITE', 'TRUSTED', 'OBSERVED'].includes(buyer.reputation)) totalSmart++;
+      
+      sumQuality += buyer.qualityScore;
+      if (buyer.qualityScore > maxQuality) maxQuality = buyer.qualityScore;
+      
+      // Rough probabilistic combination: 1 - (1-c1)*(1-c2)...
+      combinedConfidence = 1 - ((1 - combinedConfidence) * (1 - buyer.confidence));
+      
+      // Evidence is a blend of quality, confidence, and recency
+      weightedEvidence += (buyer.qualityScore / 100) * buyer.confidence * buyer.recencyWeight;
     }
 
     const hasEnoughTotal = totalSmart >= this.MIN_SMART_WALLETS;
     const hasEnoughQuality = (eliteCount >= this.MIN_ELITE_WALLETS) || (trustedCount >= this.MIN_TRUSTED_WALLETS);
 
-    if (hasEnoughTotal && hasEnoughQuality) {
+    // Apply Smart Wallet Intelligence filter (if enabled)
+    let intelligencePass = true;
+    if (config.smartWalletEnabled && totalSmart > 0) {
+      const averageQuality = sumQuality / totalSmart;
+      // We can add constraints based on config here if we want to veto based on low confidence/quality
+      if (combinedConfidence < (config.smartWalletMinConfidence || 0.1)) {
+        intelligencePass = false;
+      }
+    }
+
+    if (hasEnoughTotal && hasEnoughQuality && intelligencePass) {
       item.signaled = true;
       this.buffer.set(item.mint, item);
       CacheManager.analysisLockCache.set(item.mint, true); // Lock to prevent duplicates
 
-      logger.info(`[CONVERGENCE] Triggered for ${item.mint} with ${totalSmart} Smart Wallets (Elite: ${eliteCount}, Trusted: ${trustedCount})`);
+      logger.info(`[CONVERGENCE] Triggered for ${item.mint} with ${totalSmart} Smart Wallets. Max Q: ${maxQuality.toFixed(1)}, Conf: ${(combinedConfidence*100).toFixed(1)}%`);
       
-      this.generateSnapshotAndValidate(item);
+      this.generateSnapshotAndValidate(item, sumQuality, maxQuality, combinedConfidence, weightedEvidence);
     }
   }
 
-  private async generateSnapshotAndValidate(item: ConvergenceBufferItem) {
+  private async generateSnapshotAndValidate(item: ConvergenceBufferItem, sumQuality: number, maxQuality: number, combinedConfidence: number, weightedEvidence: number) {
     // Create the Opportunity Snapshot
     const snapshot: OpportunitySnapshot = {
       mint: item.mint,
@@ -146,6 +191,11 @@ export class ConvergenceDetectorService {
       smartWalletCount: item.uniqueBuyers.size,
       eliteWalletCount: Array.from(item.uniqueBuyers.values()).filter(b => b.reputation === 'ELITE').length,
       trustedWalletCount: Array.from(item.uniqueBuyers.values()).filter(b => b.reputation === 'TRUSTED').length,
+      
+      averageQuality: item.uniqueBuyers.size > 0 ? (sumQuality / item.uniqueBuyers.size) : 0,
+      maxQuality,
+      combinedConfidence,
+      weightedEvidence,
       
       firstSmartWalletAt: new Date(item.firstSmartWalletAt),
       lastSmartWalletAt: new Date(item.lastSmartWalletAt),

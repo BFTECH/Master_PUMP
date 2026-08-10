@@ -89,6 +89,13 @@ export const config = {
   minTrustedWallets: parseInt(process.env.MIN_TRUSTED_WALLETS || '2', 10),
   convergenceWindowSeconds: parseInt(process.env.CONVERGENCE_WINDOW_SECONDS || '15', 10),
 
+  // Smart Wallet Intelligence (Quality & Convergence Extensions)
+  smartWalletEnabled: process.env.SMART_WALLET_ENABLED !== 'false', // Default true
+  smartWalletMinConfidence: parseFloat(process.env.SMART_WALLET_MIN_CONFIDENCE || '0.3'),
+  smartWalletMinSampleSize: parseInt(process.env.SMART_WALLET_MIN_SAMPLE_SIZE || '3', 10),
+  smartWalletMaxBoost: parseInt(process.env.SMART_WALLET_MAX_BOOST || '25', 10), // Maximum score boost
+  smartWalletDecayDays: parseInt(process.env.SMART_WALLET_DECAY_DAYS || '30', 10), // Half-life of recency decay
+
   // Defaults for Alpha Score Engine (if not set in SystemConfig DB)
   defaultWeights: {
     walletQuality: 0.30,

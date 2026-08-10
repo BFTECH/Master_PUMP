@@ -1,6 +1,7 @@
 import SmartWallet, { ISmartWallet, SmartWalletReputation, FomoClassification } from '../../models/SmartWallet';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
+import { WalletIntelligence } from './WalletIntelligence';
 
 export class WalletReputationEngine {
   private static readonly MIN_WIN_RATE_TRUSTED = 0.60;
@@ -49,6 +50,11 @@ export class WalletReputationEngine {
 
     if (oldReputation !== newReputation) {
       logger.info(`[REPUTATION] Wallet ${wallet.address} transitioned from ${oldReputation} -> ${newReputation} (WinRate: ${(wallet.winRate * 100).toFixed(1)}%, MedianROI: ${(wallet.medianROI * 100).toFixed(1)}%)`);
+    }
+
+    // 3. Update Smart Wallet Intelligence Scores
+    if (config.smartWalletEnabled) {
+      WalletIntelligence.enrichWalletProfile(wallet);
     }
 
     // 3. Determine FOMO Experimental Classification (Contextual)

@@ -10,14 +10,32 @@ export interface ISmartWallet extends Document {
   // On-chain reputation
   reputation: SmartWalletReputation;
   tradesObserved: number;
+  resolvedTrades: number;
   wins: number;
   losses: number;
   winRate: number; // wins / (wins + losses)
+  
+  realizedPnL: number;
   avgROI: number;
   medianROI: number;
+  profitFactor: number;
+  
   earlyEntryRate: number; // % of trades where entryMC < 100k
+  graduationRate: number; // % of trades that graduated to Raydium
   rugExposure: number; // % of trades that ended in a rug
+  serialDeployerExposure: number; // % of trades with known serial deployers
+  
+  averageHoldingTime: number; // in seconds
+  medianHoldingTime: number; // in seconds
   consistencyScore: number;
+  
+  // Wallet Intelligence Scoring
+  qualityScore: number;
+  confidence: number;
+  
+  roi7d: number;
+  roi30d: number;
+  roi90d: number;
   
   // FOMO Identity (Optional/Enrichment)
   fomoClassification: FomoClassification;
@@ -31,6 +49,7 @@ export interface ISmartWallet extends Document {
   // Internal tracking
   firstSeenAt: Date;
   lastActiveAt: Date;
+  lastTradeAt?: Date;
   lastFomoCheckAt?: Date; // To handle cooldowns
   lastEvaluatedAt?: Date;
 }
@@ -46,14 +65,31 @@ const SmartWalletSchema: Schema = new Schema({
     index: true 
   },
   tradesObserved: { type: Number, default: 0 },
+  resolvedTrades: { type: Number, default: 0 },
   wins: { type: Number, default: 0 },
   losses: { type: Number, default: 0 },
   winRate: { type: Number, default: 0 },
+  
+  realizedPnL: { type: Number, default: 0 },
   avgROI: { type: Number, default: 0 },
   medianROI: { type: Number, default: 0 },
+  profitFactor: { type: Number, default: 0 },
+  
   earlyEntryRate: { type: Number, default: 0 },
+  graduationRate: { type: Number, default: 0 },
   rugExposure: { type: Number, default: 0 },
+  serialDeployerExposure: { type: Number, default: 0 },
+  
+  averageHoldingTime: { type: Number, default: 0 },
+  medianHoldingTime: { type: Number, default: 0 },
   consistencyScore: { type: Number, default: 0 },
+
+  qualityScore: { type: Number, default: 0, index: true },
+  confidence: { type: Number, default: 0 },
+  
+  roi7d: { type: Number, default: 0 },
+  roi30d: { type: Number, default: 0 },
+  roi90d: { type: Number, default: 0 },
 
   fomoClassification: {
     type: String,
@@ -69,6 +105,7 @@ const SmartWalletSchema: Schema = new Schema({
 
   firstSeenAt: { type: Date, default: Date.now },
   lastActiveAt: { type: Date, default: Date.now, index: true },
+  lastTradeAt: { type: Date, index: true },
   lastFomoCheckAt: { type: Date },
   lastEvaluatedAt: { type: Date, index: true }
 }, {
