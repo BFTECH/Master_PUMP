@@ -1,9 +1,11 @@
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import SmartWallet from '../../models/SmartWallet';
+import WalletProfile from '../../models/WalletProfile';
 import { OnChainValidator } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
 import { WalletIntelligence } from './WalletIntelligence';
+import { FomoDiscoveryProvider } from '../fomo/FomoDiscoveryProvider';
 
 export interface OpportunitySnapshot {
   mint: string;
@@ -27,6 +29,7 @@ export interface OpportunitySnapshot {
   convergenceWindowSeconds: number;
   
   uniqueBuyers: Set<string>;
+  fomoIdentities: Record<string, string>; // wallet -> handle
   
   validationResult?: any;
   signalDecision?: any;
@@ -38,6 +41,7 @@ interface BuyerInfo {
   qualityScore: number;
   confidence: number;
   recencyWeight: number;
+  fomoHandle?: string;
 }
 
 interface ConvergenceBufferItem {
@@ -108,18 +112,48 @@ export class ConvergenceDetectorService {
       };
     }
 
-    // Determine reputation and intelligence metrics
-    const walletDoc = await SmartWallet.findOne({ address: walletAddress }, { 
-      reputation: 1, qualityScore: 1, confidence: 1, lastTradeAt: 1 
-    }).lean();
-    
-    const reputation = walletDoc?.reputation || 'OBSERVED';
-    const qualityScore = walletDoc?.qualityScore || 0;
-    const confidence = walletDoc?.confidence || 0;
-    const recencyWeight = WalletIntelligence.calculateRecencyWeight(walletDoc?.lastTradeAt);
+    // P0 FIX: Determine reputation and intelligence metrics from the real production WalletProfile
+    const profile = await WalletProfile.findOne({ wallet: walletAddress }).lean();
+
+    let reputation = 'OBSERVED';
+    let qualityScore = 0;
+    let confidence = 0;
+    let recencyWeight = 0;
+
+    if (profile) {
+      // 1. Dynamic Reputation (matching EXACT production WalletReputation.ts thresholds)
+      const totalTrades = profile.historicalParticipations || profile.tokensBought || 0;
+      const winRate = profile.winRate20pct || 0;
+      const medianROI = profile.medianROI24h || 0;
+
+      if (totalTrades >= config.minTradesForElite && winRate >= 0.75 && medianROI >= 1.00) {
+        reputation = 'ELITE';
+      } else if (totalTrades >= config.minTradesForTrusted && winRate >= 0.60 && medianROI >= 0.50) {
+        reputation = 'TRUSTED';
+      } else if (winRate >= 0.40 && totalTrades >= config.minTradesForWatch) {
+        reputation = 'WATCH';
+      }
+
+      // Quality: map from 0.0-1.0 to 0-100
+      qualityScore = (profile.qualityScore || 0) * 100;
+      
+      // Confidence: use as is (0.0-1.0)
+      confidence = profile.qualityConfidence || 0;
+      
+      // Recency: use existing decay calculation
+      const lastActionAt = profile.lastOutcomeAt || profile.lastSeenAt;
+      recencyWeight = WalletIntelligence.calculateRecencyWeight(lastActionAt);
+    }
+
+    // P0 FIX: Enrichment via Fomo (safe background/cached call)
+    let fomoHandle: string | undefined;
+    const fomoIdentity = await FomoDiscoveryProvider.resolveIdentity(walletAddress);
+    if (fomoIdentity && fomoIdentity.handle) {
+      fomoHandle = fomoIdentity.handle;
+    }
 
     if (!item.uniqueBuyers.has(walletAddress)) {
-      item.uniqueBuyers.set(walletAddress, { reputation, timestamp: now, qualityScore, confidence, recencyWeight });
+      item.uniqueBuyers.set(walletAddress, { reputation, timestamp: now, qualityScore, confidence, recencyWeight, fomoHandle });
       item.lastSmartWalletAt = now;
       item.marketCapAtTrigger = marketCap; // Use latest MC
       this.buffer.set(mint, item);
@@ -181,6 +215,11 @@ export class ConvergenceDetectorService {
 
   private async generateSnapshotAndValidate(item: ConvergenceBufferItem, sumQuality: number, maxQuality: number, combinedConfidence: number, weightedEvidence: number) {
     // Create the Opportunity Snapshot
+    const fomoIdentities: Record<string, string> = {};
+    for (const [wallet, info] of item.uniqueBuyers.entries()) {
+      if (info.fomoHandle) fomoIdentities[wallet] = info.fomoHandle;
+    }
+
     const snapshot: OpportunitySnapshot = {
       mint: item.mint,
       timestamp: new Date(),
@@ -201,8 +240,11 @@ export class ConvergenceDetectorService {
       lastSmartWalletAt: new Date(item.lastSmartWalletAt),
       convergenceWindowSeconds: (item.lastSmartWalletAt - item.firstSmartWalletAt) / 1000,
       
-      uniqueBuyers: new Set(item.uniqueBuyers.keys())
+      uniqueBuyers: new Set(item.uniqueBuyers.keys()),
+      fomoIdentities
     };
+
+    logger.info(`[CONVERGENCE_DECISION] Snapshot created for ${item.mint} | wallets=${snapshot.smartWalletCount} (HQ=${snapshot.eliteWalletCount+snapshot.trustedWalletCount}) | avgQ=${snapshot.averageQuality.toFixed(1)} | maxQ=${snapshot.maxQuality.toFixed(1)} | conf=${(snapshot.combinedConfidence*100).toFixed(1)}% | fomoFound=${Object.keys(fomoIdentities).length}`);
 
     // Pass to RPC Validator (Gatekeeper)
     try {

@@ -19,6 +19,12 @@ export class CacheManager {
     ttl: 1000 * 60 * 60 * 24, // 24 hours TTL
   });
 
+  // Cache for fomo identity (wallet -> IFomoIdentity or 'NOT_FOUND')
+  public static fomoIdentityCache = new LRUCache<string, any>({
+    max: 2000,
+    ttl: 1000 * 60 * 60, // 1 hour TTL
+  });
+
   // Cache for token scores (mint -> alpha score & risk score snapshot)
   public static scoreCache = new LRUCache<string, any>({
     max: 1000,

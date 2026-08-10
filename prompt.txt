@@ -1,33 +1,63 @@
-# PROMPT PARA DESARROLLO DE INGESTIÓN METEORA EN MASTER PUMP
+# AUDITORÍA CUANTITATIVA P0 — SMART WALLET INTELLIGENCE
 
-**Contexto del Sistema:**
-Actualmente, el bot "Master PUMP" monitorea lanzamientos de tokens exclusivamente en Pump.fun utilizando WebSockets (PumpPortalClient / PumpDevClient) en tiempo real. El motor de análisis y riesgo (AlphaScoreEngine y RiskEngine) asume reglas matemáticas de Pump.fun (Supply fijo de 1 Billón, curva de liquidez virtual).
-Debido a las limitaciones de los nodos RPC gratuitos, no podemos conectarnos vía WebSocket al contrato de Raydium o Meteora porque la cantidad masiva de datos tumba los RPCs de nivel "Free Tier".
+## ROL
+Actúa como **Lead Quant Researcher**. Tu objetivo es evaluar estadísticamente si el factor "Smart Wallet Intelligence" (introducido recientemente en el `ConvergenceDetector`) tiene un *edge* real predictivo (Expected Value positivo out-of-sample) sobre las señales productivas.
 
-**Objetivo de este Prompt:**
-Queremos desarrollar un nuevo cliente de ingestión llamado `MeteoraPollingClient` que se ejecute en paralelo sin romper la funcionalidad actual de Pump.fun. En lugar de ser un "Francotirador de milisegundos" (WebSocket), será un "Swing Trader" que monitorea holgadamente mediante Polling REST API para proteger los límites del RPC.
+## CONTEXTO
+Durante los últimos días, el bot ha estado generando alertas de convergencia de Smart Money (`Alert.alertType === 'smart_money_entry'`). 
+En estas alertas, se guardó un snapshot exacto (T0) del contexto de inteligencia en `scoreSnapshot` o `smartMoneyContext` (incluyendo `averageQuality`, `combinedConfidence`, `smartWalletCount`, etc.).
 
-**Instrucciones de Desarrollo:**
+## 1. REGLA CRÍTICA: NO LOOK-AHEAD BIAS
+Para evaluar si el factor funciona, **SOLO PUEDES UTILIZAR LA INFORMACIÓN DISPONIBLE EN EL MOMENTO DE LA SEÑAL (T0).**
+- Extrae el Quality y Confidence directamente de los campos cacheados dentro de la colección `Alert` o del payload que fue a Telegram en ese momento.
+- NO cruces la alerta con el `SmartWalletProfile` *actual* de la base de datos, ya que ese perfil incluye operaciones futuras que contaminarían la prueba.
 
-1. **Crear `MeteoraPollingClient`:**
-   - Desarrollar una clase en `src/ingestion/` que haga peticiones HTTP GET cada 60 segundos (Polling) a la API pública de DexScreener o Birdeye.
-   - El objetivo es consultar los pares más recientes (`latest pairs`) en Solana y filtrar estrictamente aquellos cuyo DEX sea `Meteora` (o que usen DLMM / Alpha Vaults).
-   - Manejar el estado interno (caché o última fecha de chequeo) para no ingerir tokens duplicados.
+## 2. EXTRACCIÓN DE DATOS
+Conéctate a MongoDB localmente (usando scripts temporales de TS/Node si es necesario) y extrae todas las señales de tipo `smart_money_entry` generadas desde el último despliegue.
 
-2. **Adaptación de Datos (EventNormalizer):**
-   - Una vez se detecte un nuevo par en Meteora, extraer el `mint` del token base y mapearlo a la estructura unificada de `Token`.
-   - Modificar la propiedad `source` del esquema del token para admitir `'meteora'` (además de `'pumpportal'`).
+Para cada señal, cruza la alerta con su evolución de precio posterior (ROI Tracker) para obtener:
+- Win Rate real (ROI > 0)
+- Average ROI
+- Median ROI
+- Expected Value (EV = (WinRate * AvgWin) - (LossRate * AvgLoss))
 
-3. **Flexibilización de Motores (Machine Learning & Risk):**
-   - El `AlphaScoreEngine` y el `RiskEngine` asumen un Supply Fijo de 1,000,000,000. Actualizar esta lógica matemática para que, si el `source` es `'meteora'`, lea el supply real total de la API o mediante una llamada RPC ligera de lectura de Mint (aprovechando que solo es 1 token cada tanto).
-   - Ajustar los puntajes de capitalización de mercado (`marketCapScore`) y distribución (`distributionScore`) ya que Meteora permite liquidez inicial dinámica, a diferencia de los 30 SOL fijos iniciales de Pump.fun.
+## 3. ENTREGABLES (MATRICES DE CORRELACIÓN)
+Genera y preséntame en un artefacto Markdown (`audit_results.md`) las siguientes tablas exactas basadas puramente en los datos extraídos:
 
-4. **Protección de RPC:**
-   - Usar el `RpcPoolManager` existente estrictamente si se requiere leer on-chain (ej. `getAccountInfo` o `getTokenSupply`). No usar bucles pesados. 
-   - Depender todo lo posible de la metadata proporcionada por DexScreener/Birdeye en el payload de la API para construir las primeras métricas del token sin tocar el RPC.
+### Tabla A: Quality vs EV
+Agrupa las señales según su `averageQuality` (o `maxQuality`) reportado en T0:
+| Quality Bucket | Signals (N) | Win Rate | Avg ROI | Median ROI | EV |
+|----------------|-------------|----------|---------|------------|----|
+| 0–40           | ...         | ...      | ...     | ...        | ...|
+| 40–60          | ...         | ...      | ...     | ...        | ...|
+| 60–70          | ...         | ...      | ...     | ...        | ...|
+| 70–80          | ...         | ...      | ...     | ...        | ...|
+| 80–90          | ...         | ...      | ...     | ...        | ...|
+| 90–100         | ...         | ...      | ...     | ...        | ...|
 
-5. **Pruebas y Logs:**
-   - Añadir logs claros bajo el prefijo `[METEORA_POLLING]` que reporten cuántos pares nuevos fueron encontrados por ciclo.
-   - Asegurarse de que el bot de Telegram ahora también incluya métricas de Meteora sin romper el dashboard principal.
+### Tabla B: Confidence vs EV
+Agrupa las señales según su `combinedConfidence` reportado en T0:
+| Confidence Bucket | Signals (N) | Win Rate | Avg ROI | Median ROI | EV |
+|-------------------|-------------|----------|---------|------------|----|
+| 0.0 – 0.3         | ...         | ...      | ...     | ...        | ...|
+| 0.3 – 0.5         | ...         | ...      | ...     | ...        | ...|
+| 0.5 – 0.7         | ...         | ...      | ...     | ...        | ...|
+| 0.7 – 0.85        | ...         | ...      | ...     | ...        | ...|
+| 0.85 – 1.0        | ...         | ...      | ...     | ...        | ...|
 
-**Regla estricta:** NO debes romper, detener, ni modificar negativamente el flujo actual de `PumpPortalClient`. Ambos clientes deben coexistir alimentando el mismo "Event Lake" o la misma cola de evaluación.
+### Tabla C: Fuerza de Convergencia vs EV
+Agrupa por cantidad de `smartWalletCount` (o `eliteWalletCount` / `trustedWalletCount`):
+| Wallet Evidence | Signals (N) | Win Rate | Avg ROI | EV |
+|-----------------|-------------|----------|---------|----|
+| 1 wallet        | ...         | ...      | ...     | ...|
+| 2 wallets       | ...         | ...      | ...     | ...|
+| 3 wallets       | ...         | ...      | ...     | ...|
+| 4+ wallets      | ...         | ...      | ...     | ...|
+
+## 4. CONCLUSIÓN Y RECOMENDACIÓN
+Analiza las tablas resultantes:
+- ¿Existe una mejora monotónica en el EV a medida que sube el Quality? (Es decir, ¿la heurística actual realmente separa buenos trades de malos?).
+- Si el EV es aleatorio sin importar el Quality Bucket, la fórmula heurística actual está rota. Propón el rediseño estadístico.
+- Revisa manualmente 3 falsos positivos de "Alta Calidad" (High Quality, High Confidence, ROI negativo). Investiga por qué el modelo confió en esas wallets. ¿Hubo un problema de clustering (mismo actor con 3 wallets) o simplemente la wallet falló esta vez?
+
+No toques producción ni cambies el código. Solo ejecuta los scripts de lectura, haz las matemáticas y entrégame el informe.

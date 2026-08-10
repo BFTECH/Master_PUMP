@@ -59,6 +59,7 @@ export class SignalEngineService {
             validationStatus,
             deployerRisk: snapshot.validationResult?.deployerRisk || 'UNKNOWN',
             bundledSupply: snapshot.validationResult?.bundledSupply ?? null,
+            fomoIdentities: snapshot.fomoIdentities,
           }
         },
         {
