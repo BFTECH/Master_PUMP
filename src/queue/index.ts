@@ -16,7 +16,6 @@ process.on('uncaughtException', (error: Error) => {
 
 import { closeAlertWorker } from './workers/alertWorker';
 import { closeWalletProfileUpdateWorker } from './workers/walletProfileUpdateWorker';
-import { AutoProfiler } from '../engines/smartMoney/AutoProfiler';
 
 async function startWorkers() {
   startMemoryMonitoring('pulse-workers');
@@ -31,9 +30,6 @@ async function startWorkers() {
   // ─── Crons moved to pulse-crons process for OOM resilience ────────────────
   // ROI tracker, Market Regime, Analytics, Daily Winners, Observability
   // now run in src/crons/index.ts as a separate PM2 process.
-
-  // P4: Start Smart Wallet auto-profiler cron (kept in workers — lightweight)
-  AutoProfiler.start();
 
   // Legacy token reanalysis polling and stale token cleanup has been removed
   // in favor of the new Event-Driven Convergence Detector.
@@ -57,7 +53,6 @@ async function startWorkers() {
     }
 
     MetricsCollector.stopReporting();
-    AutoProfiler.stop();
     await QueueManager.closeAll();
     clearTimeout(forceExitTimeout);
     process.exit(0);

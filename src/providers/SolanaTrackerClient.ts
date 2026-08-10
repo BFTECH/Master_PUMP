@@ -121,13 +121,12 @@ class SolanaTrackerClientService {
       const raw = await this.rateLimitedFetch(`${BASE_URL}/tokens/${mint}`) as SolanaTrackerTokenResponse;
 
       const token = raw.token || {};
-      const pools = token.pools || raw.pools || [];
+      const pools: any[] = token.pools || raw.pools || [];
 
-      // Find the Pump.fun bonding curve pool (program 6EF8r...)
-      const bondingPool = pools.find(p =>
-        p.program === '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P' ||
-        p.dex === 'pumpfun'
-      ) || pools[0];
+      // Detect if Raydium exists
+      const bondingPool = pools.find((p: any) => 
+        p.dex === 'pumpfun' || p.dex === 'raydium'
+      );
 
       const data: BondingCurveData = {
         mint: token.mint || mint,
@@ -138,8 +137,10 @@ class SolanaTrackerClientService {
         marketCap: token.marketCap || 0,
         liquidity: token.liquidity || 0,
         holders: token.holders || 0,
-        riskScore: token.risk?.score ?? null,
-        graduated: !!pools.some(p => p.dex === 'raydium' || p.program?.includes('whirlpool')),
+        riskScore: (token as any).risk?.score ?? null,
+        graduated: !!pools.some((p: any) => p.dex === 'raydium' || p.program?.includes('whirlpool')),
+        hasBondingCurve: !!bondingPool,
+        bondingCurveProgress: 0,
         bondingPool: bondingPool ? {
           poolAddress: bondingPool.poolId,
           baseReserve: bondingPool.baseReserve || 0,
