@@ -4,6 +4,7 @@ import https from 'https';
 import { connectDB } from '../utils/db';
 import { getRpcErrorsLast60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { RpcPoolManager, RpcEndpoint } from '../providers/RpcPoolManager';
+import { registerFomoWatchlistHandlers } from './handlers/fomoWatchlistHandlers';
 
 dotenv.config();
 
@@ -135,6 +136,7 @@ bot.action('validate_access', async (ctx) => {
 // ─── SINGLE-BUTTON MENU ─────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
   ['🩺 Salud RPC Detallada'],
+  ['🔥 FOMO WATCHLIST'],
 ]).resize();
 
 // ─── CONNECT DB & START HEALTH POLLING ───────────────────────────────────────
@@ -350,6 +352,9 @@ bot.action('rpc_health_refresh', async (ctx) => {
     });
   } catch { /* message unchanged if data is the same */ }
 });
+
+// ─── FOMO WATCHLIST HANDLERS ────────────────────────────────────────────────
+registerFomoWatchlistHandlers(bot);
 
 // ─── LAUNCH ──────────────────────────────────────────────────────────────────
 bot.launch({ dropPendingUpdates: true })
