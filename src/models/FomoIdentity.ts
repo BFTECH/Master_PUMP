@@ -165,12 +165,10 @@ FomoIdentitySchema.statics.setActiveWallet = async function (
         firstSeenAt: new Date(),
         discoveredAt: new Date(),
         tiers: ['VERIFIED'],
-        previousWallets: previousActive ? [previousActive.wallet] : [],
+        previousWallets: [],
         previousHandles: [],
       },
-      $addToSet: {
-        previousWallets: previousActive?.wallet || null,
-      }
+      ...(previousActive ? { $addToSet: { previousWallets: previousActive.wallet } } : {}),
     },
     { upsert: true, new: true }
   );
