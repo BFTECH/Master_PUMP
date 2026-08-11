@@ -60,6 +60,7 @@ export const config = {
   getblockRpcUrl: process.env.GETBLOCK_RPC_URL || '',
   getblockWssUrl: process.env.GETBLOCK_WSS_URL || '',
   quicknodeRpcUrl: process.env.QUICKNODE_RPC_URL || '',
+  quicknodeWssUrl: process.env.QUICKNODE_WSS_URL || '',
 
   // PumpPortal & PumpDev APIs
   pumpPortalApiKey: process.env.PUMPPORTAL_API_KEY || '',
