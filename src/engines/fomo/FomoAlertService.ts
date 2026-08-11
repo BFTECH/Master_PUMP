@@ -62,7 +62,7 @@ class FomoAlertService {
     try {
       if (this.bot) {
         const keyboard = Markup.inlineKeyboard([
-          [Markup.button.url('👻 COMPRAR', `https://phantom.app/ul/browse/${encodeURIComponent(`https://jup.ag/swap/SOL-${event.tokenMint}`)}`)],
+          [Markup.button.url('👻 COMPRAR', `https://phantom.app/ul/v1/swap/?buy=solana%3A101%2Faddress%3A${event.tokenMint}`)],
           [Markup.button.url('📊 DexScreener', `https://dexscreener.com/solana/${event.tokenMint}`)],
         ]);
         await this.bot.telegram.sendMessage(chatId, message, {
