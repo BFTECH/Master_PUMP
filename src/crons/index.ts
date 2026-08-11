@@ -18,6 +18,7 @@ import { analyticsCron } from '../workers/AnalyticsCron';
 import { dailyWinnersCron } from '../workers/DailyWinnersCron';
 import { bondingCurveTrackerCron } from '../workers/BondingCurveTrackerCron';
 import { smartWalletPerformanceTrackerCron } from '../engines/smartMoney/SmartWalletPerformanceTracker';
+import { dailyGuideCron } from '../workers/DailyGuideCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -45,6 +46,9 @@ async function startCrons() {
 
   // Start Smart Wallet Performance Tracker cron (every 30 min)
   smartWalletPerformanceTrackerCron.start();
+
+  // Start Daily Signal Guide cron (once per day at 12:00 UTC)
+  dailyGuideCron.start();
 
   logger.info('Pulse CRONS initialized. All report & tracking crons active.');
 
