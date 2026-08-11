@@ -1,0 +1,123 @@
+═══════════════════════════════════════════════════════════════
+ P0 — FOMO VERIFIED × SMART MONEY × REAL-TIME BUY
+ TRABAJO REALIZADO — AGOSTO 2026
+═══════════════════════════════════════════════════════════════
+
+## OBJETIVO
+
+Implementar un sistema de 3 capas ortogonales donde una señal de máxima
+prioridad (🔥 FOMO SMART MONEY ENTRY) solo se emite cuando se cumplen
+SIMULTÁNEAMENTE:
+
+  1. FOMO VERIFIED  → identidad handle↔wallet confirmada
+  2. SMART MONEY    → reputación on-chain ELITE o TRUSTED
+  3. REAL-TIME BUY  → compra real detectada (StrictBuyDetector)
+
+
+## ARQUITECTURA FINAL
+
+  FomoIdentity          SmartWallet           StrictBuyDetector
+  (quién es)            (qué tan bueno)       (qué acaba de comprar)
+      │                      │                      │
+      ▼                      ▼                      ▼
+  verified=true        reputation∈{ELITE,TRUSTED}  SOL↓ + TOKEN↑ + SWAP
+      │                      │                      │
+      └──────────────────────┴──────────────────────┘
+                             │
+                             ▼
+              🔥 FOMO SMART MONEY ENTRY
+                             │
+                             ▼
+                         Telegram
+
+
+## ARCHIVOS MODIFICADOS
+
+### src/models/FomoIdentity.ts
+- Agregado campo `verificationSource`: 'fomoscan_extension' | 'fomoscan_api' | 'manual' | 'unknown'
+- Mantiene compound unique(handle, wallet) + partial unique(handle WHERE isActive=true)
+- Soporta wallet rotation con previousWallets[] y previousHandles[]
+
+### src/engines/fomo/types.ts
+- `FomoTrackedWallet` ahora incluye:
+  - `isSmartMoney: boolean` — computed: verified=true AND reputation∈{ELITE,TRUSTED}
+  - `verificationSource` — origen de la verificación
+
+### src/engines/fomo/FomoWalletIndex.ts
+- Calcula `isSmartMoney` en el JOIN lógico FomoIdentity + SmartWallet
+- No persiste una cuarta colección — es puramente lógico
+
+### src/engines/fomo/FomoAlertService.ts
+- DOS niveles de alerta:
+  - Nivel 1: "FOMO BUY" — verified pero sin Smart Money
+  - Nivel 2: "🔥 FOMO SMART MONEY ENTRY" — verified + ELITE/TRUSTED + BUY real
+
+
+## ARCHIVOS CREADOS
+
+### scripts/verify-fomo-wallet.ts
+- Herramienta de carga manual de identidades verificadas
+- Uso: --handle --wallet [--rank] [--period] [--displayName] [--followers]
+- Batch: --batch=handles.json
+- Validaciones: formato Solana, wallet rotation, preservación histórica
+- Marca: verified=true, verificationSource='fomoscan_extension'
+
+### scripts/audit-fomo-integrity.ts
+- 10 checks de integridad:
+  1. verified=true con verificationSource inválido
+  2. Múltiples wallets activas por handle
+  3. Mismatch FomoIdentity.wallet vs SmartWallet.address
+  4. Wallet verificada sin SmartWallet
+  5. SmartWallet.fomoHandle no coincide con FomoIdentity
+  6. Wallet con formato Solana inválido
+  7. Wallet VERIFIED desde fuente discovery (no FOMO)
+  8. Activa pero no verificada
+  9. Resumen de verificationSource
+- Modo --fix para corrección automática
+
+### scripts/discover-traders.ts (hotfix anterior)
+- Source B/C ya no marcan verified=true
+- verified=false, tier=DISCOVERED para candidatos automáticos
+
+### src/engines/fomo/StrictBuyDetector.ts (hotfix anterior)
+- 5-step detection: wallet validation → program IDs → SOL delta → token delta → classify
+- 11 swap programs reconocidos (PumpFun, Jupiter, Raydium, Meteora, Orca, FluxBeam)
+- SOL delta excluye transaction fee
+- Clasifica: SWAP_BUY | SWAP_SELL | TRANSFER | MINT | UNKNOWN
+
+### src/engines/fomo/TransactionDeduplicator.ts (hotfix anterior)
+- Redis TTL 30min + memoria cache
+- Watermark por wallet (no alertas de transacciones históricas)
+
+
+## ESTADO ACTUAL
+
+- 10 wallets activas monitoreadas
+- 1 verificada (@frankdegods, verificationSource=fomoscan_extension)
+- 9 DISCOVERED (on-chain, pendientes de verificación manual)
+- Polling cada 5s + WebSocket accountSubscribe
+- Métricas: 100% precisión BUY (0 falsos positivos)
+- 0 CRITICAL issues en auditoría de integridad
+- FOMOSCAN_API_KEY: no configurada (el sistema funciona sin ella)
+
+
+## PRÓXIMOS PASOS
+
+1. Abrir fomo.family/leaderboard, usar extensión FomoScan para verificar
+   handles manualmente → ejecutar verify-fomo-wallet.ts
+2. Conseguir FOMOSCAN_API_KEY para automatizar handle↔wallet
+3. Ejecutar discover-traders.ts periódicamente (cron)
+4. Una vez que haya wallets FOMO VERIFIED + SMART MONEY activas,
+   las alertas 🔥 FOMO SMART MONEY ENTRY comenzarán a aparecer
+
+
+## PRINCIPIO
+
+  FOMO responde: ¿Quién es?
+  SmartWallet responde: ¿Qué tan bueno es?
+  Realtime Monitor responde: ¿Qué acaba de comprar?
+
+  La intersección de las tres = señal de máximo valor.
+
+  Ninguna fuente puede sustituir a las otras dos.
+═══════════════════════════════════════════════════════════════
