@@ -5,19 +5,14 @@ import { txDeduplicator } from './TransactionDeduplicator';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
 import { FomoBuyEvent } from './types';
 
-
 class FomoAlertService {
   private bot: Telegraf | null = null;
 
-  /**
-   * Initialize the Telegram bot for FOMO alerts.
-   */
   public init(): void {
     if (!config.telegramToken) {
       logger.warn('[FOMO_ALERT] No TELEGRAM_TOKEN configured. Alerts disabled.');
       return;
     }
-
     this.bot = new Telegraf(config.telegramToken);
     logger.info('[FOMO_ALERT] Telegram bot initialized for FOMO alerts');
   }
@@ -27,20 +22,22 @@ class FomoAlertService {
    * TransactionDeduplicator (Redis + memory).
    */
   public async sendAlert(event: FomoBuyEvent): Promise<void> {
-    // Double-check dedup (belt and suspenders)
-    if (await txDeduplicator.isDuplicate(event.signature + '_alert')) {
-      logger.debug(`[FOMO_ALERT] Alert already sent for ${event.signature}`);
-      return;
-    }
+    if (await txDeduplicator.isDuplicate(event.signature + '_alert')) return;
     await txDeduplicator.markProcessed(event.signature + '_alert');
 
     const chatId = config.pulseAlertChatId;
     if (!chatId) {
-      logger.warn('[FOMO_ALERT] No PULSE_ALERT_CHAT_ID configured. Cannot send alert.');
+      logger.warn('[FOMO_ALERT] No PULSE_ALERT_CHAT_ID configured.');
       return;
     }
 
-    const message = this.formatAlert(event);
+    // Determine alert level
+    const isSmartMoney = event.tiers.includes('SMART_MONEY') && event.tiers.includes('VERIFIED');
+    const message = isSmartMoney
+      ? this.formatSmartMoneyAlert(event)
+      : this.formatBuyAlert(event);
+
+    const label = isSmartMoney ? 'FOMO SMART MONEY ENTRY' : 'FOMO BUY';
 
     try {
       if (this.bot) {
@@ -49,37 +46,22 @@ class FomoAlertService {
           link_preview_options: { is_disabled: false },
         });
       } else {
-        // Fallback: log the alert
-        logger.info(`[FOMO_ALERT] (no bot) ${event.handle} BUY ${event.tokenMint}`);
+        logger.info(`[FOMO_ALERT] (no bot) ${label}: ${event.handle} BUY ${event.tokenMint}`);
       }
 
       logger.info(
-        `[FOMO_ALERT] Alert sent: ${event.handle} → ${event.tokenMint} ` +
+        `[FOMO_ALERT] ${label}: ${event.handle} → ${event.tokenMint} ` +
         `(latency: ${event.detectionLatencyMs}ms)`
       );
       fomoWalletMonitor.incrementAlertsSent();
     } catch (err: any) {
-      logger.error(`[FOMO_ALERT] Failed to send Telegram alert: ${err.message}`);
+      logger.error(`[FOMO_ALERT] Failed to send: ${err.message}`);
     }
   }
 
-  /**
-   * Format a FomoBuyEvent into a rich Telegram HTML message.
-   */
-  private formatAlert(event: FomoBuyEvent): string {
-    const tierBadges = event.tiers.map(t => {
-      switch (t) {
-        case 'TOP_10': return '👑';
-        case 'TOP_50': return '⭐';
-        case 'VERIFIED': return '✅';
-        case 'SMART_MONEY': return '🧠';
-        case 'DISCOVERED': return '🔍';
-        default: return '';
-      }
-    }).join('');
+  // ─── Nivel 2: 🔥 FOMO SMART MONEY ENTRY ──────────────────────────────
 
-    const tierLabels = event.tiers.join(' · ');
-
+  private formatSmartMoneyAlert(event: FomoBuyEvent): string {
     const solscanTx = `https://solscan.io/tx/${event.signature}`;
     const dexToken = `https://dexscreener.com/solana/${event.tokenMint}`;
 
@@ -105,17 +87,64 @@ class FomoAlertService {
       ? `\n🏆 <b>FOMO Rank:</b> #${event.fomoRank}`
       : '';
 
-    const symbol = event.tokenSymbol || '???';
-    const name = event.tokenName || 'Unknown';
+    const repLine = event.tiers.includes('SMART_MONEY')
+      ? '\n🧠 <b>Reputation:</b> ELITE/TRUSTED'
+      : '';
 
     return `
-🔥 <b>FOMO BUY DETECTED</b>
+🔥 <b>FOMO SMART MONEY ENTRY</b>
 
-👤 <b>@${event.handle}</b>${rankLine}
-💎 <b>Tier:</b> ${tierLabels} ${tierBadges}
+👤 <b>@${event.handle}</b>${rankLine}${repLine}
 
 🟢 <b>BUY</b>
-Token: <a href="${dexToken}">$${symbol} (${name})</a>
+Token: <a href="${dexToken}">$${event.tokenSymbol || '???'}</a>
+MC: ${mcStr}
+
+💰 <b>Spent:</b> ${spentSol}
+📦 <b>Tokens:</b> ${tokenAmountStr}
+
+⚡ <b>Detected:</b> ${latencyStr}
+
+🔗 <a href="${solscanTx}">View Transaction</a>
+
+<code>${event.wallet}</code>
+`.trim();
+  }
+
+  // ─── Nivel 1: FOMO BUY (verified but no Smart Money) ──────────────────
+
+  private formatBuyAlert(event: FomoBuyEvent): string {
+    const solscanTx = `https://solscan.io/tx/${event.signature}`;
+    const dexToken = `https://dexscreener.com/solana/${event.tokenMint}`;
+
+    const spentSol = event.baseAmount
+      ? `${event.baseAmount.toFixed(2)} SOL`
+      : 'N/A';
+
+    const tokenAmountStr = event.tokenAmount
+      ? event.tokenAmount.toLocaleString(undefined, { maximumFractionDigits: 0 })
+      : 'N/A';
+
+    const mcStr = event.marketCap
+      ? event.marketCap >= 1_000_000
+        ? `$${(event.marketCap / 1_000_000).toFixed(1)}M`
+        : `$${(event.marketCap / 1_000).toFixed(1)}K`
+      : 'N/A';
+
+    const latencyStr = event.detectionLatencyMs
+      ? `${(event.detectionLatencyMs / 1000).toFixed(1)}s`
+      : 'N/A';
+
+    const tierStr = event.tiers.join(' · ');
+
+    return `
+👤 <b>FOMO BUY</b>
+
+<b>@${event.handle}</b>
+💎 <b>Tier:</b> ${tierStr}
+
+🟢 <b>BUY</b>
+Token: <a href="${dexToken}">$${event.tokenSymbol || '???'}</a>
 MC: ${mcStr}
 
 💰 <b>Spent:</b> ${spentSol}
@@ -129,9 +158,6 @@ MC: ${mcStr}
 `.trim();
   }
 
-  /**
-   * No-op: dedup is now handled by TransactionDeduplicator (Redis + memory).
-   */
   public cleanDedupSet(): void {
     // Handled by TransactionDeduplicator
   }

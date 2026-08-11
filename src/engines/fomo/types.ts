@@ -13,6 +13,10 @@ export interface FomoTrackedWallet {
   verified: boolean;
   active: boolean;
 
+  // Verification
+  verificationSource?: 'fomoscan_extension' | 'fomoscan_api' | 'manual' | 'unknown';
+  isSmartMoney: boolean; // verified=true AND reputation∈{ELITE,TRUSTED}
+
   // FOMO social
   fomoRank?: number;
   fomoRankPeriod?: string;

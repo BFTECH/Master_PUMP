@@ -30,6 +30,7 @@ export interface IFomoIdentity extends Document {
   isActive: boolean;       // true = this is THE active wallet for this handle
   tiers: FomoTier[];       // computed: TOP_10, TOP_50, VERIFIED, SMART_MONEY, DISCOVERED
   source: 'fomoscan' | 'manual'; // how this identity was discovered
+  verificationSource: 'fomoscan_extension' | 'fomoscan_api' | 'manual' | 'unknown'; // who verified the handle↔wallet link
 
   // ── Temporal history ─────────────────────────────────────────────────────
   firstSeenAt: Date;       // when this handle↔wallet relationship was first observed
@@ -75,6 +76,7 @@ const FomoIdentitySchema = new Schema<IFomoIdentity, IFomoIdentityModel>({
   isActive: { type: Boolean, default: false, index: true },
   tiers: [{ type: String, enum: ['TOP_10', 'TOP_50', 'VERIFIED', 'SMART_MONEY', 'DISCOVERED'] }],
   source: { type: String, enum: ['fomoscan', 'manual'], default: 'fomoscan' },
+  verificationSource: { type: String, enum: ['fomoscan_extension', 'fomoscan_api', 'manual', 'unknown'], default: 'unknown', index: true },
 
   firstSeenAt: { type: Date, default: Date.now },
   lastVerifiedAt: { type: Date },

@@ -67,10 +67,9 @@ class FomoWalletIndexService {
 
         // Compute tiers
         const tiers: FomoTier[] = [...identity.tiers];
-        if (perf && ['ELITE', 'TRUSTED'].includes(perf.reputation)) {
-          if (!tiers.includes('SMART_MONEY')) {
-            tiers.push('SMART_MONEY');
-          }
+        const isSmartMoney = !!(identity.verified && perf && ['ELITE', 'TRUSTED'].includes(perf.reputation));
+        if (isSmartMoney && !tiers.includes('SMART_MONEY')) {
+          tiers.push('SMART_MONEY');
         }
 
         return {
@@ -80,6 +79,8 @@ class FomoWalletIndexService {
           tiers,
           verified: identity.verified,
           active: identity.isActive,
+          verificationSource: (identity as any).verificationSource || 'unknown',
+          isSmartMoney,
           fomoRank: rank?.rank,
           fomoRankPeriod: rank?.period,
           fomoFollowers: identity.followers,
