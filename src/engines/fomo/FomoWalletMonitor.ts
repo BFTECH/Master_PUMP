@@ -292,6 +292,15 @@ class FomoWalletMonitor extends EventEmitter {
         baseAmount: result.baseAmount,
         tiers: wallet.tiers,
         fomoRank: wallet.fomoRank,
+        // ── Detector context (for BuyEventStore) ──────────────────────
+        confidence: result.confidence,
+        detectionReason: result.reason,
+        swapProgramDetected: result.swapProgramDetected,
+        swapProgram: this.resolveSwapProgramName(result.programIds),
+        // ── Identity context (from in-memory wallet data) ─────────────
+        fomoVerified: wallet.verified,
+        smartWalletReputation: wallet.ourPerformance?.reputation,
+        qualityScore: wallet.ourPerformance?.qualityScore,
         detectionLatencyMs: Date.now() - detectionStart,
       };
 
@@ -308,6 +317,30 @@ class FomoWalletMonitor extends EventEmitter {
   // Called by AlertService after successful Telegram send
   public incrementAlertsSent(): void {
     this.metrics.telegramAlertsSent++;
+  }
+
+  // ── Swap program name resolution (for BuyEventStore) ────────────────
+
+  private static readonly SWAP_PROGRAM_NAMES: Record<string, string> = {
+    '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P': 'PumpFun',
+    'JUP6LkbZbjS1jKKwapdH5gNgVG6nUvVfNLnEmyEs8sn': 'Jupiter_v6',
+    'JUP2jzNBg6eFquBPNTV7Th1RAAgBhudYJc7sTixx1oh': 'Jupiter_old',
+    '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8': 'Raydium_AMM_v4',
+    'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK': 'Raydium_CLMM',
+    'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C': 'Raydium_CPMM',
+    'LBUZKhRxMRw7jLkyKYZFgx8B3mM2LazHjp4JHyFSc3A': 'Meteora_DLMM',
+    'Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB': 'Meteora',
+    'whirLbMiicVd2ack5bCmqGoCb9KYUYLxLBsXiNPjQ9T': 'Orca_Whirlpool',
+    '9W959DqEETiGZocYWCQPaJ6sBmUzgfxXfqGeTEdp3aQP': 'Orca_v2',
+    'FLUXubRgkFjVu5D8gEBAK7FUTJcHq1YEGfxB9apL6Ak5': 'FluxBeam',
+  };
+
+  private resolveSwapProgramName(programIds: string[]): string | undefined {
+    for (const pid of programIds) {
+      const name = FomoWalletMonitor.SWAP_PROGRAM_NAMES[pid];
+      if (name) return name;
+    }
+    return undefined;
   }
 
   // ── Wallet management ───────────────────────────────────────────────

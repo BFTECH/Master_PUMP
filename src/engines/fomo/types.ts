@@ -59,6 +59,17 @@ export interface FomoBuyEvent {
   tiers: FomoTier[];
   fomoRank?: number;
 
+  // ── Detector context (for BuyEventStore observability) ────────────────
+  confidence?: 'HIGH' | 'MEDIUM' | 'NONE';
+  detectionReason?: string;
+  swapProgramDetected?: boolean;
+  swapProgram?: string;
+
+  // ── Identity context (from FomoTrackedWallet, in-memory) ─────────────
+  fomoVerified?: boolean;
+  smartWalletReputation?: string;
+  qualityScore?: number;
+
   // Latency metrics
   detectionLatencyMs?: number;
 }

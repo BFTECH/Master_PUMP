@@ -16,6 +16,42 @@ import { logger } from '../../shared/logger';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
 import { fomoAlertService } from './FomoAlertService';
 import { ConvergenceDetector } from '../smartMoney/ConvergenceDetector';
+import FomoBuyRecord from '../../models/FomoBuyRecord';
+import { FomoBuyEvent } from './types';
+
+// ── BuyEvent Ledger persistence ────────────────────────────────────────
+// Pure observability: persists every detected BUY to MongoDB.
+// Does NOT influence Telegram alerts, convergence, or any decision logic.
+async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
+  try {
+    await FomoBuyRecord.create({
+      wallet: event.wallet,
+      handle: event.handle || undefined,
+      tokenMint: event.tokenMint,
+      signature: event.signature,
+      solSpent: event.baseAmount || 0,
+      tokenReceived: event.tokenAmount || 0,
+      confidence: event.confidence || 'NONE',
+      detectionReason: event.detectionReason || '',
+      swapProgramDetected: event.swapProgramDetected ?? false,
+      swapProgram: event.swapProgram || undefined,
+      fomoTiers: event.tiers || [],
+      fomoVerified: event.fomoVerified ?? false,
+      smartWalletReputation: event.smartWalletReputation || undefined,
+      qualityScore: event.qualityScore ?? undefined,
+      marketCap: event.marketCap || undefined,
+      liquidity: event.liquidity || undefined,
+      detectedAt: event.timestamp || new Date(),
+      detectionLatencyMs: event.detectionLatencyMs,
+      source: 'fomo_wallet_monitor',
+    });
+  } catch (err: any) {
+    // Duplicate signature (code 11000) is expected and harmless
+    // — polling can see the same tx in consecutive cycles
+    if (err.code === 11000) return;
+    throw err;
+  }
+}
 
 async function main() {
   logger.info('══════════════════════════════════════════════');
@@ -33,21 +69,27 @@ async function main() {
   ConvergenceDetector.initialize();
   logger.info('[FOMO] ConvergenceDetector initialized for pipeline feed');
 
-  // Wire monitor → alert + convergence pipeline
+  // Wire monitor → alert + convergence + event ledger
   fomoWalletMonitor.on('buy', (event) => {
-    // Path 1: Telegram alert (existing)
-    fomoAlertService.sendAlert(event).catch(err => {
+    // Path 1: Telegram alert (existing — UNCHANGED)
+    fomoAlertService.sendAlert(event).catch((err: any) => {
       logger.error(`[FOMO] Alert send error: ${err.message}`);
     });
 
-    // Path 2: Feed main Convergence pipeline (NEW — bypasses PumpPortal)
+    // Path 2: Feed main Convergence pipeline (existing — UNCHANGED)
     // Fire-and-forget: don't block the alert, don't crash on error
     ConvergenceDetector.registerSmartMoneyBuy(
       event.tokenMint,
       event.wallet,
       event.marketCap || 0
-    ).catch(err => {
+    ).catch((err: any) => {
       logger.debug(`[FOMO→CONVERGENCE] registerSmartMoneyBuy error (${event.wallet}→${event.tokenMint}): ${err.message}`);
+    });
+
+    // Path 3: BuyEvent Ledger (NEW — observability, no behavior change)
+    // Fire-and-forget: pure persistence, never blocks alerts or convergence
+    persistBuyEvent(event).catch((err: any) => {
+      logger.debug(`[FOMO→LEDGER] Persist error: ${err.message}`);
     });
   });
 
@@ -67,7 +109,7 @@ const shutdown = (signal: string) => {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-main().catch(err => {
+main().catch((err: any) => {
   logger.error(`[FOMO] Fatal error: ${err.message}`);
   process.exit(1);
 });
