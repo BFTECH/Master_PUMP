@@ -22,6 +22,7 @@ import { PollingScheduler } from '../engines/pollingScheduler/PollingScheduler';
 import { newTokensQueue, tokenTradesQueue, accountTradesQueue } from '../queue/queues';
 import SystemConfigModel, { getSystemConfig } from '../models/SystemConfig';
 import WalletProfile from '../models/WalletProfile';
+import SmartWallet from '../models/SmartWallet';
 import IORedis from 'ioredis';
 import { startMemoryMonitoring } from '../shared/memMonitor';
 import { EventLakeCollector } from './EventLakeCollector';
@@ -38,15 +39,25 @@ async function loadTrackedWallets(pumpPortalClient: PumpPortalClient) {
     const sysConfig = await getSystemConfig();
     const configWallets = sysConfig.trackedWallets || [];
     
-    // Query top ELITE/TRUSTED wallets from WalletProfile (up to 100 max) via indexed projection
+    // PRIMARY SOURCE: ELITE/TRUSTED SmartWallets (trackingEnabled !== false)
+    // This fixes the root cause where only 3 WalletProfiles were tracking-enabled
+    // when 19 SmartWallets exist as ELITE/TRUSTED.
+    const smartWallets = await SmartWallet.find({
+      reputation: { $in: ['ELITE', 'TRUSTED'] },
+      trackingEnabled: { $ne: false }
+    }, { address: 1, wallet: 1 }).limit(100).lean();
+    const smartWalletAddrs = smartWallets.map((sw: any) => sw.address || sw.wallet).filter(Boolean);
+    
+    // SECONDARY SOURCE: WalletProfiles meeting strict quality criteria (legacy)
     const eliteProfiles = await WalletProfile.find({
       $or: [
         { historicalParticipations: { $gte: 5 }, winRate20pct: { $gte: 0.75 }, medianROI24h: { $gte: 1.00 } },
         { historicalParticipations: { $gte: 3 }, winRate20pct: { $gte: 0.60 }, medianROI24h: { $gte: 0.50 } }
       ]
     }, { wallet: 1 }).limit(100).lean();
-
-    const dbWallets = eliteProfiles.map(p => p.wallet).filter(Boolean);
+    const profileWallets = eliteProfiles.map((p: any) => p.wallet).filter(Boolean);
+    
+    const dbWallets = [...new Set([...smartWalletAddrs, ...profileWallets])];
     const walletSet = new Set([...configWallets, ...dbWallets]);
     const currentWallets = Array.from(walletSet).slice(0, 100);
 
@@ -55,7 +66,8 @@ async function loadTrackedWallets(pumpPortalClient: PumpPortalClient) {
     trackedWallets.clear();
     currentWallets.forEach(w => trackedWallets.add(w));
     
-    logger.info(`[INGESTION] Loaded ${trackedWallets.size} tracked smart wallets from DB.`);
+    logger.info(`[INGESTION] SMART_MONEY_TRACKING_BOOTSTRAP tracked=${currentWallets.length} smartWalletsEliteTrusted=${smartWalletAddrs.length} walletProfiles=${profileWallets.length} configWallets=${configWallets.length}`);
+        logger.info(`[INGESTION] Loaded ${trackedWallets.size} tracked smart wallets from DB.`);
 
     // Subscribe to new ones, unsubscribe from removed ones
     for (const w of currentWallets) {

@@ -65,6 +65,7 @@ export interface ISmartWallet extends Document {
   discoveryMetadata?: WalletDiscoveryMetadata;
   
   // Internal tracking
+  trackingEnabled: boolean;
   firstSeenAt: Date;
   lastActiveAt: Date;
   lastTradeAt?: Date;
@@ -140,7 +141,9 @@ const SmartWalletSchema: Schema = new Schema({
   lastActiveAt: { type: Date, default: Date.now, index: true },
   lastTradeAt: { type: Date, index: true },
   lastFomoCheckAt: { type: Date },
-  lastEvaluatedAt: { type: Date, index: true }
+  lastEvaluatedAt: { type: Date, index: true },
+
+  trackingEnabled: { type: Boolean, default: true, index: true }
 }, {
   timestamps: true,
 });
