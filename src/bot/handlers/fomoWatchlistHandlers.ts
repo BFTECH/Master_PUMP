@@ -1,5 +1,6 @@
 import { Context, Markup, Telegraf } from 'telegraf';
 import { fomoWatchlistService } from '../../engines/fomo/FomoWatchlistService';
+import { signalSourceModeService } from '../../engines/fomo/SignalSourceModeService';
 import FomoWatchlist from '../../models/FomoWatchlist';
 
 const BT = '`'; // backtick char for inline code in Telegram messages
@@ -61,6 +62,7 @@ async function buildFomoMainMenu(): Promise<{ text: string; keyboard: any }> {
       [Markup.button.callback('➕ Añadir FOMO', 'fomo_add')],
       [Markup.button.callback('📋 Ver watchlist', 'fomo_list'), Markup.button.callback('🔍 Buscar', 'fomo_search')],
       [Markup.button.callback('🗑 Eliminar / Desactivar', 'fomo_delete_menu')],
+      [Markup.button.callback('⚙️ SIGNAL SOURCE', 'fomo_signal_source')],
       [Markup.button.callback('🔄 Actualizar stats', 'fomo_refresh')],
       [Markup.button.callback('⬅️ Volver', 'fomo_back')],
     ]),
@@ -69,6 +71,30 @@ async function buildFomoMainMenu(): Promise<{ text: string; keyboard: any }> {
 
 // ─── Register all FOMO handlers ────────────────────────────────────────────
 export function registerFomoWatchlistHandlers(bot: Telegraf): void {
+
+  // ── SIGNAL SOURCE DIRECT BUTTON ───────────────────────────────
+  bot.hears('⚙️ SIGNAL SOURCE', async (ctx) => {
+    await ctx.reply('Abriendo menú...');
+    const mode = await signalSourceModeService.getMode();
+    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' : '🌐 ALL SOURCES';
+    const fomoChecked = mode === 'fomo_only' ? '✅ ' : '';
+    const allChecked = mode === 'all_sources' ? '✅ ' : '';
+    await ctx.reply(
+      '⚙️ *SIGNAL SOURCE*\n\n' +
+      'Modo actual:\n\n' +
+      modeLabel + '\n\n' +
+      'Selecciona el modo:',
+      {
+        parse_mode: 'Markdown',
+        ...Markup.inlineKeyboard([
+          [Markup.button.callback(fomoChecked + '🔥 FOMO ONLY', 'fomo_set_mode:fomo_only')],
+          [Markup.button.callback(allChecked + '🌐 ALL SOURCES', 'fomo_set_mode:all_sources')],
+          [Markup.button.callback('⬅️ Volver', 'fomo_refresh')],
+        ]),
+      }
+    );
+  });
+
 
   // ── MAIN MENU BUTTON ────────────────────────────────────────────────────
   bot.hears('🔥 FOMO WATCHLIST', async (ctx) => {
@@ -93,7 +119,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     await ctx.answerCbQuery();
     await ctx.deleteMessage().catch(() => {});
     await ctx.reply('📋 Menú principal:', Markup.keyboard([
-      ['🩺 Salud RPC Detallada', '🔥 FOMO WATCHLIST'],
+      ['🩺 Salud RPC Detallada', '🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
     ]).resize());
   });
 
@@ -397,6 +423,70 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
   // ── FOMO COMMAND ────────────────────────────────────────────────────────
   bot.command('fomo', async (ctx) => {
+    const { text, keyboard } = await buildFomoMainMenu();
+    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
+  });
+
+  // ── ⚙️ SIGNAL SOURCE MODE ───────────────────────────────────────────
+  bot.action('fomo_signal_source', async (ctx) => {
+    await ctx.answerCbQuery();
+    const mode = await signalSourceModeService.getMode();
+    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' : '🌐 ALL SOURCES';
+    const fomoChecked = mode === 'fomo_only' ? '✅ ' : '';
+    const allChecked = mode === 'all_sources' ? '✅ ' : '';
+
+    await ctx.reply(
+      '⚙️ *SIGNAL SOURCE*\n\n' +
+      'Modo actual:\n\n' +
+      modeLabel + '\n\n' +
+      'Selecciona el modo:',
+      {
+        parse_mode: 'Markdown',
+        ...Markup.inlineKeyboard([
+          [Markup.button.callback(fomoChecked + '🔥 FOMO ONLY', 'fomo_set_mode:fomo_only')],
+          [Markup.button.callback(allChecked + '🌐 ALL SOURCES', 'fomo_set_mode:all_sources')],
+          [Markup.button.callback('⬅️ Volver', 'fomo_refresh')],
+        ]),
+      }
+    );
+  });
+
+  bot.action(/^fomo_set_mode:(.+)$/, async (ctx) => {
+    const mode = ctx.match[1] as 'fomo_only' | 'all_sources';
+    const userId = ctx.from!.id;
+    const username = ctx.from?.username || String(userId);
+
+    const result = await signalSourceModeService.setMode(mode, username);
+    await ctx.answerCbQuery();
+
+    if (!result.success) {
+      await ctx.reply('❌ Error al cambiar el modo: ' + (result.error || 'unknown'));
+      return;
+    }
+
+    if (mode === 'fomo_only') {
+      await ctx.reply(
+        '🔥 *SIGNAL MODE UPDATED*\n\n' +
+        'Mode: FOMO VERIFIED ONLY\n\n' +
+        'Only wallets verified in FOMO Watchlist\n' +
+        'can generate Telegram signals.\n\n' +
+        'Updated by: @' + username + '\n' +
+        'Time: ' + new Date().toISOString().substring(11, 16) + ' UTC',
+        { parse_mode: 'Markdown' }
+      );
+    } else {
+      await ctx.reply(
+        '🌐 *SIGNAL MODE UPDATED*\n\n' +
+        'Mode: ALL SOURCES\n\n' +
+        'All currently valid signal sources\n' +
+        'are enabled.\n\n' +
+        'Updated by: @' + username + '\n' +
+        'Time: ' + new Date().toISOString().substring(11, 16) + ' UTC',
+        { parse_mode: 'Markdown' }
+      );
+    }
+
+    // Show updated menu
     const { text, keyboard } = await buildFomoMainMenu();
     await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
   });

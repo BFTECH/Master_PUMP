@@ -3,6 +3,7 @@ import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { txDeduplicator } from './TransactionDeduplicator';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
+import { signalSourceGate } from './SignalSourceGate';
 import { FomoBuyEvent } from './types';
 
 class FomoAlertService {
@@ -28,6 +29,16 @@ class FomoAlertService {
     const chatId = config.pulseAlertChatId;
     if (!chatId) {
       logger.warn('[FOMO_ALERT] No PULSE_ALERT_CHAT_ID configured.');
+      return;
+    }
+
+    // ─── SIGNAL SOURCE GATE: check FOMO ONLY mode ───────────────────
+    const gateResult = await signalSourceGate.evaluate(event.wallet, 'fomo_buy');
+    if (!gateResult.allowed) {
+      logger.info(
+        `[FOMO_ALERT] BLOCKED by gate: ${event.handle} → ${event.tokenMint} ` +
+        `(reason: ${gateResult.reason})`
+      );
       return;
     }
 

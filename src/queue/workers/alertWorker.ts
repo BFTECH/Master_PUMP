@@ -8,6 +8,7 @@ import { MetricsCollector } from '../../shared/metrics';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { getSystemConfig } from '../../models/SystemConfig';
+import { signalSourceGate } from '../../engines/fomo/SignalSourceGate';
 
 let telegramClient: Telegram | null = null;
 try {
@@ -51,6 +52,26 @@ export const alertWorker = new Worker(
       if (!formattedMessage) {
         logger.warn(`[alertWorker] Failed to format message for alert: ${alertId}`);
         return;
+      }
+
+      // ─── SIGNAL SOURCE GATE: FOMO ONLY mode check ────────────────
+      const wallets: string[] = (job.data.smartMoneyContext?.walletAttribution || []).map((a: any) => a.wallet);
+      if (wallets.length > 0) {
+        let allowed = false;
+        for (const w of wallets) {
+          const gateResult = await signalSourceGate.evaluate(w, alert.alertType);
+          if (gateResult.allowed) {
+            allowed = true;
+            break;
+          }
+        }
+        if (!allowed) {
+          logger.info(
+            `[alertWorker] BLOCKED by signal source gate: ${alert.tokenMint} ` +
+            `(alertType=${alert.alertType}, wallets=${wallets.length})`
+          );
+          return;
+        }
       }
 
       if (!channelId) {

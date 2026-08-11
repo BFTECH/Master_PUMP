@@ -136,7 +136,7 @@ bot.action('validate_access', async (ctx) => {
 // ─── SINGLE-BUTTON MENU ─────────────────────────────────────────────────────
 const mainMenu = Markup.keyboard([
   ['🩺 Salud RPC Detallada'],
-  ['🔥 FOMO WATCHLIST'],
+  ['🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
 ]).resize();
 
 // ─── CONNECT DB & START HEALTH POLLING ───────────────────────────────────────
