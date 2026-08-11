@@ -204,7 +204,7 @@ async function main() {
 
     for (const r of toInsert) {
       const tName = r.tier.replace(/[^\w\s]/g, '').trim();
-      const tiers = ['VERIFIED', 'SMART_MONEY'];
+      const tiers = ['SMART_MONEY', 'DISCOVERED'];
       if (tName === 'WHALE') tiers.push('TOP_10');
       else if (tName === 'ELITE') tiers.push('TOP_50');
 
@@ -215,7 +215,7 @@ async function main() {
         { $set: {
           handle: r.handle, wallet: r.wallet,
           displayName: r.fomoHandle ? `@${r.fomoHandle}` : `T ${r.wallet.substring(0, 6)}`,
-          source: r.source, verified: true, isActive: true, tiers,
+          source: r.source, verified: false, isActive: true, tiers,
           firstSeenAt: now, lastVerifiedAt: now, discoveredAt: now, lastUpdated: now,
           followers: 0, following: 0, previousWallets: [], previousHandles: [],
         }},

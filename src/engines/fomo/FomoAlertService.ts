@@ -1,16 +1,16 @@
 import { Telegraf } from 'telegraf';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
+import { txDeduplicator } from './TransactionDeduplicator';
+import { fomoWalletMonitor } from './FomoWalletMonitor';
 import { FomoBuyEvent } from './types';
 
 
 class FomoAlertService {
   private bot: Telegraf | null = null;
-  private sentSignatures: Set<string> = new Set();
 
   /**
    * Initialize the Telegram bot for FOMO alerts.
-   * Uses the same TELEGRAM_TOKEN as pulseBot.
    */
   public init(): void {
     if (!config.telegramToken) {
@@ -23,22 +23,16 @@ class FomoAlertService {
   }
 
   /**
-   * Send a FOMO BUY alert to the configured Telegram chat.
-   * Deduplicates by signature to prevent double alerts.
+   * Send a FOMO BUY alert. Deduplication is handled upstream by
+   * TransactionDeduplicator (Redis + memory).
    */
   public async sendAlert(event: FomoBuyEvent): Promise<void> {
-    // Deduplication by signature
-    if (this.sentSignatures.has(event.signature)) {
-      logger.debug(`[FOMO_ALERT] Duplicate signature ${event.signature}, skipping`);
+    // Double-check dedup (belt and suspenders)
+    if (await txDeduplicator.isDuplicate(event.signature + '_alert')) {
+      logger.debug(`[FOMO_ALERT] Alert already sent for ${event.signature}`);
       return;
     }
-    this.sentSignatures.add(event.signature);
-
-    // Keep set bounded
-    if (this.sentSignatures.size > 10000) {
-      const arr = Array.from(this.sentSignatures);
-      this.sentSignatures = new Set(arr.slice(-5000));
-    }
+    await txDeduplicator.markProcessed(event.signature + '_alert');
 
     const chatId = config.pulseAlertChatId;
     if (!chatId) {
@@ -63,6 +57,7 @@ class FomoAlertService {
         `[FOMO_ALERT] Alert sent: ${event.handle} → ${event.tokenMint} ` +
         `(latency: ${event.detectionLatencyMs}ms)`
       );
+      fomoWalletMonitor.incrementAlertsSent();
     } catch (err: any) {
       logger.error(`[FOMO_ALERT] Failed to send Telegram alert: ${err.message}`);
     }
@@ -135,13 +130,10 @@ MC: ${mcStr}
   }
 
   /**
-   * Clean old signatures from dedup set.
+   * No-op: dedup is now handled by TransactionDeduplicator (Redis + memory).
    */
   public cleanDedupSet(): void {
-    if (this.sentSignatures.size > 5000) {
-      const arr = Array.from(this.sentSignatures);
-      this.sentSignatures = new Set(arr.slice(-2500));
-    }
+    // Handled by TransactionDeduplicator
   }
 }
 

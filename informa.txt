@@ -1,0 +1,240 @@
+═══════════════════════════════════════════════════════════════
+ INFORMACIÓN TÉCNICA — CÓMO FUNCIONA EL SISTEMA DE DETECCIÓN
+        DE WALLETS EN PUMPFUN PARA MASTER PUMP BOT
+═══════════════════════════════════════════════════════════════
+
+Fecha: agosto 2026
+Autor: Sistema FOMO Smart Money Entry Monitor
+Versión del script: discover-traders.ts v4
+
+
+───────────────────────────────────────────────────────────────
+1. ARQUITECTURA GENERAL DEL SISTEMA
+───────────────────────────────────────────────────────────────
+
+El sistema tiene DOS capas independientes:
+
+  A) CAPA DE DESCUBRIMIENTO (scripts/discover-traders.ts)
+     → Encuentra wallets rentables que están comprando en PumpFun.
+     → Corre bajo demanda (manual o programado con cron).
+
+  B) CAPA DE MONITOREO (src/engines/fomo/)
+     → Observa en tiempo real las wallets ya descubiertas.
+     → Corre 24/7 como proceso PM2 (pulse-fomo).
+     → Envía alertas a Telegram cuando detecta un BUY.
+
+Flujo completo:
+
+  discover-traders.ts          FomoWalletMonitor         Telegram
+  ──────────────────          ─────────────────          ────────
+  SOURCE A: FOMO handles  ─┐
+  SOURCE B: On-chain scan  ─┤→ FomoIdentity ──→ 19 wallets ──→ 🔥 BUY ALERT
+  SOURCE C: DexScreener    ─┘  (MongoDB)        monitoreadas
+
+
+───────────────────────────────────────────────────────────────
+2. FUENTES DE DESCUBRIMIENTO (3 fuentes)
+───────────────────────────────────────────────────────────────
+
+SOURCE A — HANDLES CONOCIDOS DE FOMO FAMILY
+─────────────────────────────────────────────
+  • Mapa hardcodeado handle → wallet verificado.
+  • Ejemplo: frankdegods → 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM
+  • Fuente: documentación oficial de FomoScan API.
+  • Limitación: sin FOMOSCAN_API_KEY no se pueden resolver más.
+
+SOURCE B — ESCANEO ON-CHAIN DEL PROGRAMA PUMPFUN
+───────────────────────────────────────────────────
+  • Consulta el programa de PumpFun en Solana:
+    6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P
+
+  • Paso a paso:
+    1. getSignaturesForAddress(programa, {limit: 200})
+       → Obtiene las últimas 200 transacciones del programa.
+
+    2. Para cada transacción:
+       a) getParsedTransaction(signature)
+          → Decodifica la transacción completa.
+       b) Extrae el feePayer (accountKeys[0])
+          → Es la wallet que pagó la transacción = el trader.
+       c) Detecta BUY: compara preTokenBalances vs postTokenBalances
+          → Si el balance de un token pasó de 0 a >0,
+            entonces el trader COMPRÓ ese token.
+       d) Agrega la wallet como candidata.
+
+    3. Deduplicación: ignora wallets ya trackeadas en FomoIdentity.
+
+SOURCE C — TOKENS TENDENCIA EN DEXSCREENER
+─────────────────────────────────────────────
+  • API pública (sin key): https://api.dexscreener.com/latest/dex/search?q=pump
+  • Paso a paso:
+    1. Obtiene los pares de Solana más recientes/tendencia.
+    2. Filtra solo chainId === 'solana'.
+    3. Para cada token (mint):
+       a) getSignaturesForAddress(mint, {limit: 3})
+          → Primeras 3 transacciones del token.
+       b) getParsedTransaction(signature)
+          → Decodifica para encontrar el feePayer.
+       c) El feePayer de la primera transacción = first buyer del token.
+    4. Agrega el first buyer como candidato.
+
+
+───────────────────────────────────────────────────────────────
+3. VALIDACIÓN DE CANDIDATOS (doble capa)
+───────────────────────────────────────────────────────────────
+
+Cada wallet candidata pasa por validación antes de ser insertada:
+
+CAPA 1 — BASE DE DATOS DE TRADES (primaria)
+─────────────────────────────────────────────
+  • Colección: trades (1,375,743 registros históricos)
+  • Se consulta:
+    - countDocuments({wallet})         → total de trades
+    - countDocuments({wallet, side:'buy'}) → cuántos fueron BUY
+    - aggregate sum(amountSol)         → volumen total en SOL
+
+CAPA 2 — ON-CHAIN (fallback para wallets nuevas)
+───────────────────────────────────────────────────
+  • Si la wallet NO tiene historial en la DB:
+    - getSignaturesForAddress(wallet, {limit: 20})
+      → Revisa sus últimas 20 transacciones on-chain.
+    - getBalance(wallet)
+      → Verifica que tenga SOL (descartamos wallets vacías).
+    - Requisito mínimo: ≥ 2 transacciones exitosas.
+
+
+───────────────────────────────────────────────────────────────
+4. SISTEMA DE CLASIFICACIÓN (TIERS)
+───────────────────────────────────────────────────────────────
+
+Basado en volumen + número de trades:
+
+  🐋 WHALE   → ≥ 5,000 trades  Y  ≥ 500 SOL volumen
+  👑 ELITE   → ≥ 500 trades    Y  ≥ 50 SOL volumen
+  ⭐ PRO     → ≥ 50 trades
+  📊 NEW     → < 50 trades (solo insertado si tiene ≥ 10)
+
+Reglas de inserción:
+  • WHALE y ELITE: siempre se insertan.
+  • PRO: siempre se insertan.
+  • NEW: solo si trades ≥ 10 (umbral mínimo).
+  • Wallets sin suficiente historial (> 0 pero < 10 trades): descartadas.
+
+Cada wallet insertada recibe:
+  • FomoIdentity → handle, wallet, tiers, verified=true, isActive=true
+  • SmartWallet → reputation, tradesObserved, realizedPnL, winRate, qualityScore
+
+
+───────────────────────────────────────────────────────────────
+5. SISTEMA DE MONITOREO EN TIEMPO REAL
+───────────────────────────────────────────────────────────────
+
+Una vez insertadas, las wallets entran al monitor 24/7:
+
+  FomoWalletIndex.getActiveFomoWallets()
+       │
+       │ JOIN de 3 colecciones MongoDB:
+       │   fomoidentities + smartwallets + fomotraderrankings
+       │
+       ▼
+  FomoWalletMonitor (2 métodos simultáneos)
+       │
+       ├── WebSocket: accountSubscribe (ValidationCloud WSS)
+       │   → Notificación instantánea cuando la wallet hace algo.
+       │
+       └── Polling HTTP: getSignaturesForAddress cada 5 segundos
+           → Red de seguridad si el WebSocket falla.
+           → Procesa últimas 5 transacciones de cada wallet.
+           → Usa RpcPoolManager con 5 endpoints (round-robin).
+       │
+       ▼
+  Detección de BUY:
+    • getParsedTransaction(signature)
+    • Compara preTokenBalances vs postTokenBalances
+    • BUY = balance de token pasó de 0 → > 0 para el feePayer
+    • Deduplicación por signature (no alertas repetidas)
+       │
+       ▼
+  FomoAlertService → Telegram
+    • Mensaje formateado con:
+      - Handle del trader
+      - Tiers (TOP_10, VERIFIED, SMART_MONEY)
+      - Token comprado (mint + symbol)
+      - Market Cap y liquidez (si disponibles)
+      - SOL gastado
+      - Latencia de detección
+      - Link a Solscan
+
+
+───────────────────────────────────────────────────────────────
+6. USO DEL SCRIPT
+───────────────────────────────────────────────────────────────
+
+Comandos:
+
+  # Descubrir 30 nuevos traders (los inserta automáticamente)
+  npx ts-node scripts/discover-traders.ts --limit=30
+
+  # Solo explorar sin insertar (dry run)
+  npx ts-node scripts/discover-traders.ts --dry-run
+
+  # Solo fuente on-chain (más rápida, sin rate limits de DexScreener)
+  npx ts-node scripts/discover-traders.ts --skip-dex
+
+  # Solo DexScreener (tokens tendencia)
+  npx ts-node scripts/discover-traders.ts --skip-onchain
+
+  # Incluir wallets nuevas (baja el umbral a 1 trade)
+  npx ts-node scripts/discover-traders.ts --min-trades=1
+
+  # Programar en crontab para ejecución automática cada hora:
+  0 * * * * cd /root/workspace/master_pump && npx ts-node scripts/discover-traders.ts --limit=20 --min-trades=10
+
+
+───────────────────────────────────────────────────────────────
+7. COLECCIONES MONGODB INVOLUCRADAS
+───────────────────────────────────────────────────────────────
+
+  fomoidentities      → Identidad verificada handle↔wallet
+  smartwallets        → Métricas on-chain de cada wallet
+  fomotraderrankings  → Snapshots históricos del leaderboard
+  trades              → 1.3M+ trades históricos de PumpFun
+
+  El índice lógico FomoWalletIndex (src/engines/fomo/FomoWalletIndex.ts)
+  construye dinámicamente la lista de wallets activas haciendo JOIN
+  de estas colecciones. NO es una colección separada.
+
+
+───────────────────────────────────────────────────────────────
+8. ESTADO ACTUAL (agosto 2026)
+───────────────────────────────────────────────────────────────
+
+  Wallets activas monitoreadas:  19
+  Proceso PM2:                   pulse-fomo (online, 76 MB RAM)
+  WebSocket:                     accountSubscribe vía ValidationCloud WSS
+  Polling:                       cada 5s vía RpcPoolManager (5 endpoints)
+  Alertas Telegram:              activas (BUY detection funcionando)
+  FOMOSCAN_API_KEY:              NO configurada (pendiente)
+
+  Resultados de la primera ejecución del script:
+    - Run 1 (on-chain): 4 traders nuevos → 14 total
+    - Run 2 (on-chain + DexScreener): 5 traders nuevos → 19 total
+
+
+───────────────────────────────────────────────────────────────
+9. PRÓXIMOS PASOS RECOMENDADOS
+───────────────────────────────────────────────────────────────
+
+  1. Conseguir FOMOSCAN_API_KEY (contactar fomoscan.com)
+     → Permitiría resolver handles FOMO → wallets automáticamente.
+
+  2. Programar el script en crontab (cada 1-6 horas)
+     → Descubrimiento continuo de nuevos traders.
+
+  3. Mejorar la fuente C (DexScreener) para tokens recién creados
+     → Usar la API de token-profiles/latest/v1 para nuevos lanzamientos.
+
+  4. Añadir más handles FOMO conocidos al mapa hardcodeado
+     → Buscar en Twitter/X, Discord, y docs de FomoScan.
+
+═══════════════════════════════════════════════════════════════
