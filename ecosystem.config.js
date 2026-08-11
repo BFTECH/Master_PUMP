@@ -118,6 +118,10 @@ module.exports = {
       node_args: '--max-old-space-size=256',
       max_memory_restart: '350M',
       watch: false,
+      // ── Controles de reinicio para evitar crash loops rápidos ──
+      exp_backoff_restart_delay: 100, // Incremento exponencial de delay (100ms a 15s)
+      max_restarts: 10,               // Detener si falla 10 veces...
+      min_uptime: '30s',              // ...antes de alcanzar 30s de uptime
       env_production: {
         NODE_ENV: 'production',
         TELEGRAM_TOKEN: process.env.TELEGRAM_TOKEN,
