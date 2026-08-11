@@ -26,9 +26,9 @@ class FomoWalletIndexService {
     }
 
     try {
-      // 1. Get all active verified identities
+      // 1. Get all active identities (verified or discovered — all are monitored)
+      //    The 'verified' flag controls alert tier, not monitoring eligibility.
       const identities = await FomoIdentity.find({
-        verified: true,
         isActive: true,
       }).lean();
 
