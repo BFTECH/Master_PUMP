@@ -1,4 +1,4 @@
-import { Telegraf } from 'telegraf';
+import { Telegraf, Markup } from 'telegraf';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { txDeduplicator } from './TransactionDeduplicator';
@@ -61,9 +61,14 @@ class FomoAlertService {
 
     try {
       if (this.bot) {
+        const keyboard = Markup.inlineKeyboard([
+          [Markup.button.url('🟢 COMPRAR', `https://jup.ag/swap/SOL-${event.tokenMint}`)],
+          [Markup.button.url('📊 DexScreener', `https://dexscreener.com/solana/${event.tokenMint}`)],
+        ]);
         await this.bot.telegram.sendMessage(chatId, message, {
           parse_mode: 'HTML',
           link_preview_options: { is_disabled: false },
+          reply_markup: keyboard.reply_markup,
         });
       } else {
         logger.info(`[FOMO_ALERT] (no bot) ${label}: ${event.handle} BUY ${event.tokenMint}`);
