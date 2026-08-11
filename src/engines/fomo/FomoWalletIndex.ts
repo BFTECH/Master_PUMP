@@ -1,0 +1,128 @@
+import { logger } from '../../shared/logger';
+import FomoIdentity, { FomoTier } from '../../models/FomoIdentity';
+import FomoTraderRanking from '../../models/FomoTraderRanking';
+import SmartWallet from '../../models/SmartWallet';
+import { FomoTrackedWallet } from './types';
+
+class FomoWalletIndexService {
+  private refreshIntervalMs = 60_000; // 1 minute
+  private cachedWallets: FomoTrackedWallet[] = [];
+  private lastRefresh = 0;
+
+  /**
+   * Returns the list of active, verified wallets that the realtime monitor
+   * should observe. Optionally filtered by tier.
+   *
+   * Built dynamically from FomoIdentity + SmartWallet + FomoTraderRanking.
+   * NOT a persisted collection — this is a logical index.
+   */
+  public async getActiveFomoWallets(tier?: FomoTier): Promise<FomoTrackedWallet[]> {
+    const now = Date.now();
+    if (now - this.lastRefresh < this.refreshIntervalMs && this.cachedWallets.length > 0) {
+      const filtered = tier
+        ? this.cachedWallets.filter(w => w.tiers.includes(tier))
+        : this.cachedWallets;
+      return filtered;
+    }
+
+    try {
+      // 1. Get all active verified identities
+      const identities = await FomoIdentity.find({
+        verified: true,
+        isActive: true,
+      }).lean();
+
+      if (identities.length === 0) {
+        this.cachedWallets = [];
+        this.lastRefresh = now;
+        return [];
+      }
+
+      const walletAddresses = identities.map(i => i.wallet);
+
+      // 2. Enrich with SmartWallet performance
+      const smartWallets = await SmartWallet.find({
+        address: { $in: walletAddresses }
+      }).lean();
+
+      const perfMap = new Map(
+        smartWallets.map(sw => [sw.address, sw])
+      );
+
+      // 3. Enrich with latest FomoTraderRanking
+      const latestRankings = await FomoTraderRanking.aggregate([
+        { $match: { handle: { $in: identities.map(i => i.handle) } } },
+        { $sort: { observedAt: -1 } },
+        { $group: { _id: '$handle', doc: { $first: '$$ROOT' } } },
+      ]);
+
+      const rankMap = new Map(
+        latestRankings.map(r => [r._id, r.doc])
+      );
+
+      // 4. Build FomoTrackedWallet projections
+      const wallets: FomoTrackedWallet[] = identities.map(identity => {
+        const perf = perfMap.get(identity.wallet);
+        const rank = rankMap.get(identity.handle);
+
+        // Compute tiers
+        const tiers: FomoTier[] = [...identity.tiers];
+        if (perf && ['ELITE', 'TRUSTED'].includes(perf.reputation)) {
+          if (!tiers.includes('SMART_MONEY')) {
+            tiers.push('SMART_MONEY');
+          }
+        }
+
+        return {
+          wallet: identity.wallet,
+          handle: identity.handle,
+          displayName: identity.displayName,
+          tiers,
+          verified: identity.verified,
+          active: identity.isActive,
+          fomoRank: rank?.rank,
+          fomoRankPeriod: rank?.period,
+          fomoFollowers: identity.followers,
+          ourPerformance: perf ? {
+            realizedPnL: perf.realizedPnL,
+            winRate: perf.winRate,
+            medianROI: perf.medianROI,
+            reputation: perf.reputation,
+            qualityScore: perf.qualityScore,
+          } : undefined,
+          lastResolvedAt: identity.lastVerifiedAt || identity.lastUpdated,
+          fomoAsOf: identity.asOf,
+        };
+      });
+
+      this.cachedWallets = wallets;
+      this.lastRefresh = now;
+
+      const filtered = tier
+        ? wallets.filter(w => w.tiers.includes(tier))
+        : wallets;
+
+      return filtered;
+    } catch (err: any) {
+      logger.error(`[FOMO_INDEX] Error building wallet index: ${err.message}`);
+      return this.cachedWallets; // Return stale cache on error
+    }
+  }
+
+  /**
+   * Returns just the wallet addresses (string[]) for efficient lookups.
+   */
+  public async getActiveWalletAddresses(tier?: FomoTier): Promise<string[]> {
+    const wallets = await this.getActiveFomoWallets(tier);
+    return wallets.map(w => w.wallet);
+  }
+
+  /**
+   * Force a refresh on next getActiveFomoWallets() call.
+   */
+  public invalidateCache(): void {
+    this.lastRefresh = 0;
+  }
+}
+
+export const FomoWalletIndex = new FomoWalletIndexService();

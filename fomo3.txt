@@ -1,0 +1,688 @@
+════════════════════════════════════════════════════════════════════════════════
+ FomoWalletIndex Architecture Review
+ Fecha: 2026-08-11
+════════════════════════════════════════════════════════════════════════════════
+
+OBJETIVO: Diseñar la arquitectura para mantener un índice persistente de
+traders FOMO Family con sus wallets verificadas, que alimente un futuro
+monitor en tiempo real de compras.
+
+ESTADO: Solo diseño. NO se implementa código en esta fase.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 1 — AUDITAR LAS FUENTES EXISTENTES
+────────────────────────────────────────────────────────────────────────────────
+
+## 1.1 — SmartWallet (src/models/SmartWallet.ts)
+
+  Colección:     smartwallets
+  Clave única:   address (string, Solana base58)
+  Cantidad:      Variable — se puebla desde PumpPortal on-chain
+
+  Campos de performance (ya existentes):
+    ✅ realizedPnL       — PnL realizado (SOL o USD)
+    ✅ avgROI            — ROI promedio por trade
+    ✅ medianROI         — ROI mediana (más robusta)
+    ✅ winRate           — winRate = wins / (wins + losses)
+    ✅ profitFactor      — factor de profit
+    ✅ roi7d, roi30d, roi90d — ROI por ventana temporal
+    ✅ qualityScore      — score de inteligencia (0-1)
+    ✅ confidence        — confianza en el score
+    ✅ tradesObserved    — total de trades observados
+    ✅ wins / losses     — contadores
+    ✅ consistencyScore  — consistencia de performance
+    ✅ earlyEntryRate    — % entradas tempranas (MC < 100k)
+    ✅ graduationRate    — % tokens que graduaron a Raydium
+    ✅ rugExposure       — % exposición a rugs
+    ✅ averageHoldingTime / medianHoldingTime
+
+  Campos FOMO (ya existentes):
+    ✅ fomoClassification — FOMO_SMART_MONEY | HIDDEN_SMART_MONEY |
+                             FOMO_POPULAR | UNKNOWN
+    ✅ fomoHandle        — handle de FOMO Family
+    ✅ fomoDisplayName   — display name
+    ✅ fomoFollowers     — seguidores
+    ✅ fomoFollowing     — seguidos
+    ✅ fomoAvatar        — URL avatar
+    ✅ fomoAsOf          — timestamp de frescura FomoScan
+    ✅ discoveryMetadata — metadatos de descubrimiento:
+         discoverySource, fomoHandle, fomoIdentityResolved,
+         fomoResolvedAt, firstDiscoveredAt, firstDiscoveredBy,
+         discoveryEvents[]
+
+  Campo de reputación:
+    ✅ reputation — UNKNOWN | OBSERVED | WATCH | TRUSTED | ELITE | BLACKLISTED
+
+  Conclusión: SmartWallet YA tiene tracking completo de performance on-chain
+  + capacidad de almacenar identidad FOMO. Es el modelo más completo del
+  sistema para representar un "trader".
+
+
+## 1.2 — WalletProfile (src/models/WalletProfile.ts)
+
+  Colección:     walletprofiles
+  Clave única:   wallet (string)
+  Cantidad:      Variable
+
+  Campos de performance (ya existentes):
+    ✅ tokensBought        — total tokens comprados
+    ✅ graduatedTokensBought
+    ✅ rugTokensBought
+    ✅ deadTokensBought
+    ✅ avgROI24h, medianROI24h
+    ✅ winRate20pct        — win rate con threshold 20%
+    ✅ totalPnL
+    ✅ avgHoldMinutes
+    ✅ avgEntryMarketCap
+    ✅ recentWinRate20pct, recentAvgROI24h, recent90dSuccessRate
+    ✅ qualityScore, qualityConfidence
+    ✅ history[]           — historial de outcomes por token
+
+  Campos FOMO (ya existentes):
+    ✅ discoveryMetadata   — mismo schema que SmartWallet
+
+  Conclusión: WalletProfile es una vista agregada más ligera, enfocada en
+  performance por token (no por trade). Complementa a SmartWallet.
+
+
+## 1.3 — FomoIdentity (src/models/FomoIdentity.ts)
+
+  Colección:     fomoidentities
+  Clave única:   wallet (string)
+  Cantidad:      Solo las resueltas vía FomoScan o manualmente
+
+  Campos (ya existentes):
+    ✅ wallet       — dirección Solana (unique index)
+    ✅ handle       — FOMO handle (indexado)
+    ✅ displayName
+    ✅ followers
+    ✅ following
+    ✅ avatar
+    ✅ source       — 'fomoscan' por defecto
+    ✅ discoveredAt
+    ✅ lastUpdated
+
+  Campos FALTANTES vs API de FomoScan:
+    ❌ coverPhoto, bio, twitter, fomoCreatedAt
+    ❌ flags.isReferred
+    ❌ wallets.evm (solo tiene wallet como Solana)
+    ❌ asOf (frescura del dato)
+    ❌ requestId
+    ❌ verified (booleano explícito)
+
+  Conclusión: FomoIdentity es el modelo "canonical" para la identidad,
+  pero le faltan 7 campos respecto a lo que la API de FomoScan devuelve.
+
+
+## 1.4 — Wallet Reputation Pipeline
+
+  WalletReputationEngine.evaluateReputation(address):
+    1. Calcula winRate = wins / (wins + losses)
+    2. Asigna reputación: OBSERVED → WATCH → TRUSTED → ELITE
+       Basado en: minTrades, winRate, medianROI
+    3. Enrich con WalletIntelligence (scores de calidad)
+    4. Clasifica FOMO: FOMO_SMART_MONEY | HIDDEN_SMART_MONEY | FOMO_POPULAR
+
+  Ranking disponible vía MongoDB query:
+    db.smartwallets.find({ reputation: { $in: ['ELITE', 'TRUSTED'] } })
+                    .sort({ realizedPnL: -1 }).limit(10)
+
+  ✅ Ya podemos construir un Top 10 por performance on-chain real.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 2 — DEFINIR DOS CONCEPTOS DISTINTOS
+────────────────────────────────────────────────────────────────────────────────
+
+## A. Smart Wallet (ya existe)
+
+  Una wallet que nuestro sistema considera rentable/inteligente según
+  métricas on-chain reales.
+
+  Modelo:    SmartWallet
+  Identidad: address (wallet de Solana)
+  Origen:    PumpPortal → on-chain analysis → scoring
+  Ranking:   Por realizedPnL, winRate, medianROI, qualityScore
+
+## B. FOMO Trader (a construir)
+
+  Una identidad asociada a FOMO Family cuya wallet fue verificada
+  mediante FomoScan (o entrada manual pendiente de verificación).
+
+  Modelo:    FomoIdentity (extendido)
+  Identidad: handle + wallet verificada
+  Origen:    FomoScan API (resolve) o manual
+  Ranking:   Por posición en leaderboard FOMO (externo)
+
+  ⚠️ NO asumir SmartWallet = FOMO Trader. Son entidades distintas:
+     - Un FOMO Trader puede no estar en nuestras SmartWallets (nunca
+       tradeó en PumpFun).
+     - Una SmartWallet puede no tener handle FOMO (HIDDEN_SMART_MONEY).
+
+  La intersección (FOMO_SMART_MONEY) es el sweet spot: trader popular
+  en FOMO que además tiene performance on-chain verificable.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 3 — DISEÑAR FomoWalletIndex
+────────────────────────────────────────────────────────────────────────────────
+
+## Opción A — Extender FomoIdentity
+
+  Ventaja: Un solo modelo. Menos duplicación.
+  Desventaja: Mezcla identidad (estable) con ranking (temporal).
+              El unique index en wallet impide múltiples identidades
+              históricas para la misma wallet.
+
+## Opción B — Nuevo modelo FomoWalletIndexEntry  [RECOMENDADO]
+
+  Ventaja: Separación clara. FomoIdentity = quién es.
+           FomoWalletIndexEntry = estado actual para el monitor.
+  Desventaja: Un modelo más que mantener.
+
+  ⚠️ PERO: El usuario pide EXPLÍCITAMENTE no implementar todavía.
+     Este reporte solo evalúa.
+
+## Recomendación final: Extender FomoIdentity + crear FomoTraderRanking
+
+  NO crear FomoWalletIndex como modelo separado. En su lugar:
+
+  1. EXTENDER FomoIdentity con los 7 campos faltantes de la API.
+     → Se convierte en la fuente canónica de identidad handle↔wallet.
+
+  2. CREAR FomoTraderRanking (nuevo) para snapshots periódicos
+     del leaderboard.
+     → Separa identidad de posición en ranking.
+
+  3. SmartWallet YA contiene la relación wallet→performance→fomoHandle.
+     → No necesita otro índice.
+
+  Justificación:
+    - SmartWallet YA tiene todos los campos de performance + fomoHandle.
+    - FomoIdentity extendida YA tiene la identidad completa.
+    - Solo falta el ranking temporal → FomoTraderRanking.
+
+  Esto evita crear un tercer modelo redundante.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 4 — DEFINIR IDENTIDAD ÚNICA
+────────────────────────────────────────────────────────────────────────────────
+
+Análisis de opciones:
+
+## Clave única: fomoHandle
+
+  ❌ PROBLEMA: Un handle puede cambiar de wallet.
+     Si @trader migra de wallet A a wallet B, el índice debe reflejar
+     la wallet ACTUAL, no la histórica.
+  ❌ PROBLEMA: Dos handles distintos podrían apuntar a la misma wallet
+     (raro pero posible).
+
+## Clave única: solanaWallet
+
+  ✅ VENTAJA: Una wallet es inmutable. Es el identificador más estable.
+  ⚠️ TRADEOFF: Si una wallet se asocia a dos handles FOMO distintos,
+     solo se guarda el último (o hay que usar array).
+
+## Clave compuesta: fomoHandle + solanaWallet
+
+  ✅ VENTAJA: Permite trazabilidad histórica completa.
+  ❌ PROBLEMA: Complejidad innecesaria para el caso de uso principal
+     (monitorear la wallet actual de un top trader).
+
+## Recomendación:
+
+  FomoIdentity:
+    Clave única: wallet (ya existe)
+    handle: indexado, NO único
+    isActive: boolean (marca si es la wallet actual del handle)
+
+  Si @frankdegods cambia de wallet A → wallet B:
+    - Documento wallet=A: handle='frankdegods', isActive=false
+    - Documento wallet=B: handle='frankdegods', isActive=true
+    - Ambos coexisten. El monitor usa isActive=true.
+
+  Si una wallet tiene múltiples handles (raro):
+    - El campo handle almacena el MÁS RECIENTE.
+    - Se puede añadir previousHandles[] para trazabilidad histórica.
+
+  FomoTraderRanking:
+    Clave compuesta: handle + period + observedAt
+    → Permite múltiples snapshots del mismo handle en distintos momentos.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 5 — DEFINIR EL REGISTRO TOP TRADER (FomoTraderRanking)
+────────────────────────────────────────────────────────────────────────────────
+
+Diseño conceptual — NO implementar todavía:
+
+  Modelo: FomoTraderRanking
+
+  {
+    handle: string,                    // 'frankdegods'
+    period: '24h' | '7d' | '30d' | 'all',
+    rank: number,                      // posición #1, #2, ...
+    pnl: number,                       // PnL reportado por FOMO
+    roi: number,                       // ROI reportado por FOMO
+    winRate: number,                   // win rate reportado por FOMO
+    followers: number,                 // seguidores en FOMO
+    observedAt: Date,                  // cuándo observamos este ranking
+    source: 'fomo_leaderboard' | 'manual' | 'fomoscan',
+    solanaWallet?: string,            // resuelta posteriormente
+    verified: boolean                  // true si FomoScan confirmó
+  }
+
+  ⚠️ IMPORTANTE: El ranking de FOMO Family NO es lo mismo que nuestro
+     ranking de SmartWallets. Van en colecciones separadas. No mezclar.
+
+  Relación con FomoIdentity:
+    FomoTraderRanking.handle → FomoIdentity.handle → FomoIdentity.wallet
+    (el ranking apunta a la identidad, la identidad tiene la wallet)
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 6 — ESTRATEGIA DE INGESTA DEL TOP 10
+────────────────────────────────────────────────────────────────────────────────
+
+## Fuente A — SmartWallets propias (⭐⭐⭐⭐⭐ YA DISPONIBLE)
+
+  Pipeline:
+    PumpPortal → on-chain trades → SmartWallet scoring → ranking por PnL
+
+  Query para Top 10:
+    db.smartwallets.find({
+      reputation: { $in: ['ELITE', 'TRUSTED'] },
+      tradesObserved: { $gte: 10 }
+    }).sort({ realizedPnL: -1 }).limit(10)
+
+  Para añadir capa FOMO (cuando haya API key):
+    Top 10 SmartWallets → FomoScanClient.getIdentityByWallet() batch
+    → enriquecer fomoHandle, fomoClassification, discoveryMetadata
+
+  ✅ YA FUNCIONA sin FomoScan.
+  ✅ Performance real > fama social.
+  ⚠️ No garantiza que sean "Top 10 de FOMO Family" (son top 10 de
+     PumpFun on-chain, que es más relevante para nuestro caso de uso).
+
+
+## Fuente B — Handles curados manualmente (⭐⭐⭐⭐)
+
+  Pipeline:
+    Abrir fomo.family/leaderboard → copiar top 10 handles →
+    FomoScanClient.resolveBatch([{ handle: '...' }, ...]) →
+    wallets verificadas → FomoIdentity.upsert + FomoTraderRanking.insert
+
+  ✅ Garantiza que son exactamente los top 10 de FOMO.
+  ✅ Riesgo cero (manual, no automatizado).
+  ❌ Requiere acción manual periódica (¿semanal?).
+
+  Frecuencia recomendada: Semanal (el top 10 no cambia a diario).
+
+
+## Fuente C — Automatización autorizada
+
+  Estado: NOT AVAILABLE
+
+  fomo.family NO ofrece API pública para leaderboard.
+  prod-api.fomo.family requiere sesión (403 sin cookies).
+  No existe mecanismo oficial para extraer handles del leaderboard
+  sin interacción manual.
+
+  Alternativas NO permitidas (excluidas explícitamente):
+    ❌ Scraping del DOM de fomo.family (requiere Puppeteer + login)
+    ❌ POST /transfers/v2/send fake (método de FomoScan extension)
+    ❌ Ingeniería inversa de endpoints privados
+
+  Si en el futuro FOMO Family expone un endpoint público/autorizado
+  de leaderboard, se podría añadir como fuente C.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 7 — DISEÑAR EL FLUJO HÍBRIDO
+────────────────────────────────────────────────────────────────────────────────
+
+                  ┌─────────────────────────┐
+                  │ FOMO LEADERBOARD        │
+                  │ (manual, semanal)       │
+                  │ @frankdegods, @toly...  │
+                  └────────────┬────────────┘
+                               │
+                               ▼
+                  ┌─────────────────────────┐
+                  │ FomoScan API v1.1       │
+                  │ POST /v1/resolve        │
+                  │ (handle → wallet)       │
+                  └────────────┬────────────┘
+                               │
+                               ▼
+                  ┌─────────────────────────┐
+                  │ VERIFIED SOLANA WALLET  │
+                  └────────────┬────────────┘
+                               │
+                               ▼
+                  ┌─────────────────────────┐
+                  │ FomoIdentity (extended) │
+                  │ wallet + handle + ...   │
+                  └────────────┬────────────┘
+                               │
+                               ▼
+                  ┌─────────────────────────┐
+                  │ FomoTraderRanking       │
+                  │ handle, period, rank    │
+                  └────────────┬────────────┘
+                               │
+                               │
+  SmartWallets ──reverse──────┘
+  (on-chain PnL)   lookup
+       │
+       ▼
+  ┌─────────────────────────────────────────┐
+  │         MONITOR (FUTURO)                │
+  │  getActiveFomoWallets()                 │
+  │  → wallets verificadas + activas        │
+  └─────────────────────────────────────────┘
+
+
+  RUTA 1 (forward):  handle → FomoScan → wallet → FomoIdentity
+  RUTA 2 (reverse):  wallet → FomoScan → handle → FomoIdentity
+
+  Ambas convergen en FomoIdentity como fuente canónica.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 8 — NO CONFUNDIR RANKING CON PERFORMANCE
+────────────────────────────────────────────────────────────────────────────────
+
+Dos dimensiones independientes:
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ FOMO RANKING (externo, del leaderboard)                     │
+  │                                                             │
+  │ Fuente:   fomo.family/leaderboard (manual)                  │
+  │ Modelo:   FomoTraderRanking                                 │
+  │ Métricas: rank, pnl (reportado por FOMO), roi (FOMO),       │
+  │           winRate (FOMO), followers                         │
+  │ Significado: "Este trader es popular en FOMO Family"        │
+  └─────────────────────────────────────────────────────────────┘
+
+  ┌─────────────────────────────────────────────────────────────┐
+  │ OUR PERFORMANCE (interno, on-chain verificado)              │
+  │                                                             │
+  │ Fuente:   PumpPortal + on-chain analysis                    │
+  │ Modelo:   SmartWallet                                       │
+  │ Métricas: realizedPnL, avgROI, medianROI, winRate,          │
+  │           profitFactor, qualityScore                        │
+  │ Significado: "Este trader tiene performance real verificable│
+  │              en Solana"                                     │
+  └─────────────────────────────────────────────────────────────┘
+
+  Ejemplo concreto de por qué NO mezclar:
+
+    Trader @abc:
+      FOMO rank:       #3   (muy popular)
+      Nuestro ranking: #17  (performance real más modesta)
+      FOMO PnL:        +$150,000  (reportado por FOMO)
+      Nuestro PnL:     +$82,000   (observado on-chain)
+
+    Trader @xyz:
+      FOMO rank:       #45  (poco popular)
+      Nuestro ranking: #2   (excelente performance real)
+      FOMO PnL:        +$12,000   (reportado)
+      Nuestro PnL:     +$340,000  (observado on-chain)
+
+  ⚠️ El trader @xyz es mejor para copy-trading aunque sea #45 en FOMO.
+  Nuestro sistema ya lo detecta. FomoScan solo añade el handle.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 9 — DEFINIR EL CONTRATO PARA EL FUTURO MONITOR
+────────────────────────────────────────────────────────────────────────────────
+
+Interfaz conceptual (NO implementar):
+
+  interface FomoTrackedWallet {
+    wallet: string;          // Solana address (única, inmutable)
+    handle: string;          // FOMO handle actual
+    displayName?: string;
+    rank?: number;           // posición en último snapshot FOMO
+    rankPeriod?: string;     // '24h' | '7d' | '30d' | 'all'
+    verified: boolean;       // true = FomoScan confirmó
+    active: boolean;         // true = wallet actual del handle
+    fomoFollowers?: number;
+    ourPerformance: {        // métricas on-chain propias
+      realizedPnL: number;
+      winRate: number;
+      medianROI: number;
+      reputation: string;   // ELITE | TRUSTED | etc.
+    };
+    lastResolvedAt: Date;   // última vez que FomoScan confirmó
+    asOf: Date;             // timestamp de frescura FomoScan
+  }
+
+  Método que deberá exponer el índice:
+
+    getActiveFomoWallets(): Promise<FomoTrackedWallet[]>
+
+  El monitor (futuro) solo necesita llamar este método y recibir
+  la lista de wallets activas y verificadas para suscribirse a
+  sus transacciones vía WebSocket/RPC.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 10 — SEGURIDAD
+────────────────────────────────────────────────────────────────────────────────
+
+  Reglas de entrada al índice:
+
+  ┌──────────┬──────────────┬───────────┬──────────────────────┐
+  │ Source   │ Verificación │ Requisito │ Acción               │
+  ├──────────┼──────────────┼───────────┼──────────────────────┤
+  │ fomoscan │ verified=true│ FomoScan  │ Entrada automática   │
+  │          │              │ API resp. │ al índice activo     │
+  ├──────────┼──────────────┼───────────┼──────────────────────┤
+  │ manual   │ verified=    │ Pendiente │ Almacenado pero NO   │
+  │          │ false        │ FomoScan  │ monitorizado aún     │
+  ├──────────┼──────────────┼───────────┼──────────────────────┤
+  │ manual   │ verified=true│ FomoScan  │ Promovido a monitor  │
+  │          │ (post)       │ confirmó  │                      │
+  ├──────────┼──────────────┼───────────┼──────────────────────┤
+  │ unknown  │ —            │ —         │ NUNCA entra al índice│
+  └──────────┴──────────────┴───────────┴──────────────────────┘
+
+  ⚠️ Una wallet de fuente desconocida NUNCA debe terminar
+     automáticamente en el índice sin verificación.
+
+  El futuro monitor solo escucha wallets con:
+    source = 'fomoscan' AND verified = true AND active = true
+
+  Las entradas manuales requieren confirmación posterior vía
+  FomoScan antes de ser monitorizadas.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 11 — API KEY
+────────────────────────────────────────────────────────────────────────────────
+
+  FOMOSCAN_API_KEY:  ❌ NO CONFIGURADA
+  Estado FomoScan:   BLOCKED — API KEY REQUIRED
+
+  El diseño de arquitectura es independiente de la disponibilidad
+  de API key. Todas las resoluciones handle↔wallet están diseñadas
+  para funcionar con FomoScan cuando la key esté disponible.
+
+  Mientras tanto:
+    - SmartWallets siguen funcionando (fuente A).
+    - La curación manual (fuente B) se puede preparar sin key.
+    - El modelo FomoIdentity se puede extender sin key.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 12 — NO IMPLEMENTAR TODAVÍA (restricciones)
+────────────────────────────────────────────────────────────────────────────────
+
+  NO modificar:
+    ✅ AlphaScoreEngine
+    ✅ RiskEngine
+    ✅ ConvergenceDetector
+    ✅ Telegram signal pipeline
+    ✅ Ejecución de trades
+    ✅ PM2 / producción
+
+  El FomoWalletIndex es una capa independiente que no interfiere
+  con el pipeline existente.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ FASE 13 — RESULTADO FINAL
+────────────────────────────────────────────────────────────────────────────────
+
+## 1. FUENTES EXISTENTES
+
+  | Dato              | Fuente              | Modelo           | Disponible |
+  |-------------------|---------------------|------------------|------------|
+  | wallet            | PumpPortal on-chain | SmartWallet      | ✅ AHORA   |
+  | PnL               | Trade reconstruction| SmartWallet      | ✅ AHORA   |
+  | ROI               | Trade reconstruction| SmartWallet      | ✅ AHORA   |
+  | winRate           | Trade reconstruction| SmartWallet      | ✅ AHORA   |
+  | profitFactor      | Trade reconstruction| SmartWallet      | ✅ AHORA   |
+  | qualityScore      | WalletIntelligence  | SmartWallet      | ✅ AHORA   |
+  | FOMO handle       | FomoScan API        | FomoIdentity     | ❌ API KEY  |
+  | FOMO rank         | fomo.family (manual)| FomoTraderRanking| ❌ MANUAL   |
+  | FOMO followers    | FomoScan API        | FomoIdentity     | ❌ API KEY  |
+  | FOMO PnL (social) | fomo.family (manual)| FomoTraderRanking| ❌ MANUAL   |
+
+## 2. MODELOS EXISTENTES — RESPONSABILIDADES
+
+  | Modelo        | Responsabilidad                              | Clave única |
+  |---------------|----------------------------------------------|-------------|
+  | SmartWallet   | Performance on-chain + identidad FOMO ligera | address     |
+  | WalletProfile | Agregación de performance por token          | wallet      |
+  | FomoIdentity  | Identidad canónica FOMO (handle↔wallet)      | wallet      |
+
+  SmartWallet YA contiene campos FOMO. No está duplicando a FomoIdentity
+  porque:
+  - SmartWallet es el modelo operacional (usado por ConvergenceDetector,
+    SignalEngine, AlertFormatter).
+  - FomoIdentity es el modelo canónico de identidad (fuente de verdad
+    para handle↔wallet).
+
+  La relación es: SmartWallet.fomoHandle se sincroniza desde FomoIdentity.
+
+## 3. MODELO RECOMENDADO
+
+  ❌ NO crear FomoWalletIndex como modelo nuevo.
+     → Es redundante: SmartWallet + FomoIdentity ya cubren el índice.
+
+  ✅ EXTENDER FomoIdentity con 7 campos faltantes:
+     coverPhoto, bio, twitter, fomoCreatedAt, flags.isReferred,
+     wallets.evm, asOf, requestId, verified, isActive.
+
+  ✅ CREAR FomoTraderRanking como modelo nuevo:
+     → Para snapshots periódicos del leaderboard de FOMO.
+     → Separado de la identidad (FomoIdentity) y de la performance
+       (SmartWallet).
+
+## 4. IDENTIDAD ÚNICA
+
+  FomoIdentity:
+    Clave única: wallet (la wallet es inmutable)
+    handle: indexado pero NO único (un handle puede cambiar de wallet)
+    isActive: true para la wallet actual del handle
+    previousHandles: array opcional para trazabilidad
+
+  Si handle cambia de wallet → dos documentos, uno con isActive=false.
+  Si wallet se asocia a múltiples handles → el campo handle guarda el
+  más reciente; previousHandles guarda el historial.
+
+## 5. TOP 10 INGESTION
+
+  | Fuente                       | Disponible ahora | Requiere API key | Requiere acción manual |
+  |------------------------------|:---:|:---:|:---:|
+  | A: SmartWallets propias      | ✅  | ❌  | ❌  |
+  | B: Handles curados manualmente| ❌  | ✅  | ✅  |
+  | C: Automatización autorizada | ❌  | —   | — (no disponible)     |
+
+## 6. FLUJO FINAL PROPUESTO
+
+  FOMO LEADERBOARD (manual)
+       ↓
+  Top 10 handles
+       ↓
+  FomoScan POST /v1/resolve
+       ↓
+  Verified Solana wallets
+       ↓
+  FomoIdentity (extended)  ←── también alimentado por SmartWallets
+       ↓                        (reverse lookup cuando haya API key)
+  FomoTraderRanking (snapshots)
+       ↓
+  getActiveFomoWallets()
+       ↓
+  FUTURE: Realtime Wallet Monitor
+       ↓
+  FUTURE: BUY detection → Telegram
+
+## 7. CAMBIOS DE CÓDIGO (clasificación)
+
+  CRITICAL (necesarios para activar el índice):
+    NINGUNO — primero se necesita FOMOSCAN_API_KEY.
+
+  RECOMMENDED (antes de activar):
+    1. Extender FomoIdentity con los 7 campos faltantes.
+    2. Añadir campo isActive a FomoIdentity.
+    3. Crear modelo FomoTraderRanking.
+
+  OPTIONAL (mejoras de calidad):
+    4. Añadir previousHandles[] a FomoIdentity.
+    5. Script de sync bidireccional SmartWallet ↔ FomoIdentity.
+    6. Endpoint getActiveFomoWallets() como método del índice.
+
+  NONE (no se recomienda cambiar):
+    - SmartWallet (ya tiene todos los campos necesarios).
+    - WalletProfile (no necesita cambios para este caso de uso).
+    - FomoScanClient (ya implementa los endpoints necesarios).
+
+## 8. PRÓXIMO P0 (NO implementar todavía)
+
+  Orden recomendado:
+
+  Paso 1: Obtener FOMOSCAN_API_KEY
+  Paso 2: Extender FomoIdentity con campos faltantes
+  Paso 3: Resolver top 10 handles reales vía FomoScan
+  Paso 4: Crear colección FomoTraderRanking con primer snapshot
+  Paso 5: Validar wallets (formato Solana, verificación)
+  Paso 6: Implementar getActiveFomoWallets()
+  Paso 7: Activar monitor en tiempo real (siguiente P0)
+
+
+────────────────────────────────────────────────────────────────────────────────
+ CONCLUSIÓN
+────────────────────────────────────────────────────────────────────────────────
+
+  El sistema YA tiene:
+    1. ✅ Cómo identificar un Top Trader → SmartWallet.reputation + PnL
+    2. ✅ Cómo convertir handle en wallet → FomoScanClient.resolveBatch()
+    3. ✅ Dónde almacenar la relación → FomoIdentity (a extender)
+    4. ✅ Cómo diferenciar ranking FOMO de performance propia →
+       FomoTraderRanking vs SmartWallet
+    5. ⚠️ Cómo actualizar la lista → Fuente A (automática, ya funciona)
+       + Fuente B (manual, requiere API key)
+    6. ✅ Qué interfaz entregar al monitor → getActiveFomoWallets()
+
+  La arquitectura está lista. Solo falta:
+    - FOMOSCAN_API_KEY (para Fuente B y reverse lookup).
+    - Extender FomoIdentity (7 campos, 30 min de trabajo).
+    - Crear FomoTraderRanking (modelo nuevo, 15 min de trabajo).
+
+  Con estos 3 elementos, el camino hacia el monitor en tiempo real
+  está completamente definido:
+
+    TOP 10 FOMO → WALLETS VERIFICADAS → MONITOREO REAL-TIME →
+    "@Trader compró TOKEN" → [ 🟢 COMPRAR ]
+
+════════════════════════════════════════════════════════════════════════════════
+ FIN DEL REPORTE
+════════════════════════════════════════════════════════════════════════════════

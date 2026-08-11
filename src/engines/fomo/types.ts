@@ -1,0 +1,60 @@
+import { FomoTier, IFomoIdentity } from '../../models/FomoIdentity';
+
+/**
+ * Projection of a FOMO-tracked wallet for the realtime monitor.
+ * Built dynamically from FomoIdentity + SmartWallet + FomoTraderRanking.
+ * NOT persisted as a collection.
+ */
+export interface FomoTrackedWallet {
+  wallet: string;
+  handle: string;
+  displayName?: string;
+  tiers: FomoTier[];
+  verified: boolean;
+  active: boolean;
+
+  // FOMO social
+  fomoRank?: number;
+  fomoRankPeriod?: string;
+  fomoFollowers?: number;
+
+  // Our on-chain performance (from SmartWallet)
+  ourPerformance?: {
+    realizedPnL?: number;
+    winRate?: number;
+    medianROI?: number;
+    reputation?: string;
+    qualityScore?: number;
+  };
+
+  lastResolvedAt: Date;
+  fomoAsOf?: Date;
+}
+
+/**
+ * Internal event emitted when a FOMO-tracked wallet makes a BUY.
+ * This is NOT a trade order — it's a detection event.
+ */
+export interface FomoBuyEvent {
+  wallet: string;
+  handle: string;
+  signature: string;
+  slot: number;
+  timestamp: Date;
+
+  tokenMint: string;
+  tokenSymbol?: string;
+  tokenName?: string;
+  baseAmount?: number;
+  tokenAmount?: number;
+
+  marketCap?: number;
+  liquidity?: number;
+  price?: number;
+
+  tiers: FomoTier[];
+  fomoRank?: number;
+
+  // Latency metrics
+  detectionLatencyMs?: number;
+}

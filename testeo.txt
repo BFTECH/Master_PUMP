@@ -1,0 +1,450 @@
+================================================================================
+FomoScan API v1.1 — `resolve` Audit
+Fecha: 2026-08-11
+================================================================================
+
+## 1. DOCUMENTACIÓN OFICIAL
+
+La documentación oficial OpenAPI/Swagger se encuentra en:
+
+  https://api-production-9541.up.railway.app/docs
+
+Especificación OpenAPI 3.1.0 completa (JSON):
+
+  https://api-production-9541.up.railway.app/docs/json
+
+Título:        FomoScan Identity API
+Versión:       1.1.0
+Descripción:   "Resolve a FOMO trader handle to their on-chain wallet
+                addresses, and any wallet back to the trader — with the
+                trader's FOMO profile."
+
+Website:       https://fomoscan.sh
+Contacto:      https://fomoscan.com
+
+La web de FomoScan (fomoscan.sh, v1.1) es un frontend Next.js que permite
+buscar handles manualmente. Sugiere handles públicos: @frankdegods,
+@wallstreetbets, @toly.
+
+Descripción oficial: "search any handle. verify their solana & ethereum
+wallets. see who follows who."
+
+
+## 2. ENDPOINT `resolve` — DOCUMENTACIÓN OFICIAL
+
+METHOD:  POST
+URL:     https://api.fomoscan.sh/v1/resolve
+         (alias: https://api-production-9541.up.railway.app/v1/resolve)
+
+AUTH:    Bearer token (formato: fsk_live_... / fsk_test_...)
+         Alternativa: header X-Api-Key
+
+SCOPES REQUERIDOS:
+  - identity:bulk     (siempre)
+  - identity:forward  (cuando hay items {handle} o {twitter})
+  - identity:reverse  (cuando hay items {chain, address})
+
+HEADERS:
+  Content-Type:  application/json
+  Authorization: Bearer fsk_live_xxxxxxxx
+
+REQUEST BODY:
+{
+  "items": [
+    // Opción A: handle de FOMO Family
+    { "handle": "string" },         // minLength: 1, maxLength: 64
+                                    // case-insensitive, leading @ stripped
+
+    // Opción B: handle de Twitter/X
+    { "twitter": "string" },        // minLength: 1, maxLength: 128
+                                    // acepta @handle, bare handle, o URL de perfil
+
+    // Opción C: wallet on-chain
+    { "chain": "solana" | "evm", "address": "string" }
+                                    // address: minLength: 1, maxLength: 128
+  ]
+}
+
+Máximo: 100 items por request. Si se excede, error BATCH_TOO_LARGE.
+
+RESPONSE (200):
+{
+  "data": {
+    "results": [
+      {
+        "input": { ... },              // el input original
+        "kind": "handle" | "twitter" | "wallet",
+        "status": "observed" | "not_observed",
+        "identity": {                  // solo si status = "observed"
+          "handle": "string",          // fomo.family username
+          "displayName": "string | null",
+          "avatar": "string | null",   // URL de imagen de perfil
+          "coverPhoto": "string | null",
+          "bio": "string | null",
+          "twitter": "string | null",
+          "fomoCreatedAt": "string | null",  // datetime ISO
+          "followers": integer,
+          "following": integer,
+          "flags": {
+            "isReferred": boolean
+          },
+          "wallets": {
+            "solana": "string | null",  // wallet Solana verificada
+            "evm": "string | null"      // wallet EVM verificada
+          }
+        }
+      }
+    ]
+  },
+  "meta": {
+    "asOf": "string (datetime ISO)",  // frescura de los datos
+    "requestId": "string"
+  }
+}
+
+IMPORTANTE: items no resueltos devuelven "not_observed", NUNCA un 404
+top-level. Un 404 a nivel de request solo ocurre si la ruta no existe.
+
+ERRORES:
+  Código HTTP  | error.code          | Significado
+  -------------|---------------------|----------------------------------
+  400          | VALIDATION_ERROR    | Request malformado
+  400          | BATCH_TOO_LARGE     | > 100 items
+  401          | UNAUTHORIZED        | API key inválida o ausente
+  403          | FORBIDDEN_SCOPE     | API key sin scopes requeridos
+  403          | FORBIDDEN           | Acceso denegado
+  403          | B2B_DISABLED        | API key deshabilitada
+  429          | RATE_LIMITED        | Rate limit excedido (+retryAfter)
+  429          | QUOTA_EXCEEDED      | Cuota mensual agotada
+
+Formato de error:
+{
+  "error": {
+    "code": "UNAUTHORIZED",
+    "message": "invalid or missing API key",
+    "retryAfter": integer   // solo en RATE_LIMITED
+  }
+}
+
+
+## 3. ENDPOINTS ALTERNATIVOS (individuales)
+
+### 3a. GET /v1/identities/by-handle/{handle}
+Resuelve UN solo handle → identidad verificada.
+
+  METHOD:  GET
+  URL:     https://api.fomoscan.sh/v1/identities/by-handle/{handle}
+  AUTH:    Bearer token (mismo formato)
+
+  Parámetro: handle (path) — case-insensitive, leading @ stripped
+  Ejemplo:  GET /v1/identities/by-handle/frankdegods
+
+  Respuestas:
+    200 — handle resuelto con wallet verificada
+    404 NOT_OBSERVED — handle desconocido o sin wallet verificada
+    401/403/429 — errores de autenticación/cuota
+
+### 3b. GET /v1/identities/by-wallet/{chain}/{address}
+Resuelve wallet → identidad(es) verificada(s).
+
+  METHOD:  GET
+  URL:     https://api.fomoscan.sh/v1/identities/by-wallet/{chain}/{address}
+  AUTH:    Bearer token
+
+  chain: "solana" | "svm" | "evm" | "ethereum"
+
+### 3c. GET /v1/identities/by-twitter/{handle}
+Resuelve Twitter/X → identidad(es) verificada(s).
+
+
+## 4. HANDLES PÚBLICOS DE PRUEBA
+
+Extraídos de la web oficial de FomoScan (fomoscan.sh):
+  - @frankdegods
+  - @wallstreetbets
+  - @toly
+
+Del código fuente del proyecto (FOMO_DEEP_TECHNICAL_AUDIT.md):
+  - @Whale (mencionado como ejemplo en fomo.family)
+
+Todos son handles públicos visibles en la UI de FomoScan.
+
+
+## 5. PRUEBA REAL — RESULTADOS
+
+Se ejecutaron 4 tests contra el endpoint real.
+
+### TEST 1 — POST /v1/resolve sin API key
+
+  HTTP STATUS:  401
+  BODY:
+  {
+    "error": {
+      "code": "UNAUTHORIZED",
+      "message": "invalid or missing API key"
+    }
+  }
+
+### TEST 2 — POST /v1/resolve con API key inválida
+
+  HTTP STATUS:  401
+  BODY:
+  {
+    "error": {
+      "code": "UNAUTHORIZED",
+      "message": "invalid or missing API key"
+    }
+  }
+
+### TEST 3 — GET /v1/identities/by-wallet sin API key
+
+  HTTP STATUS:  401
+  BODY:
+  {
+    "error": {
+      "code": "UNAUTHORIZED",
+      "message": "invalid or missing API key"
+    }
+  }
+
+### TEST 4 — POST /v1/resolve a api-production-9541.up.railway.app sin key
+
+  HTTP STATUS:  401
+  BODY:         (mismo formato que TEST 1)
+
+CONCLUSIÓN DE PRUEBAS:
+  - La API está ONLINE y responde en < 2s.
+  - Ambos dominios (api.fomoscan.sh y api-production-9541.up.railway.app)
+    apuntan al mismo backend (Railway, hikari).
+  - TODOS los endpoints requieren autenticación. Sin API key, respuesta
+    consistente: 401 UNAUTHORIZED.
+  - El formato de error coincide exactamente con la especificación OpenAPI.
+
+
+## 6. API KEY — ESTADO ACTUAL
+
+Variable de entorno: FOMOSCAN_API_KEY
+
+  .env local (/root/workspace/master_pump/.env):       NO EXISTE
+  .env producción (/var/www/master_pump/.env):          NO EXISTE
+  environment actual del proceso:                        NO CONFIGURADA
+  ecosystem.config.js (PM2):                             NO LISTADA
+
+El código existente (FomoScanClient.ts) ya está preparado para usar la
+API key. Si se configurara FOMOSCAN_API_KEY, el cliente se inicializaría
+automáticamente con:
+  - Base URL: https://api.fomoscan.sh
+  - Auth: Bearer {apiKey}
+  - Timeout: 10s
+
+ESTADO: ❌ API KEY REQUIRED — No hay key configurada en ningún entorno.
+
+Para obtener una API key, contactar a FomoScan:
+  - Web: https://fomoscan.com
+  - Docs: https://api-production-9541.up.railway.app/docs
+
+
+## 7. CAMPOS RELEVANTES EN LA RESPUESTA (según OpenAPI)
+
+| Campo           | Existe | Tipo            | Descripción                                |
+|-----------------|--------|-----------------|--------------------------------------------|
+| handle          | YES    | string          | fomo.family username                       |
+| displayName     | YES    | string | null   | Nombre público                             |
+| avatar          | YES    | string | null   | URL de imagen de perfil                    |
+| coverPhoto      | YES    | string | null   | URL de banner                              |
+| bio             | YES    | string | null   | Biografía                                  |
+| twitter         | YES    | string | null   | Twitter/X handle vinculado                 |
+| fomoCreatedAt   | YES    | string | null   | Fecha de creación en FOMO (datetime ISO)   |
+| followers       | YES    | integer         | Número de seguidores                       |
+| following       | YES    | integer         | Número de seguidos                         |
+| flags.isReferred| YES    | boolean         | Si fue referido                            |
+| wallets.solana  | YES    | string | null   | Wallet Solana verificada                   |
+| wallets.evm     | YES    | string | null   | Wallet EVM verificada                      |
+| asOf            | YES    | string          | Timestamp de frescura (meta)               |
+| requestId       | YES    | string          | ID único del request (meta)                |
+
+Campos que NO existen en la API (no documentados):
+  - verified (no hay campo booleano "verified" explícito)
+  - identityId / profileId (no son campos separados; el handle es el ID)
+  - ethereumWallet (se llama "evm" dentro de wallets)
+  - chain (en la respuesta de handle/twitter, no viene; solo en wallet-reverse)
+
+NOTA IMPORTANTE SOBRE VERIFICACIÓN:
+  La API declara: "Every returned wallet is a verified match."
+  Sin embargo, NO existe un campo booleano "verified" en la respuesta.
+  La verificación es implícita: si la API devuelve datos, la wallet está
+  verificada. Si no (404/not_observed), no hay verificación disponible.
+
+
+## 8. TEST NEGATIVO (handle inexistente)
+
+No se pudo ejecutar por falta de API key. Según la especificación OpenAPI:
+
+  Para GET /v1/identities/by-handle/{handle}:
+    HTTP 404 NOT_OBSERVED
+    Body: { "error": { "code": "NOT_OBSERVED", "message": "..." } }
+
+  Para POST /v1/resolve con handle inexistente:
+    HTTP 200
+    Body: { "data": { "results": [{ "status": "not_observed", ... }] } }
+
+    NOTA: Un item "not_observed" NO genera 404. Solo se devuelve 404
+    si la ruta completa no existe.
+
+
+## 9. TEST DE FORMATO (@handle vs handle)
+
+Según la documentación oficial:
+
+  GET /v1/identities/by-handle/{handle}:
+    "case-insensitive; leading @ is stripped"
+    → Acepta tanto "@frankdegods" como "frankdegods"
+
+  POST /v1/resolve con { "handle": "..." }:
+    Mismo comportamiento. El @ inicial se elimina automáticamente.
+
+  POST /v1/resolve con { "twitter": "..." }:
+    Acepta bare handle, @handle, o URL completa de perfil.
+
+
+## 10. RATE LIMITS
+
+No se pudieron verificar empíricamente por falta de API key.
+
+Según la especificación OpenAPI:
+
+  Error 429 RATE_LIMITED:
+    {
+      "error": {
+        "code": "RATE_LIMITED",
+        "message": "...",
+        "retryAfter": integer   // segundos hasta poder reintentar
+      }
+    }
+
+  Error 429 QUOTA_EXCEEDED:
+    {
+      "error": {
+        "code": "QUOTA_EXCEEDED",
+        "message": "..."
+      }
+    }
+
+  La API también expone:
+    GET /v1/me     — uso actual del período, scopes, entitlements
+    GET /v1/usage  — eventos de consumo recientes, unidades restantes
+
+  No se documentan headers Rate-Limit-* estándar en la respuesta exitosa.
+  La API usa el campo retryAfter en el body de error para backoff.
+
+
+## 11. CÓDIGO EXISTENTE EN EL PROYECTO
+
+El proyecto ya tiene un cliente funcional para FomoScan:
+
+  Archivo:  src/engines/smartMoney/FomoScanClient.ts
+  Clase:    FomoScanClientService (singleton exportado como FomoScanClient)
+
+  Métodos implementados:
+    ✅ getIdentityByWallet(address, chain) → GET /v1/identities/by-wallet/...
+    ✅ resolveBatch(items)                → POST /v1/resolve
+
+  Métodos NO implementados (disponibles en la API):
+    ❌ getIdentityByHandle(handle)        → GET /v1/identities/by-handle/{handle}
+    ❌ getIdentityByTwitter(handle)       → GET /v1/identities/by-twitter/{handle}
+    ❌ getAccountInfo()                   → GET /v1/me
+    ❌ getUsage()                         → GET /v1/usage
+
+  Servicios que usan el cliente:
+    - FomoEnrichmentService.ts   — enriquece SmartWallets con FomoIdentity
+    - FomoDiscoveryProvider.ts   — resuelve wallets vía FomoScan como fallback
+
+  Modelo de datos:
+    - FomoIdentity.ts (Mongoose model) — almacena identidades resueltas
+
+  Estados del cliente:
+    - isConfigured:   false (sin API key)
+    - quotaExceeded:  false
+    - rateLimitUntil: 0
+
+  Con una API key configurada, el cliente funcionaría inmediatamente.
+
+
+## 12. CONCLUSIÓN
+
+### 1. ¿Podemos resolver FOMO handle → Solana wallet?
+
+   ✅ SÍ, técnicamente. La API tiene dos endpoints que lo permiten:
+      - GET  /v1/identities/by-handle/{handle}     (individual)
+      - POST /v1/resolve  con { "handle": "..." }  (batch, hasta 100)
+   ❌ NO en este momento — no tenemos API key.
+
+### 2. ¿La wallet aparece como verificada?
+
+   ✅ SÍ, pero de forma implícita. La documentación declara:
+      "Every returned wallet is a verified match."
+   ⚠️  No existe un campo booleano "verified" en la respuesta. La
+      verificación es implícita en la presencia de datos. Si la API
+      devuelve la wallet, está verificada. Si devuelve 404/not_observed,
+      no hay verificación disponible.
+
+### 3. ¿La API requiere API key?
+
+   ✅ SÍ. Confirmado empíricamente (4 tests → 401). La API key se envía
+      como Bearer token (formato: fsk_live_... / fsk_test_...).
+      Sin API key, TODOS los endpoints devuelven 401 UNAUTHORIZED.
+
+### 4. ¿Tenemos actualmente una credencial válida?
+
+   ❌ NO. La variable FOMOSCAN_API_KEY no está configurada en ningún
+      entorno (ni .env local, ni .env de producción, ni PM2).
+
+### 5. ¿Podemos utilizar este endpoint como base de nuestro FomoWalletIndex?
+
+   ✅ SÍ, potencialmente. El endpoint `resolve` (batch, hasta 100 items)
+      es ideal para indexación. El código ya está preparado:
+      - FomoScanClient.ts ya implementa resolveBatch()
+      - FomoEnrichmentService.ts ya orquesta el enriquecimiento
+      - FomoIdentity.ts ya tiene el modelo de datos
+      - FomoDiscoveryProvider.ts ya usa el cliente
+
+   BLOQUEANTE: Se necesita una API key de FomoScan.
+
+### 6. ¿Qué información adicional necesitaríamos para identificar el Top 10 de FOMO Family?
+
+   Con la API actual de FomoScan:
+   - No hay endpoint de "leaderboard" ni "top traders".
+   - No hay endpoint para listar todos los handles.
+   - Solo se puede resolver handle por handle (o wallet por wallet).
+
+   Para construir un Top 10, necesitaríamos:
+   a) Una fuente externa de handles "top" (ej. scraping de la UI de
+      FomoScan o fomo.family, listas curadas, etc.)
+   b) Resolver cada handle individualmente vía la API.
+   c) O alternativamente, si ya tenemos SmartWallets identificadas por
+      on-chain performance, usar `getIdentityByWallet` (reverse lookup)
+      para obtener sus handles de FOMO.
+
+   La API de FomoScan NO proporciona rankings ni descubrimiento.
+   Es puramente un índice de resolución handle ↔ wallet.
+
+
+## 13. PRÓXIMOS PASOS RECOMENDADOS
+
+1. Obtener una API key de FomoScan (contactar vía https://fomoscan.com
+   o revisar https://api-production-9541.up.railway.app/docs).
+
+2. Configurar FOMOSCAN_API_KEY en el .env de producción.
+
+3. Ejecutar pruebas reales con handles conocidos (@frankdegods,
+   @wallstreetbets, @toly) para verificar el formato real de respuesta.
+
+4. Si se confirma, implementar getIdentityByHandle() en FomoScanClient
+   para tener el lookup individual handle → wallet.
+
+5. Integrar con el FomoEnrichmentService existente para enriquecer
+   SmartWallets con sus handles de FOMO Family.
+
+================================================================================
+FIN DEL REPORTE
+================================================================================
