@@ -15,6 +15,7 @@ import { connectDB } from '../../utils/db';
 import { logger } from '../../shared/logger';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
 import { fomoAlertService } from './FomoAlertService';
+import { ConvergenceDetector } from '../smartMoney/ConvergenceDetector';
 
 async function main() {
   logger.info('══════════════════════════════════════════════');
@@ -28,10 +29,25 @@ async function main() {
   // Initialize Telegram alerts
   fomoAlertService.init();
 
-  // Wire monitor → alert
+  // Initialize ConvergenceDetector (cleanup timer)
+  ConvergenceDetector.initialize();
+  logger.info('[FOMO] ConvergenceDetector initialized for pipeline feed');
+
+  // Wire monitor → alert + convergence pipeline
   fomoWalletMonitor.on('buy', (event) => {
+    // Path 1: Telegram alert (existing)
     fomoAlertService.sendAlert(event).catch(err => {
       logger.error(`[FOMO] Alert send error: ${err.message}`);
+    });
+
+    // Path 2: Feed main Convergence pipeline (NEW — bypasses PumpPortal)
+    // Fire-and-forget: don't block the alert, don't crash on error
+    ConvergenceDetector.registerSmartMoneyBuy(
+      event.tokenMint,
+      event.wallet,
+      event.marketCap || 0
+    ).catch(err => {
+      logger.debug(`[FOMO→CONVERGENCE] registerSmartMoneyBuy error (${event.wallet}→${event.tokenMint}): ${err.message}`);
     });
   });
 
