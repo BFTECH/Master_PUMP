@@ -31,8 +31,8 @@ class SignalSourceGate {
       };
     }
 
-    // ── FOMO ONLY: must be in watchlist ─────────────────────────────────
-    if (mode === 'fomo_only') {
+    // ── FOMO ONLY / SINGLE ELITE: must be in watchlist ─────────────────
+    if (mode === 'fomo_only' || mode === 'single_elite') {
       // Try to look up FOMO watchlist — failsafe: if lookup fails, BLOCK
       let fomo: WatchedInfo | null = null;
       try {
@@ -42,46 +42,46 @@ class SignalSourceGate {
         return {
           allowed: false,
           reason: 'WATCHLIST_LOOKUP_FAILED',
-          mode: 'fomo_only',
+          mode,
           fomoWatched: null,
         };
       }
 
       if (!fomo || !fomo.watched) {
         logger.info(
-          `[FOMO_GATE] BLOCK — mode=fomo_only wallet=${wallet.substring(0, 12)}... ` +
+          `[FOMO_GATE] BLOCK — mode=${mode} wallet=${wallet.substring(0, 12)}... ` +
           `signal=${signalType} reason=NOT_IN_FOMO_WATCHLIST`
         );
         return {
           allowed: false,
           reason: 'NOT_IN_FOMO_WATCHLIST',
-          mode: 'fomo_only',
+          mode,
           fomoWatched: fomo,
         };
       }
 
       if (!fomo.enabled) {
         logger.info(
-          `[FOMO_GATE] BLOCK — mode=fomo_only wallet=${wallet.substring(0, 12)}... ` +
+          `[FOMO_GATE] BLOCK — mode=${mode} wallet=${wallet.substring(0, 12)}... ` +
           `signal=${signalType} reason=FOMO_DISABLED`
         );
         return {
           allowed: false,
           reason: 'FOMO_DISABLED',
-          mode: 'fomo_only',
+          mode,
           fomoWatched: fomo,
         };
       }
 
       // Wallet is in FOMO watchlist, enabled — ALLOW
       logger.info(
-        `[FOMO_GATE] ALLOW — mode=fomo_only wallet=${wallet.substring(0, 12)}... ` +
+        `[FOMO_GATE] ALLOW — mode=${mode} wallet=${wallet.substring(0, 12)}... ` +
         `signal=${signalType} handle=@${fomo.handle || 'N/A'}`
       );
       return {
         allowed: true,
-        reason: 'FOMO_VERIFIED',
-        mode: 'fomo_only',
+        reason: mode === 'single_elite' ? 'SINGLE_ELITE_ALLOWED' : 'FOMO_VERIFIED',
+        mode,
         fomoWatched: fomo,
       };
     }

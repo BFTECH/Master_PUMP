@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export type SignalSourceMode = 'fomo_only' | 'all_sources';
+export type SignalSourceMode = 'fomo_only' | 'all_sources' | 'single_elite';
 
 export interface ISignalSourceModeConfig extends Document {
   key: 'signal_source_mode';           // singleton key
@@ -19,7 +19,7 @@ const SignalSourceModeConfigSchema = new Schema<ISignalSourceModeConfig>({
   },
   mode: {
     type: String,
-    enum: ['fomo_only', 'all_sources'],
+    enum: ['fomo_only', 'all_sources', 'single_elite'],
     required: true,
     default: 'all_sources',
   },

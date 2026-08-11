@@ -76,9 +76,11 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   bot.hears('⚙️ SIGNAL SOURCE', async (ctx) => {
     await ctx.reply('Abriendo menú...');
     const mode = await signalSourceModeService.getMode();
-    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' : '🌐 ALL SOURCES';
+    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' :
+      mode === 'single_elite' ? '🟢 SINGLE ELITE' : '🌐 ALL SOURCES';
     const fomoChecked = mode === 'fomo_only' ? '✅ ' : '';
     const allChecked = mode === 'all_sources' ? '✅ ' : '';
+    const singleChecked = mode === 'single_elite' ? '✅ ' : '';
     await ctx.reply(
       '⚙️ *SIGNAL SOURCE*\n\n' +
       'Modo actual:\n\n' +
@@ -87,6 +89,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       {
         parse_mode: 'Markdown',
         ...Markup.inlineKeyboard([
+          [Markup.button.callback(singleChecked + '🟢 SINGLE ELITE', 'fomo_set_mode:single_elite')],
           [Markup.button.callback(fomoChecked + '🔥 FOMO ONLY', 'fomo_set_mode:fomo_only')],
           [Markup.button.callback(allChecked + '🌐 ALL SOURCES', 'fomo_set_mode:all_sources')],
           [Markup.button.callback('⬅️ Volver', 'fomo_refresh')],
@@ -431,9 +434,11 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   bot.action('fomo_signal_source', async (ctx) => {
     await ctx.answerCbQuery();
     const mode = await signalSourceModeService.getMode();
-    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' : '🌐 ALL SOURCES';
+    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' :
+      mode === 'single_elite' ? '🟢 SINGLE ELITE' : '🌐 ALL SOURCES';
     const fomoChecked = mode === 'fomo_only' ? '✅ ' : '';
     const allChecked = mode === 'all_sources' ? '✅ ' : '';
+    const singleChecked = mode === 'single_elite' ? '✅ ' : '';
 
     await ctx.reply(
       '⚙️ *SIGNAL SOURCE*\n\n' +
@@ -443,6 +448,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       {
         parse_mode: 'Markdown',
         ...Markup.inlineKeyboard([
+          [Markup.button.callback(singleChecked + '🟢 SINGLE ELITE', 'fomo_set_mode:single_elite')],
           [Markup.button.callback(fomoChecked + '🔥 FOMO ONLY', 'fomo_set_mode:fomo_only')],
           [Markup.button.callback(allChecked + '🌐 ALL SOURCES', 'fomo_set_mode:all_sources')],
           [Markup.button.callback('⬅️ Volver', 'fomo_refresh')],
@@ -452,7 +458,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   });
 
   bot.action(/^fomo_set_mode:(.+)$/, async (ctx) => {
-    const mode = ctx.match[1] as 'fomo_only' | 'all_sources';
+    const mode = ctx.match[1] as 'fomo_only' | 'all_sources' | 'single_elite';
     const userId = ctx.from!.id;
     const username = ctx.from?.username || String(userId);
 
@@ -470,6 +476,17 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
         'Mode: FOMO VERIFIED ONLY\n\n' +
         'Only wallets verified in FOMO Watchlist\n' +
         'can generate Telegram signals.\n\n' +
+        'Updated by: @' + username + '\n' +
+        'Time: ' + new Date().toISOString().substring(11, 16) + ' UTC',
+        { parse_mode: 'Markdown' }
+      );
+    } else if (mode === 'single_elite') {
+      await ctx.reply(
+        '🟢 *SIGNAL MODE UPDATED*\n\n' +
+        'Mode: SINGLE ELITE\n\n' +
+        'Every BUY from a single ELITE wallet\n' +
+        'triggers a 🔥 SMART MONEY ENTRY alert.\n' +
+        'No convergence required.\n\n' +
         'Updated by: @' + username + '\n' +
         'Time: ' + new Date().toISOString().substring(11, 16) + ' UTC',
         { parse_mode: 'Markdown' }

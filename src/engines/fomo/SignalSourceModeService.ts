@@ -52,6 +52,11 @@ class SignalSourceModeService {
     return (await this.getMode()) === 'all_sources';
   }
 
+  /** Convenience: is SINGLE ELITE active? */
+  async isSingleElite(): Promise<boolean> {
+    return (await this.getMode()) === 'single_elite';
+  }
+
   /** Invalidate cache (called externally if needed) */
   invalidateCache(): void {
     this.cache.cachedAt = 0;

@@ -32,7 +32,7 @@ class FomoAlertService {
       return;
     }
 
-    // ─── SIGNAL SOURCE GATE: check FOMO ONLY mode ───────────────────
+    // ─── SIGNAL SOURCE GATE: check FOMO ONLY / SINGLE ELITE mode ──────
     const gateResult = await signalSourceGate.evaluate(event.wallet, 'fomo_buy');
     if (!gateResult.allowed) {
       logger.info(
@@ -43,12 +43,21 @@ class FomoAlertService {
     }
 
     // Determine alert level
-    const isSmartMoney = event.tiers.includes('SMART_MONEY') && event.tiers.includes('VERIFIED');
+    // SINGLE ELITE mode: upgrade ELITE wallets to Smart Money format
+    const isSingleEliteMode = gateResult.mode === 'single_elite';
+    const isEliteWallet = event.tiers.includes('SMART_MONEY') || event.tiers.includes('TOP_10');
+
+    const isSmartMoney = (
+      (event.tiers.includes('SMART_MONEY') && event.tiers.includes('VERIFIED'))
+      || (isSingleEliteMode && isEliteWallet)
+    );
     const message = isSmartMoney
       ? this.formatSmartMoneyAlert(event)
       : this.formatBuyAlert(event);
 
-    const label = isSmartMoney ? 'FOMO SMART MONEY ENTRY' : 'FOMO BUY';
+    const label = isSmartMoney
+      ? (isSingleEliteMode ? '🟢 SINGLE ELITE ENTRY' : 'FOMO SMART MONEY ENTRY')
+      : 'FOMO BUY';
 
     try {
       if (this.bot) {
