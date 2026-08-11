@@ -86,7 +86,7 @@ export const config = {
   minTradesForElite: parseInt(process.env.MIN_TRADES_FOR_ELITE || '10', 10),
 
   // Smart Money Convergence
-  minSmartWallets: parseInt(process.env.MIN_SMART_WALLETS || '3', 10),
+  minSmartWallets: parseInt(process.env.MIN_SMART_WALLETS || '2', 10),
   minEliteWallets: parseInt(process.env.MIN_ELITE_WALLETS || '1', 10),
   minTrustedWallets: parseInt(process.env.MIN_TRUSTED_WALLETS || '2', 10),
   convergenceWindowSeconds: parseInt(process.env.CONVERGENCE_WINDOW_SECONDS || '15', 10),
