@@ -86,10 +86,10 @@ The original ML engine (V3.1) has been **removed**. No longer present:
 
 - `src/engines/alpha/` (`AlphaScoreEngine`, `ONNXInferenceEngine`, `TimeSeriesFeatureExtractor`, `OrderFlowImbalanceAnalyzer`, `ExecutionEngine`)
 - JSON decision-tree model weights
+- `*.legacy` files (`RiskEngine.legacy`, `SmartMoneyEngine.legacy`, `RugDetectors.legacy`, `WalletScorer.legacy`, …)
 
 Kept only as reference (not executed):
 
-- `*.legacy` files (`RiskEngine.legacy`, `SmartMoneyEngine.legacy`, `RugDetectors.legacy`, `WalletScorer.legacy`, …)
 - Training scripts in `scratch/` (`train_v3_1_ensemble.py`, `retrain_pipeline.py`, `train_xgboost_explainer.py`)
 
 ---
