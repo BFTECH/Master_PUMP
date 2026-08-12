@@ -2,6 +2,8 @@ import { Context, Markup, Telegraf } from 'telegraf';
 import { fomoWatchlistService } from '../../engines/fomo/FomoWatchlistService';
 import { signalSourceModeService } from '../../engines/fomo/SignalSourceModeService';
 import FomoWatchlist from '../../models/FomoWatchlist';
+import { config } from '../../shared/config';
+import { getSystemConfig } from '../../models/SystemConfig';
 
 const BT = '`'; // backtick char for inline code in Telegram messages
 
@@ -64,7 +66,7 @@ async function buildFomoMainMenu(): Promise<{ text: string; keyboard: any }> {
       [Markup.button.callback('🗑 Eliminar / Desactivar', 'fomo_delete_menu')],
       [Markup.button.callback('⚙️ SIGNAL SOURCE', 'fomo_signal_source')],
       [Markup.button.callback('🔄 Actualizar stats', 'fomo_refresh')],
-      [Markup.button.callback('⬅️ Volver', 'fomo_back')],
+      [Markup.button.callback('🏠 Menú principal', 'fomo_main_menu')],
     ]),
   };
 }
@@ -166,6 +168,40 @@ async function renderHandlePicker(ctx: any, page: number) {
   }
 }
 
+// ─── Helper: notify the group when the signal source changes ──────────────
+async function notifySourceChange(bot: Telegraf, mode: string, handle: string | null, username: string): Promise<void> {
+  try {
+    const sysConfig = await getSystemConfig();
+    const channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
+    if (!channelId) return;
+
+    let headline: string;
+    if (mode === 'single_handle' && handle) {
+      headline = '👤 <b>SINGLE HANDLE</b>: @' + handle;
+    } else if (mode === 'single_elite') {
+      headline = '🟢 <b>SINGLE ELITE</b>';
+    } else if (mode === 'fomo_only') {
+      headline = '🔥 <b>FOMO ONLY</b>';
+    } else {
+      headline = '🌐 <b>ALL SOURCES</b>';
+    }
+
+    const text =
+      '⚙️ <b>FUENTE DE SEÑALES CAMBIADA</b>\n\n' +
+      headline + '\n\n' +
+      '👤 Por: @' + username + '\n' +
+      '🕐 ' + new Date().toISOString().substring(11, 16) + ' UTC';
+
+    await bot.telegram.sendMessage(channelId, text, {
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+    });
+  } catch (err: any) {
+    // Best-effort: never break the mode-change flow
+    console.error('[FOMO_WATCHLIST] Failed to notify source change:', err.message);
+  }
+}
+
 // ─── Register all FOMO handlers ────────────────────────────────────────────
 export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
@@ -193,16 +229,6 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     try {
       await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
     } catch { /* unchanged */ }
-  });
-
-  // ── BACK ────────────────────────────────────────────────────────────────
-  bot.action('fomo_back', async (ctx) => {
-    await ctx.answerCbQuery();
-    await ctx.deleteMessage().catch(() => {});
-    await ctx.reply('📋 Menú principal:', Markup.keyboard([
-      ['🩺 Salud RPC Detallada'],
-      ['🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
-    ]).resize());
   });
 
   // ── MAIN MENU (go to principal reply keyboard) ───────────────────────────
@@ -562,6 +588,8 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       return;
     }
 
+    await notifySourceChange(bot, 'single_handle', entry.handle, username);
+
     await ctx.reply(
       '👤 *SIGNAL SOURCE: HANDLE*\n\n' +
       'Mode: SINGLE HANDLE\n\n' +
@@ -588,6 +616,8 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       return;
     }
 
+    await notifySourceChange(bot, 'all_sources', null, username);
+
     await ctx.reply(
       '🌐 *SIGNAL SOURCE: ALL SOURCES*\n\n' +
       'Se deseleccionó el handle.\n\n' +
@@ -613,6 +643,8 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       await ctx.reply('❌ Error al cambiar el modo: ' + (result.error || 'unknown'));
       return;
     }
+
+    await notifySourceChange(bot, mode, null, username);
 
     if (mode === 'fomo_only') {
       await ctx.reply(
