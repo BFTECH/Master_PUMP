@@ -15,6 +15,7 @@ class FomoWalletMonitor extends EventEmitter {
   private refreshInterval: NodeJS.Timeout | null = null;
 
   private activeWallets: Map<string, FomoTrackedWallet> = new Map();
+  private wsSubscriptions: Map<number, string> = new Map();
   private dedupWindowMs = 300_000;
   private pollStats = { cycles: 0, txnsChecked: 0, lastLogTime: 0 };
 
@@ -78,12 +79,14 @@ class FomoWalletMonitor extends EventEmitter {
     if (this.pollInterval) { clearInterval(this.pollInterval); this.pollInterval = null; }
     if (this.refreshInterval) { clearInterval(this.refreshInterval); this.refreshInterval = null; }
     this.activeWallets.clear();
+    this.wsSubscriptions.clear();
   }
 
   private closeWebSocket(): void {
     if (this.wsReconnectTimer) { clearTimeout(this.wsReconnectTimer); this.wsReconnectTimer = null; }
     if (this.ws) { try { this.ws.close(); } catch {} this.ws = null; }
     this.usingWebSocket = false;
+    this.wsSubscriptions.clear();
   }
 
   // ── WebSocket ────────────────────────────────────────────────────────
@@ -103,10 +106,20 @@ class FomoWalletMonitor extends EventEmitter {
     this.ws.on('message', (data: WebSocket.Data) => {
       try {
         const msg = JSON.parse(data.toString());
-        if (msg.method === 'accountNotification') {
-          this.pollAllWalletsNow().catch(err =>
-            logger.error(`[FOMO_MONITOR] Fast poll error: ${err.message}`)
-          );
+        // Handle subscription confirmation
+        if (msg.result && typeof msg.result === 'number' && msg.id?.startsWith('sub_')) {
+          const addr = msg.id.replace('sub_', '');
+          this.wsSubscriptions.set(msg.result, addr);
+        }
+        // Handle notification
+        else if (msg.method === 'accountNotification') {
+          const subId = msg.params?.subscription;
+          const addr = this.wsSubscriptions.get(subId);
+          if (addr) {
+            this.pollSingleWallet(addr).catch(err =>
+              logger.debug(`[FOMO_MONITOR] Fast poll error for ${addr}: ${err.message}`)
+            );
+          }
         }
       } catch {}
     });
@@ -134,9 +147,10 @@ class FomoWalletMonitor extends EventEmitter {
 
   private subscribeAllWallets(): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.wsSubscriptions.clear();
     for (const addr of this.activeWallets.keys()) {
       this.ws.send(JSON.stringify({
-        jsonrpc: '2.0', id: `acct_${addr.substring(0, 8)}`,
+        jsonrpc: '2.0', id: `sub_${addr}`,
         method: 'accountSubscribe',
         params: [addr, { encoding: 'jsonParsed', commitment: 'confirmed' }],
       }));
@@ -160,29 +174,50 @@ class FomoWalletMonitor extends EventEmitter {
     logger.info('[FOMO_MONITOR] Polling started (5s interval)');
   }
 
-  private async pollAllWalletsNow(): Promise<void> {
-    await this.pollRecentTransactions();
+  private async pollSingleWallet(address: string): Promise<void> {
+    try {
+      const connection = RpcPoolManager.getConnectionSync('monitoring');
+      const signatures = await connection.getSignaturesForAddress(
+        new PublicKey(address), { limit: 5 }, 'confirmed'
+      );
+
+      const latestNewSig = signatures.find(s => !s.err);
+      if (!latestNewSig) return;
+
+      if (!txDeduplicator.isAfterWatermark(address, latestNewSig.signature)) {
+        this.metrics.historicalTransactionsSkipped++;
+        return;
+      }
+
+      this.metrics.transactionsObserved++;
+      await this.processTransactionSignature(latestNewSig.signature);
+    } catch (err: any) {
+      logger.debug(`[FOMO_MONITOR] Single poll error for ${address}: ${err.message}`);
+    }
   }
 
   private async pollRecentTransactions(): Promise<void> {
     if (this.activeWallets.size === 0) return;
 
     try {
-      const connection = RpcPoolManager.getConnectionSync('monitoring');
       let cycleTxns = 0;
+      // Shuffle addresses to prevent starvation if rate limited
+      const addresses = Array.from(this.activeWallets.keys());
+      for (let i = addresses.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [addresses[i], addresses[j]] = [addresses[j], addresses[i]];
+      }
 
-      for (const [address] of this.activeWallets) {
+      for (const address of addresses) {
         try {
+          const connection = RpcPoolManager.getConnectionSync('monitoring');
           const signatures = await connection.getSignaturesForAddress(
             new PublicKey(address), { limit: 5 }, 'confirmed'
           );
 
-          // Process only the LATEST signature per polling cycle
-          // (avoids reprocessing the same 5 every 5 seconds)
           const latestNewSig = signatures.find(s => !s.err);
           if (!latestNewSig) continue;
 
-          // Check watermark: skip if this wallet hasn't been bootstrapped yet
           if (!txDeduplicator.isAfterWatermark(address, latestNewSig.signature)) {
             this.metrics.historicalTransactionsSkipped++;
             continue;
@@ -190,9 +225,10 @@ class FomoWalletMonitor extends EventEmitter {
 
           cycleTxns++;
           this.metrics.transactionsObserved++;
-          this.processTransactionSignature(latestNewSig.signature);
+          // Await to avoid flooding if there are many updates
+          await this.processTransactionSignature(latestNewSig.signature);
         } catch (err: any) {
-          if (err.message?.includes('429')) break;
+          if (err.message?.includes('429')) break; // Stop this cycle on rate limit
         }
       }
 
