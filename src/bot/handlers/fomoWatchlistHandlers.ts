@@ -462,8 +462,8 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     const userId = ctx.from!.id;
     const username = ctx.from?.username || String(userId);
 
+    await ctx.answerCbQuery().catch(() => {});
     const result = await signalSourceModeService.setMode(mode, username);
-    await ctx.answerCbQuery();
 
     if (!result.success) {
       await ctx.reply('❌ Error al cambiar el modo: ' + (result.error || 'unknown'));

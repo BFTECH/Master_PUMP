@@ -49,8 +49,10 @@ async function runTests() {
   let identity = await FomoIdentity.findOne({ handle: 'testuser', isActive: true });
   assert.strictEqual(identity?.wallet, validPayload.wallet);
   assert.strictEqual(identity?.verificationSource, 'fomoscan_extension');
-  let smartWallet = await SmartWallet.findOne({ wallet: validPayload.wallet });
+  let smartWallet = await SmartWallet.findOne({ address: validPayload.wallet });
   assert.strictEqual(smartWallet?.reputation, 'OBSERVED');
+  assert.strictEqual(smartWallet?.address, validPayload.wallet);
+  assert.strictEqual(smartWallet?.fomoHandle, 'testuser');
 
   // Test 2: Invalid handle
   await setup();

@@ -86,21 +86,33 @@ export class BrowserResolutionReceiverService {
       await identity.save();
 
       // Upsert SmartWallet as OBSERVED (isolated from Telegram alerts)
-      await SmartWallet.findOneAndUpdate(
-        { wallet },
-        {
-          $setOnInsert: {
-            wallet,
-            reputation: 'OBSERVED',
-            discoverySource: 'fomoscan',
-            createdAt: new Date(),
+      // NOTE: SmartWallet canonical field is `address` (required + unique); `wallet` is a legacy alias.
+      const existingSmart = await SmartWallet.findOne({ address: wallet });
+      if (!existingSmart) {
+        await SmartWallet.create({
+          address: wallet,
+          reputation: 'OBSERVED',
+          qualityScore: 0.5,
+          fomoHandle: handle,
+          firstSeenAt: new Date(),
+          discoveryMetadata: {
+            discoverySource: 'FOMO',
+            fomoHandle: handle,
+            fomoIdentityResolved: true,
+            fomoResolvedAt: new Date(),
+            firstDiscoveredAt: new Date(),
+            firstDiscoveredBy: 'FOMO',
           },
-          $set: {
-            lastSeenAt: new Date(),
-          }
-        },
-        { upsert: true }
-      );
+        });
+      } else {
+        existingSmart.fomoHandle = handle;
+        existingSmart.lastActiveAt = new Date();
+        if (existingSmart.discoveryMetadata) {
+          existingSmart.discoveryMetadata.fomoIdentityResolved = true;
+          existingSmart.discoveryMetadata.fomoResolvedAt = new Date();
+        }
+        await existingSmart.save();
+      }
 
       return { success: true };
     } catch (err: any) {

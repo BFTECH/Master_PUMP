@@ -58,7 +58,7 @@ export class FomoBrowserApiService {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         handle: entry.handle,
-        profileUrl: `https://fomo.family/${entry.handle}`
+        profileUrl: `https://fomo.family/profile/${entry.handle}`
       }));
     } catch (err: any) {
       logger.error(`[FOMO_BROWSER_API] /next Error: ${err.message}`);

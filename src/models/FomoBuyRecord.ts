@@ -53,6 +53,22 @@ export interface IFomoBuyRecord extends Document {
   detectedAt: Date;              // When the buy was detected
   detectionLatencyMs?: number;   // Detection latency (ms)
 
+  // ── P2 Historical Reconstruction ──────────────────────────────────────
+  tokenCreationTimestamp?: Date; // Actual token mint creation (if available)
+  pairCreatedTimestamp?: Date;   // DexScreener pair creation
+  tokenAgeSeconds?: number;
+  pairAgeSeconds?: number;
+  currentQualityScore?: number;  // Snapshot of current score for backtest
+  
+  historicalRoi?: {
+    roi5m?: number;
+    roi15m?: number;
+    roi30m?: number;
+    roi60m?: number;
+    maxRoi60m?: number;
+    maxDrawdown60m?: number;
+  };
+
   // ── System ────────────────────────────────────────────────────────────
   source: string;                // Always 'fomo_wallet_monitor' for now
   createdAt: Date;

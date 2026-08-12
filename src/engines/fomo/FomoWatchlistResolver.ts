@@ -108,7 +108,7 @@ class FomoWatchlistResolverService {
                 {
                   $set: {
                     fomoHandle: normalizedHandle,
-                    lastSeenAt: new Date(),
+                    lastActiveAt: new Date(),
                   },
                   $setOnInsert: {
                     address: solanaWallet,

@@ -1,12 +1,29 @@
 // ==UserScript==
 // @name         FOMO Identity Resolver
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @description  Intercepts FOMO user API responses and sends the wallet to the backend
 // @author       Master_PUMP
 // @match        https://fomo.family/*
 // @grant        none
 // ==/UserScript==
+//
+// ── CONFIGURACIÓN DE CONEXIÓN ──────────────────────────────────────────────
+// 
+// El backend corre en AWS (3.236.84.175:3005). El puerto 3005 NO está
+// expuesto públicamente por seguridad. Tienes 2 opciones para conectarte:
+//
+// OPCIÓN 1 — SSH Tunnel (recomendada):
+//   Desde tu máquina local, ejecuta:
+//     ssh -L 3005:localhost:3005 root@3.236.84.175
+//   Luego deja localhost:3005 como está abajo.
+//
+// OPCIÓN 2 — Exponer puerto público:
+//   En AWS Console → Security Group de la instancia → Añadir regla
+//   inbound TCP 3005 desde tu IP. Luego cambia BACKEND_URL a:
+//   'http://3.236.84.175:3005'
+//
+// ────────────────────────────────────────────────────────────────────────────
 
 (function() {
     'use strict';
@@ -47,8 +64,14 @@
         const solanaWallet = payload.user.user.wallets.solana;
         if (!solanaWallet) return;
         
-        const handle = url.split('/userHandle/')[1];
+        const handle = url.split('/userHandle/')[1]?.split('?')[0];
         if (!handle) return;
+        
+        const payloadHandle = payload.user?.user?.userHandle;
+        if (payloadHandle && payloadHandle.toLowerCase() !== handle.toLowerCase()) {
+            console.error(`[FOMO_RESOLVER] Mismatch! URL handle: ${handle}, Payload handle: ${payloadHandle}`);
+            return;
+        }
 
         console.log(`[FOMO_RESOLVER] Found wallet for ${handle}: ${solanaWallet}`);
 

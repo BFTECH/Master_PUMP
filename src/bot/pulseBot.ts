@@ -44,6 +44,9 @@ bot.use(async (ctx, next) => {
       await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true });
       return;
     }
+    if (ctx.callbackQuery) {
+      await ctx.answerCbQuery().catch(() => {});
+    }
     await ctx.reply(`🚫 *ACCESO DENEGADO*\n\nEste bot es privado y no estás autorizado.`, { parse_mode: 'Markdown' });
     return;
   }
@@ -73,6 +76,9 @@ bot.use(async (ctx, next) => {
     if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
       await ctx.answerCbQuery('⏳ Aún no has sido aprobado en el grupo o no te has unido.', { show_alert: true });
       return;
+    }
+    if (ctx.callbackQuery) {
+      await ctx.answerCbQuery().catch(() => {});
     }
 
     let inviteUrl = '';
@@ -123,6 +129,7 @@ bot.use(async (ctx, next) => {
 });
 
 bot.action('validate_access', async (ctx) => {
+  await ctx.answerCbQuery('✅ Acceso validado').catch(() => {});
   authorizationCache.delete(ctx.from!.id);
   await ctx.deleteMessage().catch(() => { });
   const welcomeMsg = `🚀 *Master Pump Bot v4.0*\n\n` +
