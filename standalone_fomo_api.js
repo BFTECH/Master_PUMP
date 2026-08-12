@@ -1,0 +1,119 @@
+/**
+ * Standalone FOMO Browser Resolution API
+ * 
+ * Runs independently of PM2. Exposes port 3005 for the Tampermonkey
+ * fomo-resolver.js userscript to POST wallet resolutions.
+ * 
+ * Usage: node standalone_fomo_api.js
+ */
+
+require('dotenv').config({ path: '/var/www/master_pump/.env' });
+const mongoose = require('mongoose');
+const http = require('http');
+
+async function main() {
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log('[STANDALONE] MongoDB connected');
+
+  // Use the existing compiled modules
+  const { BrowserResolutionReceiver } = require('./dist/engines/fomo/BrowserResolutionReceiver');
+  // BrowserResolutionReceiver already imports FomoWatchlist, so model is registered.
+  // Access it directly from mongoose registry.
+  const FomoWatchlist = mongoose.model('FomoWatchlist');
+
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204); res.end(); return;
+    }
+
+    const url = req.url || '';
+
+    // GET /api/fomo/identity-resolution/next — returns next unresolved handle
+    if (req.method === 'GET' && url.startsWith('/api/fomo/identity-resolution/next')) {
+      try {
+        const entry = await FomoWatchlist.findOne({ identityStatus: 'unresolved' }).sort({ createdAt: 1 });
+        if (!entry) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ handle: null, message: 'All handles resolved!' }));
+          console.log('[STANDALONE] GET /next → All resolved!');
+        } else {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ 
+            handle: entry.handle, 
+            profileUrl: `https://fomo.family/profile/${entry.handle}` 
+          }));
+          console.log(`[STANDALONE] GET /next → @${entry.handle}`);
+        }
+      } catch (e) {
+        console.error('[STANDALONE] /next error:', e.message);
+        res.writeHead(500);
+        res.end(JSON.stringify({ error: e.message }));
+      }
+      return;
+    }
+
+    // POST /api/fomo/identity-resolution — receives wallet from browser
+    if (req.method === 'POST' && url.startsWith('/api/fomo/identity-resolution')) {
+      let body = '';
+      req.on('data', chunk => body += chunk.toString());
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body);
+          console.log(`[STANDALONE] POST /resolution ← @${payload.handle} wallet=${payload.wallet?.substring(0,12)}...`);
+          const result = await BrowserResolutionReceiver.process(payload);
+          if (result.success) {
+            console.log(`[STANDALONE] ✅ Resolved @${payload.handle}`);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          } else {
+            console.log(`[STANDALONE] ❌ Rejected @${payload.handle}: ${result.reason}`);
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, reason: result.reason }));
+          }
+        } catch (e) {
+          console.error('[STANDALONE] /resolution parse error:', e.message);
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+        }
+      });
+      return;
+    }
+
+    // Health check
+    if (req.method === 'GET' && url === '/health') {
+      const unresolved = await FomoWatchlist.countDocuments({ identityStatus: 'unresolved' });
+      const resolved = await FomoWatchlist.countDocuments({ identityStatus: 'resolved' });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', unresolved, resolved }));
+      return;
+    }
+
+    res.writeHead(404);
+    res.end(JSON.stringify({ error: 'Not Found' }));
+  });
+
+  server.on('error', (e) => {
+    console.error('[STANDALONE] Server error:', e.message);
+    process.exit(1);
+  });
+
+  server.listen(3005, () => {
+    console.log('═══════════════════════════════════════════════');
+    console.log('  FOMO Resolution API — STANDALONE');
+    console.log('  Listening on http://localhost:3005');
+    console.log('═══════════════════════════════════════════════');
+    console.log('  GET  /api/fomo/identity-resolution/next');
+    console.log('  POST /api/fomo/identity-resolution');
+    console.log('  GET  /health');
+    console.log('═══════════════════════════════════════════════');
+  });
+}
+
+main().catch(e => {
+  console.error('[STANDALONE] Fatal:', e.message);
+  process.exit(1);
+});

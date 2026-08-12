@@ -35,3 +35,11 @@ pm2.log
 
 # Reportes locales
 reports/
+
+# Exploración / auditoría (scripts y notas locales, no forman parte del proyecto)
+scratch/
+*.txt
+*.html
+check_*.js
+query_db.js
+find_*.js
