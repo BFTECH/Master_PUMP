@@ -185,11 +185,14 @@ class FomoWatchlistService {
     return { entries: entries as any as IFomoWatchlist[], total };
   }
 
-  /** Check if a wallet is in the FOMO watchlist */
+  /**
+   * Check if a wallet is in the FOMO watchlist (enabled OR disabled).
+   * Returns the entry with its `enabled` flag so callers can distinguish
+   * disabled entries (FOMO_DISABLED) from wallets not in the watchlist.
+   */
   async isWatched(wallet: string): Promise<WatchedInfo | null> {
     const entry = await FomoWatchlist.findOne({
       wallet: wallet.trim(),
-      enabled: true,
     }).lean();
 
     if (!entry) return null;
