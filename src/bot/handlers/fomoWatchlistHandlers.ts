@@ -154,6 +154,9 @@ async function renderHandlePicker(ctx: any, page: number) {
   if (page < totalPages) nav.push(Markup.button.callback('Siguiente ▶️', 'fomo_handles_page:' + (page + 1)));
   if (nav.length > 0) buttons.push(nav);
 
+  if (current) {
+    buttons.push([Markup.button.callback('❌ Deseleccionar (ALL SOURCES)', 'fomo_clear_handle')]);
+  }
   buttons.push([Markup.button.callback('⬅️ Volver', 'fomo_signal_source')]);
 
   try {
@@ -564,6 +567,31 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       'Mode: SINGLE HANDLE\n\n' +
       'Handle: ' + BT + '@' + entry.handle + BT + '\n\n' +
       'Solo se enviarán señales de este handle.\n\n' +
+      'Updated by: @' + username + '\n' +
+      'Time: ' + new Date().toISOString().substring(11, 16) + ' UTC',
+      { parse_mode: 'Markdown' }
+    );
+
+    const { text, keyboard } = await buildSignalSourceMenu();
+    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
+  });
+
+  // ── DESELECT HANDLE (back to ALL SOURCES) ───────────────────────────
+  bot.action('fomo_clear_handle', async (ctx) => {
+    await ctx.answerCbQuery();
+    const userId = ctx.from!.id;
+    const username = ctx.from?.username || String(userId);
+
+    const result = await signalSourceModeService.setMode('all_sources', username);
+    if (!result.success) {
+      await ctx.reply('❌ Error al limpiar la selección: ' + (result.error || 'unknown'), { parse_mode: 'Markdown' });
+      return;
+    }
+
+    await ctx.reply(
+      '🌐 *SIGNAL SOURCE: ALL SOURCES*\n\n' +
+      'Se deseleccionó el handle.\n\n' +
+      'Ahora se enviarán señales de todas las fuentes válidas.\n\n' +
       'Updated by: @' + username + '\n' +
       'Time: ' + new Date().toISOString().substring(11, 16) + ' UTC',
       { parse_mode: 'Markdown' }
