@@ -32,8 +32,19 @@ class FomoWalletMonitor extends EventEmitter {
     duplicateTransactions: 0,
     historicalTransactionsSkipped: 0,
     telegramAlertsSent: 0,
+    rpc429: 0,
+    coalescedEvents: 0,
+    concurrentPollPrevented: 0,
+    watermarkRetries: 0,
+    watermarkGaps: 0,
+    walletsScheduled: 0,
+    walletsPolled: 0,
   };
 
+  private activePolls = new Set<string>();
+  private pendingPolls = new Set<string>();
+  private walletQueue: string[] = [];
+  
   private usingWebSocket = false;
   private wsReconnectAttempts = 0;
   private wsReconnectTimer: NodeJS.Timeout | null = null;
@@ -78,6 +89,7 @@ class FomoWalletMonitor extends EventEmitter {
     this.closeWebSocket();
     if (this.pollInterval) { clearInterval(this.pollInterval); this.pollInterval = null; }
     if (this.refreshInterval) { clearInterval(this.refreshInterval); this.refreshInterval = null; }
+    this.pollingStarted = false;
     this.activeWallets.clear();
     this.wsSubscriptions.clear();
   }
@@ -116,7 +128,7 @@ class FomoWalletMonitor extends EventEmitter {
           const subId = msg.params?.subscription;
           const addr = this.wsSubscriptions.get(subId);
           if (addr) {
-            this.pollSingleWallet(addr).catch(err =>
+            this.safePollWallet(addr, false).catch(err =>
               logger.debug(`[FOMO_MONITOR] Fast poll error for ${addr}: ${err.message}`)
             );
           }
@@ -161,93 +173,176 @@ class FomoWalletMonitor extends EventEmitter {
   // ── Polling ──────────────────────────────────────────────────────────
 
   private startPolling(): void {
-    if (this.pollInterval) clearInterval(this.pollInterval);
     if (this.pollingStarted) return;
     this.pollingStarted = true;
-
-    this.pollInterval = setInterval(() => {
-      this.pollRecentTransactions().catch(err =>
-        logger.error(`[FOMO_MONITOR] Poll error: ${err.message}`)
-      );
-    }, 5000);
-
-    logger.info('[FOMO_MONITOR] Polling started (5s interval)');
+    this.walletQueue = Array.from(this.activeWallets.keys());
+    this.backgroundPollLoop().catch(err => logger.error(`[FOMO_MONITOR] Background loop error: ${err.message}`));
+    logger.info('[FOMO_MONITOR] Polling started (Fair background scheduler)');
   }
 
-  private async pollSingleWallet(address: string): Promise<void> {
-    try {
-      const connection = RpcPoolManager.getConnectionSync('monitoring');
-      const signatures = await connection.getSignaturesForAddress(
-        new PublicKey(address), { limit: 5 }, 'confirmed'
-      );
-
-      const latestNewSig = signatures.find(s => !s.err);
-      if (!latestNewSig) return;
-
-      if (!txDeduplicator.isAfterWatermark(address, latestNewSig.signature)) {
-        this.metrics.historicalTransactionsSkipped++;
-        return;
+  private async backgroundPollLoop(): Promise<void> {
+    while (this.pollingStarted) {
+      if (this.activeWallets.size === 0) {
+        await new Promise(r => setTimeout(r, 1000));
+        continue;
       }
 
-      this.metrics.transactionsObserved++;
-      await this.processTransactionSignature(latestNewSig.signature);
-    } catch (err: any) {
-      logger.debug(`[FOMO_MONITOR] Single poll error for ${address}: ${err.message}`);
-    }
-  }
-
-  private async pollRecentTransactions(): Promise<void> {
-    if (this.activeWallets.size === 0) return;
-
-    try {
-      let cycleTxns = 0;
-      // Shuffle addresses to prevent starvation if rate limited
-      const addresses = Array.from(this.activeWallets.keys());
-      for (let i = addresses.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [addresses[i], addresses[j]] = [addresses[j], addresses[i]];
+      const address = this.walletQueue.shift();
+      if (!address) {
+        this.walletQueue = Array.from(this.activeWallets.keys());
+        await new Promise(r => setTimeout(r, 1000));
+        continue;
       }
 
-      for (const address of addresses) {
+      if (this.activeWallets.has(address)) {
+        this.walletQueue.push(address); // Round-robin rotate
+        this.metrics.walletsScheduled++;
         try {
-          const connection = RpcPoolManager.getConnectionSync('monitoring');
-          const signatures = await connection.getSignaturesForAddress(
-            new PublicKey(address), { limit: 5 }, 'confirmed'
-          );
-
-          const latestNewSig = signatures.find(s => !s.err);
-          if (!latestNewSig) continue;
-
-          if (!txDeduplicator.isAfterWatermark(address, latestNewSig.signature)) {
-            this.metrics.historicalTransactionsSkipped++;
-            continue;
-          }
-
-          cycleTxns++;
-          this.metrics.transactionsObserved++;
-          // Await to avoid flooding if there are many updates
-          await this.processTransactionSignature(latestNewSig.signature);
-        } catch (err: any) {
-          if (err.message?.includes('429')) break; // Stop this cycle on rate limit
+          await this.safePollWallet(address, true);
+        } catch (err) {
+          // ignore, logged inside
         }
       }
 
-      this.pollStats.cycles++;
-      this.pollStats.txnsChecked += cycleTxns;
+      await new Promise(r => setTimeout(r, 100)); // Rate limit fair loop
+    }
+  }
 
-      if (Date.now() - this.pollStats.lastLogTime > 60_000) {
-        logger.info(
-          `[FOMO_MONITOR] Poll: ${this.pollStats.cycles}c/${this.pollStats.txnsChecked}tx ` +
-          `| buys:${this.metrics.confirmedBuys} rejects(tr:${this.metrics.rejectedTransfers} ` +
-          `sell:${this.metrics.rejectedSells} noBase:${this.metrics.rejectedNoBaseAsset} ` +
-          `unk:${this.metrics.rejectedUnknown}) dup:${this.metrics.duplicateTransactions} ` +
-          `histSkip:${this.metrics.historicalTransactionsSkipped} alerts:${this.metrics.telegramAlertsSent}`
-        );
-        this.pollStats.cycles = 0;
-        this.pollStats.txnsChecked = 0;
-        this.pollStats.lastLogTime = Date.now();
+  public async safePollWallet(address: string, isBackground: boolean = false): Promise<void> {
+    if (this.activePolls.has(address)) {
+      this.metrics.concurrentPollPrevented++;
+      if (!isBackground) {
+        this.metrics.coalescedEvents++;
+        this.pendingPolls.add(address);
       }
-    } catch {}
+      return;
+    }
+
+    this.activePolls.add(address);
+    try {
+      this.metrics.walletsPolled++;
+      await this.doPollWallet(address);
+    } catch (err: any) {
+      logger.debug(`[FOMO_MONITOR] Poll error for ${address}: ${err.message}`);
+    } finally {
+      this.activePolls.delete(address);
+      if (this.pendingPolls.has(address)) {
+        this.pendingPolls.delete(address);
+        // Execute exactly ONE retry asynchronously for the coalesced events
+        setTimeout(() => this.safePollWallet(address, false).catch(() => {}), 100);
+      }
+    }
+  }
+
+  private async doPollWallet(address: string): Promise<void> {
+    let signatures: any[] = [];
+    const MAX_PAGES = 5;
+    const LIMIT_PER_PAGE = 20;
+
+    let watermarkIndex = -1;
+    let fetchedAll = false;
+    let beforeSig: string | undefined = undefined;
+    const watermark = txDeduplicator.getWatermark(address);
+    
+    // Pagination loop to find watermark
+    for (let page = 0; page < MAX_PAGES; page++) {
+      let pageSigs: any[] = [];
+      try {
+        pageSigs = await RpcPoolManager.executeWithTierFallback('monitoring', async (conn) => {
+          const opts: any = { limit: LIMIT_PER_PAGE };
+          if (beforeSig) opts.before = beforeSig;
+          return await conn.getSignaturesForAddress(new PublicKey(address), opts, 'confirmed');
+        });
+      } catch (err: any) {
+        if (err.message?.includes('429')) this.metrics.rpc429++;
+        throw err;
+      }
+      
+      if (pageSigs.length === 0) {
+        fetchedAll = true; // No more signatures available
+        break;
+      }
+      
+      signatures.push(...pageSigs);
+      
+      if (!watermark) {
+        // Bootstrap mode: just need the first page
+        break;
+      }
+      
+      watermarkIndex = signatures.findIndex(s => s.signature === watermark);
+      if (watermarkIndex !== -1) {
+        // Found it!
+        break;
+      }
+      
+      if (pageSigs.length < LIMIT_PER_PAGE) {
+        // We reached the end of the wallet's history
+        fetchedAll = true;
+        break;
+      }
+      
+      beforeSig = pageSigs[pageSigs.length - 1].signature;
+    }
+
+    this.pollStats.cycles++;
+    this.pollStats.txnsChecked += signatures.length;
+
+    let newSigs: any[] = [];
+
+    if (!watermark) {
+      // Bootstrap mode: set watermark to the absolute newest valid signature
+      const latest = signatures.find(s => !s.err);
+      if (latest) {
+        txDeduplicator.advanceWatermark(address, latest.signature);
+        logger.info(`[FOMO_DEDUP] Wallet ${address.substring(0, 8)} bootstrapped.`);
+      }
+      return;
+    }
+
+    if (watermarkIndex === -1 && !fetchedAll) {
+      // Unrecoverable gap! Watermark not found after MAX_PAGES.
+      this.metrics.watermarkGaps++;
+      logger.warn(`[FOMO_MONITOR] Unrecoverable watermark gap for ${address}. Old watermark: ${watermark}, newest: ${signatures[0]?.signature}, pages fetched: ${MAX_PAGES}, sigs fetched: ${signatures.length}, attempts: ${MAX_PAGES}`);
+      // Leave wallet retryable. DO NOT advance watermark.
+      return; 
+    }
+
+    if (watermarkIndex === -1 && fetchedAll) {
+      // Reached the end of history and didn't find watermark. 
+      // Could happen if RPC dropped the tx or node pruned it.
+      // We process all available signatures.
+      this.metrics.watermarkGaps++;
+      newSigs = signatures.filter(s => !s.err).reverse();
+    } else {
+      newSigs = signatures.slice(0, watermarkIndex).filter(s => !s.err).reverse();
+    }
+
+    // Process chronologically
+    for (const sig of newSigs) {
+      this.metrics.transactionsObserved++;
+      const success = await this.processTransactionSignature(sig.signature, address);
+      if (!success) {
+        this.metrics.watermarkRetries++;
+        // Halt processing newer signatures for this wallet.
+        // The watermark stays strictly behind this failed signature.
+        break;
+      }
+    }
+
+    if (Date.now() - this.pollStats.lastLogTime > 60_000) {
+      logger.info(
+        `[FOMO_MONITOR] Poll: ${this.pollStats.cycles}c/${this.pollStats.txnsChecked}tx ` +
+        `| buys:${this.metrics.confirmedBuys} rejects(tr:${this.metrics.rejectedTransfers} ` +
+        `sell:${this.metrics.rejectedSells} noBase:${this.metrics.rejectedNoBaseAsset} ` +
+        `unk:${this.metrics.rejectedUnknown}) dup:${this.metrics.duplicateTransactions} ` +
+        `histSkip:${this.metrics.historicalTransactionsSkipped} alerts:${this.metrics.telegramAlertsSent} ` +
+        `429s:${this.metrics.rpc429} coal:${this.metrics.coalescedEvents} gaps:${this.metrics.watermarkGaps}`
+      );
+      this.pollStats.cycles = 0;
+      this.pollStats.txnsChecked = 0;
+      this.pollStats.lastLogTime = Date.now();
+    }
   }
 
   // ── Transaction processing (PIPELINE) ────────────────────────────────
@@ -255,60 +350,50 @@ class FomoWalletMonitor extends EventEmitter {
   // POLLING
   //   │
   //   ├── 1. Deduplication (signature already seen?)
-  //   ├── 2. Watermark (is this a new transaction for this wallet?)
-  //   ├── 3. Fetch + parse transaction
-  //   ├── 4. StrictBuyDetector → isBuy?
+  //   ├── 2. Fetch + parse transaction
+  //   ├── 3. StrictBuyDetector → isBuy?
+  //   ├── 4. Advance watermark
   //   └── 5. Emit FomoBuyEvent → AlertService → Telegram
 
-  private async processTransactionSignature(signature: string): Promise<void> {
+  private async processTransactionSignature(signature: string, monitoredWallet: string): Promise<boolean> {
     // ── Step 1: Deduplication (memory + Redis) ──────────────────────
     const isDup = await txDeduplicator.isDuplicate(signature);
     if (isDup) {
       this.metrics.duplicateTransactions++;
-      return;
+      txDeduplicator.advanceWatermark(monitoredWallet, signature);
+      return true;
     }
 
     const detectionStart = Date.now();
+    let tx;
 
     try {
-      const connection = RpcPoolManager.getConnectionSync('monitoring');
-      const tx = await connection.getParsedTransaction(signature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed',
-      });
+      tx = await RpcPoolManager.executeWithTierFallback('analysis', async (conn) => {
+        return await conn.getParsedTransaction(signature, {
+          maxSupportedTransactionVersion: 0,
+          commitment: 'confirmed',
+        });
+      }, 2);
+    } catch (err: any) {
+      if (err.message?.includes('429')) this.metrics.rpc429++;
+      logger.debug(`[FOMO_MONITOR] RPC error fetching tx ${signature}: ${err.message}`);
+      return false; // Retryable failure: DO NOT advance watermark
+    }
 
-      if (!tx) {
-        // RPC hasn't indexed the tx yet (common with fast WebSockets).
-        // DO NOT mark as processed so it can be retried in the next polling cycle.
-        return;
-      }
-      this.metrics.transactionsParsed++;
+    if (!tx) {
+      // RPC hasn't indexed the tx yet
+      return false; // Retryable failure: DO NOT advance watermark
+    }
+    
+    this.metrics.transactionsParsed++;
 
-      // ── Step 2: Mark as seen immediately (prevent race) ─────────────
-      // Only mark processed AFTER we successfully retrieved the transaction.
-      await txDeduplicator.markProcessed(signature);
+    // ── Step 2: Mark as seen immediately (prevent race) ─────────────
+    await txDeduplicator.markProcessed(signature);
+    
+    // Confirmed processing up to this point -> advance watermark
+    txDeduplicator.advanceWatermark(monitoredWallet, signature);
 
-      // Find the monitored wallet in this transaction
-      const accountKeys = tx.transaction.message.accountKeys;
-      if (!accountKeys?.length) return;
-
-      let monitoredWallet: string | null = null;
-      for (const key of accountKeys) {
-        const addr = key.pubkey.toBase58();
-        if (this.activeWallets.has(addr)) {
-          monitoredWallet = addr;
-          break;
-        }
-      }
-      
-      // Advance watermark for ANY successfully parsed transaction from a monitored wallet.
-      // This prevents the poller from infinitely reprocessing sells or transfers.
-      if (monitoredWallet) {
-        txDeduplicator.advanceWatermark(monitoredWallet, signature);
-      } else {
-        return;
-      }
-
+    try {
       // ── Step 3: Strict BUY detection ──────────────────────────────
       const result = StrictBuyDetector.detect(tx, monitoredWallet);
       this.metrics.buyCandidates++;
@@ -320,12 +405,12 @@ class FomoWalletMonitor extends EventEmitter {
         else if (result.reason === 'NO_BASE_ASSET_SPENT' || result.reason === 'FEE_ONLY')
           this.metrics.rejectedNoBaseAsset++;
         else this.metrics.rejectedUnknown++;
-        return;
+        return true; 
       }
 
       // ── Step 4: Emit BUY event ────────────────────────────────────
       const wallet = this.activeWallets.get(monitoredWallet);
-      if (!wallet) return;
+      if (!wallet) return true;
 
       this.metrics.confirmedBuys++;
 
@@ -355,8 +440,9 @@ class FomoWalletMonitor extends EventEmitter {
       this.emit('buy', buyEvent);
 
     } catch (err: any) {
-      logger.debug(`[FOMO_MONITOR] Tx parse error ${signature}: ${err.message}`);
+      logger.error(`[FOMO_MONITOR] Parsing error for tx ${signature}: ${err.message}`);
     }
+    return true; // Successfully processed regardless of whether it's a buy or parsing failed
   }
 
   // Called by AlertService after successful Telegram send
