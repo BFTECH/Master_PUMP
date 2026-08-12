@@ -173,6 +173,18 @@ class FomoWatchlistService {
     return { entries: entries as any as IFomoWatchlist[], total };
   }
 
+  /** Get paginated list of handle entries (type=handle or with a handle) */
+  async listHandles(page: number = 1, perPage: number = 10): Promise<{ entries: IFomoWatchlist[]; total: number }> {
+    const filter = { handle: { $exists: true, $ne: null }, enabled: true };
+    const total = await FomoWatchlist.countDocuments(filter);
+    const entries = await FomoWatchlist.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * perPage)
+      .limit(perPage)
+      .lean();
+    return { entries: entries as any as IFomoWatchlist[], total };
+  }
+
   /** Check if a wallet is in the FOMO watchlist */
   async isWatched(wallet: string): Promise<WatchedInfo | null> {
     const entry = await FomoWatchlist.findOne({

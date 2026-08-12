@@ -69,33 +69,108 @@ async function buildFomoMainMenu(): Promise<{ text: string; keyboard: any }> {
   };
 }
 
+// ─── Helper: build SIGNAL SOURCE menu ──────────────────────────────────────
+async function buildSignalSourceMenu(): Promise<{ text: string; keyboard: any }> {
+  const { mode, handle } = await signalSourceModeService.getState();
+
+  const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' :
+    mode === 'single_elite' ? '🟢 SINGLE ELITE' :
+    mode === 'single_handle' ? '👤 SINGLE HANDLE' : '🌐 ALL SOURCES';
+
+  let handleLine = '';
+  if (mode === 'single_handle' && handle) {
+    handleLine = '👤 Handle: ' + BT + '@' + handle + BT + '\n';
+    try {
+      const entry = await fomoWatchlistService.findByHandle(handle);
+      if (!entry || !entry.enabled || !entry.wallet) {
+        handleLine += '⚠️ Handle no disponible/resuelto — se bloquearán las señales.\n';
+      }
+    } catch { /* ignore lookup errors in menu */ }
+  }
+
+  const text =
+    '⚙️ *SIGNAL SOURCE*\n\n' +
+    'Modo actual:\n\n' +
+    modeLabel + '\n' +
+    handleLine + '\n' +
+    'Selecciona el modo:';
+
+  const fomoChecked = mode === 'fomo_only' ? '✅ ' : '';
+  const allChecked = mode === 'all_sources' ? '✅ ' : '';
+  const singleChecked = mode === 'single_elite' ? '✅ ' : '';
+  const handlesChecked = mode === 'single_handle' ? '✅ ' : '';
+
+  return {
+    text,
+    keyboard: Markup.inlineKeyboard([
+      [Markup.button.callback(handlesChecked + '👤 Handles', 'fomo_handles')],
+      [Markup.button.callback(singleChecked + '🟢 SINGLE ELITE', 'fomo_set_mode:single_elite')],
+      [Markup.button.callback(fomoChecked + '🔥 FOMO ONLY', 'fomo_set_mode:fomo_only')],
+      [Markup.button.callback(allChecked + '🌐 ALL SOURCES', 'fomo_set_mode:all_sources')],
+      [Markup.button.callback('⬅️ Volver', 'fomo_refresh'), Markup.button.callback('🏠 Menú principal', 'fomo_main_menu')],
+    ]),
+  };
+}
+
+// ─── Helper: render paginated handle picker ────────────────────────────────
+async function renderHandlePicker(ctx: any, page: number) {
+  const state = getState(ctx.from!.id);
+  state.listPage = page;
+
+  const perPage = 10;
+  const { entries, total } = await fomoWatchlistService.listHandles(page, perPage);
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+
+  if (entries.length === 0) {
+    // Page out of range after deletions → clamp to last valid page
+    if (total > 0 && page > totalPages) {
+      return renderHandlePicker(ctx, totalPages);
+    }
+    await ctx.reply(
+      '👤 *HANDLES*\n\n' +
+      'No hay handles en la lista de activos todavía.\n\n' +
+      'Usa *➕ Añadir FOMO* para agregar uno.',
+      { parse_mode: 'Markdown' }
+    );
+    return;
+  }
+
+  const current = await signalSourceModeService.getHandle();
+
+  let text = '👤 *SELECCIONAR HANDLE* (pág ' + page + ')\n\n' +
+    'Elige un handle para recibir *solo sus señales*:\n\n';
+  entries.forEach((entry, i) => {
+    const mark = current === entry.handle ? '✅ ' : '';
+    text += mark + (i + 1 + (page - 1) * perPage) + '. ' + BT + '@' + entry.handle + BT + '\n';
+  });
+
+  const buttons: any[][] = entries.map((entry) => {
+    const mark = current === entry.handle ? '✅ ' : '';
+    return [Markup.button.callback(mark + '@' + entry.handle, 'fomo_pick_handle:' + entry._id)];
+  });
+
+  const nav: any[] = [];
+  if (page > 1) nav.push(Markup.button.callback('◀️ Anterior', 'fomo_handles_page:' + (page - 1)));
+  if (page < totalPages) nav.push(Markup.button.callback('Siguiente ▶️', 'fomo_handles_page:' + (page + 1)));
+  if (nav.length > 0) buttons.push(nav);
+
+  buttons.push([Markup.button.callback('⬅️ Volver', 'fomo_signal_source')]);
+
+  try {
+    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+  } catch {
+    await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+  }
+}
+
 // ─── Register all FOMO handlers ────────────────────────────────────────────
 export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
   // ── SIGNAL SOURCE DIRECT BUTTON ───────────────────────────────
   bot.hears('⚙️ SIGNAL SOURCE', async (ctx) => {
     await ctx.reply('Abriendo menú...');
-    const mode = await signalSourceModeService.getMode();
-    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' :
-      mode === 'single_elite' ? '🟢 SINGLE ELITE' : '🌐 ALL SOURCES';
-    const fomoChecked = mode === 'fomo_only' ? '✅ ' : '';
-    const allChecked = mode === 'all_sources' ? '✅ ' : '';
-    const singleChecked = mode === 'single_elite' ? '✅ ' : '';
-    await ctx.reply(
-      '⚙️ *SIGNAL SOURCE*\n\n' +
-      'Modo actual:\n\n' +
-      modeLabel + '\n\n' +
-      'Selecciona el modo:',
-      {
-        parse_mode: 'Markdown',
-        ...Markup.inlineKeyboard([
-          [Markup.button.callback(singleChecked + '🟢 SINGLE ELITE', 'fomo_set_mode:single_elite')],
-          [Markup.button.callback(fomoChecked + '🔥 FOMO ONLY', 'fomo_set_mode:fomo_only')],
-          [Markup.button.callback(allChecked + '🌐 ALL SOURCES', 'fomo_set_mode:all_sources')],
-          [Markup.button.callback('⬅️ Volver', 'fomo_refresh')],
-        ]),
-      }
-    );
+    const { text, keyboard } = await buildSignalSourceMenu();
+    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
   });
 
 
@@ -122,7 +197,17 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     await ctx.answerCbQuery();
     await ctx.deleteMessage().catch(() => {});
     await ctx.reply('📋 Menú principal:', Markup.keyboard([
-      ['🩺 Salud RPC Detallada', '🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
+      ['🩺 Salud RPC Detallada'],
+      ['🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
+    ]).resize());
+  });
+
+  // ── MAIN MENU (go to principal reply keyboard) ───────────────────────────
+  bot.action('fomo_main_menu', async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.reply('📋 Menú principal:', Markup.keyboard([
+      ['🩺 Salud RPC Detallada'],
+      ['🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
     ]).resize());
   });
 
@@ -433,28 +518,59 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   // ── ⚙️ SIGNAL SOURCE MODE ───────────────────────────────────────────
   bot.action('fomo_signal_source', async (ctx) => {
     await ctx.answerCbQuery();
-    const mode = await signalSourceModeService.getMode();
-    const modeLabel = mode === 'fomo_only' ? '🔥 FOMO VERIFIED ONLY' :
-      mode === 'single_elite' ? '🟢 SINGLE ELITE' : '🌐 ALL SOURCES';
-    const fomoChecked = mode === 'fomo_only' ? '✅ ' : '';
-    const allChecked = mode === 'all_sources' ? '✅ ' : '';
-    const singleChecked = mode === 'single_elite' ? '✅ ' : '';
+    const { text, keyboard } = await buildSignalSourceMenu();
+    try {
+      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
+    } catch {
+      await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
+    }
+  });
+
+  // ── 👤 HANDLE PICKER ────────────────────────────────────────────────
+  bot.action('fomo_handles', async (ctx) => {
+    await ctx.answerCbQuery();
+    await renderHandlePicker(ctx, 1);
+  });
+
+  bot.action(/^fomo_handles_page:(\d+)$/, async (ctx) => {
+    await ctx.answerCbQuery();
+    await renderHandlePicker(ctx, parseInt(ctx.match[1], 10));
+  });
+
+  bot.action(/^fomo_pick_handle:(.+)$/, async (ctx) => {
+    await ctx.answerCbQuery();
+    const id = ctx.match[1];
+    const userId = ctx.from!.id;
+    const username = ctx.from?.username || String(userId);
+
+    const entry = await FomoWatchlist.findById(id);
+    if (!entry || !entry.handle) {
+      await ctx.reply('❌ Handle no encontrado.', { parse_mode: 'Markdown' });
+      return;
+    }
+    if (!entry.enabled) {
+      await ctx.reply('❌ Ese handle está desactivado.', { parse_mode: 'Markdown' });
+      return;
+    }
+
+    const result = await signalSourceModeService.setMode('single_handle', username, entry.handle);
+    if (!result.success) {
+      await ctx.reply('❌ Error al seleccionar el handle: ' + (result.error || 'unknown'), { parse_mode: 'Markdown' });
+      return;
+    }
 
     await ctx.reply(
-      '⚙️ *SIGNAL SOURCE*\n\n' +
-      'Modo actual:\n\n' +
-      modeLabel + '\n\n' +
-      'Selecciona el modo:',
-      {
-        parse_mode: 'Markdown',
-        ...Markup.inlineKeyboard([
-          [Markup.button.callback(singleChecked + '🟢 SINGLE ELITE', 'fomo_set_mode:single_elite')],
-          [Markup.button.callback(fomoChecked + '🔥 FOMO ONLY', 'fomo_set_mode:fomo_only')],
-          [Markup.button.callback(allChecked + '🌐 ALL SOURCES', 'fomo_set_mode:all_sources')],
-          [Markup.button.callback('⬅️ Volver', 'fomo_refresh')],
-        ]),
-      }
+      '👤 *SIGNAL SOURCE: HANDLE*\n\n' +
+      'Mode: SINGLE HANDLE\n\n' +
+      'Handle: ' + BT + '@' + entry.handle + BT + '\n\n' +
+      'Solo se enviarán señales de este handle.\n\n' +
+      'Updated by: @' + username + '\n' +
+      'Time: ' + new Date().toISOString().substring(11, 16) + ' UTC',
+      { parse_mode: 'Markdown' }
     );
+
+    const { text, keyboard } = await buildSignalSourceMenu();
+    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
   });
 
   bot.action(/^fomo_set_mode:(.+)$/, async (ctx) => {

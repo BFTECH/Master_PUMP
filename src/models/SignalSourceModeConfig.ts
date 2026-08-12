@@ -1,10 +1,11 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export type SignalSourceMode = 'fomo_only' | 'all_sources' | 'single_elite';
+export type SignalSourceMode = 'fomo_only' | 'all_sources' | 'single_elite' | 'single_handle';
 
 export interface ISignalSourceModeConfig extends Document {
   key: 'signal_source_mode';           // singleton key
   mode: SignalSourceMode;              // current mode
+  handle?: string;                     // selected handle (only used in 'single_handle' mode)
   updatedBy: string;                   // who changed it
   updatedAt: Date;
 }
@@ -19,10 +20,11 @@ const SignalSourceModeConfigSchema = new Schema<ISignalSourceModeConfig>({
   },
   mode: {
     type: String,
-    enum: ['fomo_only', 'all_sources', 'single_elite'],
+    enum: ['fomo_only', 'all_sources', 'single_elite', 'single_handle'],
     required: true,
     default: 'all_sources',
   },
+  handle: { type: String, trim: true, lowercase: true, default: null },
   updatedBy: { type: String, default: 'system' },
 }, {
   timestamps: true,

@@ -31,6 +31,40 @@ class SignalSourceGate {
       };
     }
 
+    // ── SINGLE HANDLE: only the selected handle's wallet passes ────────
+    if (mode === 'single_handle') {
+      const selectedHandle = await signalSourceModeService.getHandle();
+      if (!selectedHandle) {
+        logger.info('[FOMO_GATE] BLOCK — mode=single_handle reason=NO_HANDLE_SELECTED');
+        return { allowed: false, reason: 'NO_HANDLE_SELECTED', mode };
+      }
+
+      let entry: any = null;
+      try {
+        entry = await fomoWatchlistService.findByHandle(selectedHandle);
+      } catch (err: any) {
+        logger.error(`[FOMO_GATE] Handle lookup failed for @${selectedHandle}: ${err.message}`);
+        return { allowed: false, reason: 'WATCHLIST_LOOKUP_FAILED', mode, fomoWatched: null };
+      }
+
+      if (!entry || !entry.enabled || !entry.wallet) {
+        logger.info(`[FOMO_GATE] BLOCK — mode=single_handle handle=@${selectedHandle} reason=SELECTED_HANDLE_NOT_READY`);
+        return { allowed: false, reason: 'SELECTED_HANDLE_NOT_READY', mode, fomoWatched: null };
+      }
+
+      if (wallet !== entry.wallet) {
+        logger.info(
+          `[FOMO_GATE] BLOCK — mode=single_handle wallet=${wallet.substring(0, 12)}... ` +
+          `signal=${signalType} reason=NOT_SELECTED_HANDLE (@${selectedHandle})`
+        );
+        return { allowed: false, reason: 'NOT_SELECTED_HANDLE', mode, fomoWatched: null };
+      }
+
+      const fomo: WatchedInfo = { watched: true, source: 'fomo', handle: entry.handle, wallet: entry.wallet, enabled: true };
+      logger.info(`[FOMO_GATE] ALLOW — mode=single_handle wallet=${wallet.substring(0, 12)}... signal=${signalType} handle=@${selectedHandle}`);
+      return { allowed: true, reason: 'SINGLE_HANDLE_ALLOWED', mode, fomoWatched: fomo };
+    }
+
     // ── FOMO ONLY / SINGLE ELITE: must be in watchlist ─────────────────
     if (mode === 'fomo_only' || mode === 'single_elite') {
       // Try to look up FOMO watchlist — failsafe: if lookup fails, BLOCK
