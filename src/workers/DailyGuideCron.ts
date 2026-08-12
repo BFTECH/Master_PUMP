@@ -4,23 +4,17 @@ import { config } from '../shared/config';
 import { getSystemConfig } from '../models/SystemConfig';
 import { logger } from '../shared/logger';
 
-const GUIDE_MESSAGE = `📡 <b>FUENTES DE SEÑALES — GUÍA</b>
+const GUIDE_MESSAGE = `📚 <b>LEYENDA DE SEÑALES</b>
 
-🔥 <b>FOMO VERIFIED</b> — Wallet verificada manualmente como perteneciente a un trader de FOMO Family.
+✅ <b>Fomo Verified</b>: Trader de Fomo 100% confirmado.
+🔎 <b>Fomo Discovered</b>: Detectado por el bot, pendiente de verificar.
+🧠 <b>Smart Money</b>: Wallet con alto winrate/rentabilidad histórica.
+💰 <b>Buy</b>: Compra on-chain detectada.
+🚀 <b>Signal</b>: Compra que superó todos los filtros y fue publicada.
 
-👀 <b>FOMO DISCOVERED</b> — Wallet detectada/monitorizada por el sistema, pero aún <b>no verificada</b>. No implica pertenencia confirmada.
-
-🧠 <b>SMART MONEY</b> — Wallet con comportamiento/rendimiento histórico identificado como relevante por nuestro sistema de inteligencia.
-
-💰 <b>BUY</b> — Compra real detectada on-chain y confirmada por el detector.
-
-🚨 <b>SIGNAL</b> — Compra que superó los filtros y gates activos del sistema y fue enviada al grupo.
-
-⚙️ <b>FOMO ONLY</b> — Solo se envían señales de wallets presentes en la <b>FOMO Watchlist</b> y habilitadas.
-
-🌐 <b>ALL SOURCES</b> — Se permiten señales de todas las fuentes actualmente habilitadas.
-
-ℹ️ <i>FOMO DISCOVERED ≠ FOMO VERIFIED. La verificación requiere confirmación explícita.</i>`;
+⚙️ <b>MODOS DEL BOT</b>
+🔒 <b>Fomo Only</b>: Solo envía alertas de la lista oficial de Fomo.
+🌐 <b>All Sources</b>: Envía alertas de cualquier fuente habilitada.`;
 
 export class DailyGuideCron {
   private isRunning = false;
