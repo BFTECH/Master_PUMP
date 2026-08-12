@@ -30,7 +30,7 @@ function formatEntry(entry: any, index: number): string {
     entry.identityStatus === 'disabled' ? '🔴' : '⚪';
 
   const label = entry.label ? ' (' + entry.label + ')' : '';
-  const handleStr = entry.handle ? '@' + entry.handle : '—';
+  const handleStr = entry.handle ? BT + '@' + entry.handle + BT : '—';
   const walletStr = entry.wallet ? BT + entry.wallet.substring(0, 6) + '...' + entry.wallet.slice(-4) + BT : '—';
   const enabledStr = entry.enabled ? '✅' : '❌';
 
@@ -186,7 +186,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
           : '—';
         await ctx.reply(
           '✅ *FOMO agregado*\n\n' +
-          'Handle: ' + (entry.handle ? '@' + entry.handle : '—') + '\n' +
+          'Handle: ' + (entry.handle ? BT + '@' + entry.handle + BT : '—') + '\n' +
           'Wallet: ' + walletDisplay + '\n' +
           'Status: ' + statusEmoji + ' ' + entry.identityStatus.toUpperCase() + '\n' +
           'Source: 🔥 FOMO FAMILY',
@@ -208,9 +208,9 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       const results = await fomoWatchlistService.search(text);
 
       if (results.length === 0) {
-        await ctx.reply('🔍 *Sin resultados* para "' + text + '"', { parse_mode: 'Markdown' });
+        await ctx.reply('🔍 *Sin resultados* para ' + BT + text + BT, { parse_mode: 'Markdown' });
       } else {
-        let response = '🔍 *Resultados para "' + text + '"*\n\n';
+        let response = '🔍 *Resultados para* ' + BT + text + BT + '\n\n';
         results.forEach((entry, i) => {
           response += formatEntry(entry, i + 1) + '\n\n';
         });
@@ -337,7 +337,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
     let text = '🗑 *Eliminar / Desactivar FOMO*\n\nSelecciona una entrada:\n\n';
     entries.forEach((entry, i) => {
-      const name = entry.handle ? '@' + entry.handle : (entry.wallet ? entry.wallet.substring(0, 12) + '...' : 'unknown');
+      const name = entry.handle ? BT + '@' + entry.handle + BT : (entry.wallet ? BT + entry.wallet.substring(0, 12) + '...' + BT : 'unknown');
       const status = entry.enabled ? '🟢' : '🔴';
       text += (i + 1) + '. ' + status + ' ' + name + '\n';
     });
@@ -370,7 +370,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     // Store the delete target for confirmation
     getState(ctx.from!.id).deleteTargetId = id;
 
-    const name = doc.handle ? '@' + doc.handle : (doc.wallet ? doc.wallet.substring(0, 12) + '...' : '?');
+    const name = doc.handle ? BT + '@' + doc.handle + BT : (doc.wallet ? BT + doc.wallet.substring(0, 12) + '...' + BT : '?');
     const walletLine = doc.wallet ? 'Wallet: ' + BT + doc.wallet.substring(0, 6) + '...' + doc.wallet.slice(-4) + BT + '\n' : '';
 
     await ctx.reply(

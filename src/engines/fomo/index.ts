@@ -18,7 +18,6 @@ import { fomoAlertService } from './FomoAlertService';
 import { ConvergenceDetector } from '../smartMoney/ConvergenceDetector';
 import FomoBuyRecord from '../../models/FomoBuyRecord';
 import { FomoBuyEvent } from './types';
-import { FomoBrowserApi } from './FomoBrowserApi';
 
 // ── BuyEvent Ledger persistence ────────────────────────────────────────
 // Pure observability: persists every detected BUY to MongoDB.
@@ -97,9 +96,9 @@ async function main() {
   // Start the monitor
   await fomoWalletMonitor.start();
 
-  // Start the Browser API
-  FomoBrowserApi.start();
-
+  // NOTE: Browser resolution API is served by the standalone `fomo-resolver-api`
+  // process (standalone_fomo_api.js) on port 3005. Do NOT start it here to avoid
+  // an EADDRINUSE conflict on that port.
   logger.info('[FOMO] Monitor running. Waiting for BUY events...');
 }
 
@@ -107,7 +106,6 @@ async function main() {
 const shutdown = (signal: string) => {
   logger.info(`[FOMO] ${signal} received. Shutting down...`);
   fomoWalletMonitor.stop();
-  FomoBrowserApi.stop();
   process.exit(0);
 };
 
