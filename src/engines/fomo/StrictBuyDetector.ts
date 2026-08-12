@@ -195,13 +195,21 @@ export class StrictBuyDetector {
       const delta = postAmount - preAmount;
 
       if (delta > 0) {
+        if (preAmount > 0) {
+          // The wallet already held this token; this is a subsequent buy (rebuy/DCA)
+          base.txType = 'UNKNOWN';
+          base.reason = 'REBUY_IGNORED_NOT_FIRST_ACQUISITION';
+          this.log(base, tx);
+          return base;
+        }
+
         base.tokenMint = post.mint;
         base.tokenAmount = delta;
         base.tokenDelta = delta;
         base.tokenSymbol = post.uiTokenAmount?.uiAmountString
           ? undefined // We don't have symbol from token balances alone
           : undefined;
-        break; // First positive token delta
+        break; // First positive token delta (first acquisition)
       }
     }
 
