@@ -232,9 +232,6 @@ class FomoWalletMonitor extends EventEmitter {
       return;
     }
 
-    // ── Step 2: Mark as seen immediately (prevent race) ─────────────
-    await txDeduplicator.markProcessed(signature);
-
     const detectionStart = Date.now();
 
     try {
@@ -244,8 +241,16 @@ class FomoWalletMonitor extends EventEmitter {
         commitment: 'confirmed',
       });
 
-      if (!tx) return;
+      if (!tx) {
+        // RPC hasn't indexed the tx yet (common with fast WebSockets).
+        // DO NOT mark as processed so it can be retried in the next polling cycle.
+        return;
+      }
       this.metrics.transactionsParsed++;
+
+      // ── Step 2: Mark as seen immediately (prevent race) ─────────────
+      // Only mark processed AFTER we successfully retrieved the transaction.
+      await txDeduplicator.markProcessed(signature);
 
       // Find the monitored wallet in this transaction
       const accountKeys = tx.transaction.message.accountKeys;
@@ -259,7 +264,14 @@ class FomoWalletMonitor extends EventEmitter {
           break;
         }
       }
-      if (!monitoredWallet) return;
+      
+      // Advance watermark for ANY successfully parsed transaction from a monitored wallet.
+      // This prevents the poller from infinitely reprocessing sells or transfers.
+      if (monitoredWallet) {
+        txDeduplicator.advanceWatermark(monitoredWallet, signature);
+      } else {
+        return;
+      }
 
       // ── Step 3: Strict BUY detection ──────────────────────────────
       const result = StrictBuyDetector.detect(tx, monitoredWallet);
@@ -303,9 +315,6 @@ class FomoWalletMonitor extends EventEmitter {
         qualityScore: wallet.ourPerformance?.qualityScore,
         detectionLatencyMs: Date.now() - detectionStart,
       };
-
-      // Advance watermark after successful BUY detection
-      txDeduplicator.advanceWatermark(monitoredWallet, signature);
 
       this.emit('buy', buyEvent);
 
