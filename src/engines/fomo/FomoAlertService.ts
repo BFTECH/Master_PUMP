@@ -43,21 +43,29 @@ class FomoAlertService {
     }
 
     // Determine alert level
-    // SINGLE ELITE mode: upgrade ELITE wallets to Smart Money format
+    // SINGLE ELITE / SINGLE HANDLE modes: highlight the alert
     const isSingleEliteMode = gateResult.mode === 'single_elite';
+    const isSingleHandleMode = gateResult.mode === 'single_handle';
     const isEliteWallet = event.tiers.includes('SMART_MONEY') || event.tiers.includes('TOP_10');
 
     const isSmartMoney = (
       (event.tiers.includes('SMART_MONEY') && event.tiers.includes('VERIFIED'))
       || (isSingleEliteMode && isEliteWallet)
     );
-    const message = isSmartMoney
-      ? this.formatSmartMoneyAlert(event)
+
+    const title = isSingleHandleMode
+      ? '👤 <b>SINGLE HANDLE ENTRY</b>'
+      : (isSingleEliteMode ? '🟢 <b>SINGLE ELITE ENTRY</b>' : '🔥 <b>FOMO SMART MONEY ENTRY</b>');
+
+    const message = (isSmartMoney || isSingleHandleMode)
+      ? this.formatSmartMoneyAlert(event, title)
       : this.formatBuyAlert(event);
 
-    const label = isSmartMoney
-      ? (isSingleEliteMode ? '🟢 SINGLE ELITE ENTRY' : 'FOMO SMART MONEY ENTRY')
-      : 'FOMO BUY';
+    const label = isSingleHandleMode
+      ? '👤 SINGLE HANDLE ENTRY'
+      : (isSmartMoney
+          ? (isSingleEliteMode ? '🟢 SINGLE ELITE ENTRY' : 'FOMO SMART MONEY ENTRY')
+          : 'FOMO BUY');
 
     try {
       if (this.bot) {
@@ -86,7 +94,7 @@ class FomoAlertService {
 
   // ─── Nivel 2: 🔥 FOMO SMART MONEY ENTRY ──────────────────────────────
 
-  private formatSmartMoneyAlert(event: FomoBuyEvent): string {
+  private formatSmartMoneyAlert(event: FomoBuyEvent, title: string = '🔥 <b>FOMO SMART MONEY ENTRY</b>'): string {
     const solscanTx = `https://solscan.io/tx/${event.signature}`;
     const dexToken = `https://dexscreener.com/solana/${event.tokenMint}`;
 
@@ -117,7 +125,7 @@ class FomoAlertService {
       : '';
 
     return `
-🔥 <b>FOMO SMART MONEY ENTRY</b>
+${title}
 
 👤 <b>@${event.handle}</b>${rankLine}${repLine}
 
