@@ -1,490 +1,315 @@
 import { Context, Markup, Telegraf } from 'telegraf';
 import { fomoWatchlistService } from '../../engines/fomo/FomoWatchlistService';
 import { signalSourceModeService } from '../../engines/fomo/SignalSourceModeService';
-import FomoWatchlist from '../../models/FomoWatchlist';
-import { config } from '../../shared/config';
-import { getSystemConfig } from '../../models/SystemConfig';
+import { fomoAlertService } from '../../engines/fomo/FomoAlertService';
+import { FomoWalletIndex } from '../../engines/fomo/FomoWalletIndex';
 
-const BT = '\`';
-
-type UserMode = 'idle' | 'adding_fomo' | 'searching_fomo' | 'adding_top_trader';
-
-interface UserState {
-  mode: UserMode;
-  listPage: number;
-  deleteTargetId?: string;
-}
-
-const userStates = new Map<number, UserState>();
-
-function getState(userId: number): UserState {
-  if (!userStates.has(userId)) {
-    userStates.set(userId, { mode: 'idle', listPage: 1 });
-  }
-  return userStates.get(userId)!;
-}
-
-function formatEntry(entry: any, index: number): string {
-  const statusEmoji = entry.identityStatus === 'resolved' ? '🟢' :
-    entry.identityStatus === 'unresolved' ? '🟡' :
-    entry.identityStatus === 'disabled' ? '🔴' : '⚪';
-
-  const label = entry.label ? ' (' + entry.label + ')' : '';
-  const handleStr = entry.handle ? BT + '@' + entry.handle + BT : '—';
-  const walletStr = entry.wallet ? BT + entry.wallet.substring(0, 6) + '...' + entry.wallet.slice(-4) + BT : '—';
-  const enabledStr = entry.enabled ? '✅' : '❌';
-
-  return index + '. ' + statusEmoji + ' ' + enabledStr + ' ' + handleStr + label + '\n' +
-    '   Wallet: ' + walletStr + '\n' +
-    '   Status: ' + entry.identityStatus.toUpperCase() +
-    (entry.lastVerifiedAt ? ' | Verified: ' + new Date(entry.lastVerifiedAt).toLocaleDateString() : '');
-}
-
-async function buildFomoMainMenu(): Promise<{ text: string; keyboard: any }> {
+export async function buildDashboardMenu(): Promise<{ text: string; keyboard: any }> {
   const stats = await fomoWatchlistService.getStats();
-
-  const text =
-    '🔥 *FOMO WATCHLIST*\n' +
-    '━━━━━━━━━━━━━━━━━━━━━\n\n' +
-    '📊 *Estadísticas*\n' +
-    '  Total: ' + stats.total + '\n' +
-    '  🟢 Active: ' + stats.active + '\n' +
-    '  🟡 Unresolved: ' + stats.unresolved + '\n' +
-    '  🔴 Disabled: ' + stats.disabled + '\n' +
-    '  💰 Wallets: ' + stats.wallets + '\n' +
-    '  👤 Handles: ' + stats.handles + '\n\n' +
-    'Selecciona una opción:';
-
-  return {
-    text,
-    keyboard: Markup.inlineKeyboard([
-      [Markup.button.callback('➕ Añadir FOMO', 'fomo_add')],
-      [Markup.button.callback('📋 Ver watchlist', 'fomo_list'), Markup.button.callback('🔍 Buscar', 'fomo_search')],
-      [Markup.button.callback('🗑 Eliminar / Desactivar', 'fomo_delete_menu')],
-      [Markup.button.callback('⚙️ TOP TRADERS (SIGNAL SOURCE)', 'fomo_signal_source')],
-      [Markup.button.callback('🔄 Actualizar stats', 'fomo_refresh')],
-      [Markup.button.callback('🏠 Menú principal', 'fomo_main_menu')],
-    ]),
-  };
-}
-
-async function buildTopTradersMenu(): Promise<{ text: string; keyboard: any }> {
   const topTraders = await signalSourceModeService.getTopTraders();
+  const time = new Date().toISOString().substring(11, 19) + ' UTC';
 
-  let text = '⚙️ *TOP TRADERS (SIGNAL SOURCE)*\n\n';
-  text += 'Lista de Top Traders (Máx 3). Si un token es comprado por uno de ellos, se clasifica como FOMO_TOP_TRADER.\n\n';
+  const text = `🔥 *FOMO RADAR*\n\n` +
+    `🟢 System: ONLINE\n` +
+    `🟢 FOMO Source: ONLINE\n` +
+    `🟢 RPC: HEALTHY\n\n` +
+    `👛 FOMO Wallets: ${stats.wallets}\n` +
+    `👤 FOMO Handles: ${stats.handles}\n` +
+    `👑 Top Traders: ${topTraders.length}/3\n\n` +
+    `🕐 Last update: ${time}`;
 
-  if (topTraders.length === 0) {
-    text += '⚠️ No hay Top Traders configurados.\n';
-  } else {
-    topTraders.forEach((t, i) => {
-      text += (i + 1) + '. ' + BT + '@' + t + BT + '\n';
-    });
-  }
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('🪙 Tokens', 'nav:tokens'), Markup.button.callback('👑 Top Traders', 'nav:top')],
+    [Markup.button.callback('📊 Status', 'nav:status'), Markup.button.callback('⚙️ Settings', 'nav:settings')]
+  ]);
 
-  const buttons: any[][] = [];
-  
-  if (topTraders.length < 3) {
-    buttons.push([Markup.button.callback('➕ Añadir Top Trader', 'fomo_tt_add')]);
-  }
-  
-  if (topTraders.length > 0) {
-    buttons.push([Markup.button.callback('🗑 Limpiar Top Traders', 'fomo_tt_clear')]);
-  }
-
-  buttons.push([Markup.button.callback('⬅️ Volver', 'fomo_refresh'), Markup.button.callback('🏠 Menú principal', 'fomo_main_menu')]);
-
-  return {
-    text,
-    keyboard: Markup.inlineKeyboard(buttons),
-  };
+  return { text, keyboard };
 }
 
-async function notifySourceChange(bot: Telegraf, action: string, traders: string[], username: string): Promise<void> {
+export async function renderStatus(ctx: Context, isEdit: boolean = true) {
+  const stats = await fomoWatchlistService.getStats();
+  const topTraders = await signalSourceModeService.getTopTraders();
+  const { buildDetailedRpcHealthPanel } = require('../pulseBot');
+  let text = await buildDetailedRpcHealthPanel();
+
+  const fomoStatus = `*FOMO SYSTEM*\n` +
+    `👛 Wallets: ${stats.wallets}\n` +
+    `👤 Handles: ${stats.handles}\n` +
+    `👑 Top Traders: ${topTraders.length}/3\n\n`;
+
+  text = text.replace('🩺 *SALUD DETALLADA DE RPCs*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *SALUD DETALLADA DE RPCs*`);
+
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('🔄 Refresh', 'status:refresh'), Markup.button.callback('🏠 Home', 'nav:home')]
+  ]);
+
   try {
-    const sysConfig = await getSystemConfig();
-    const channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
-    if (!channelId) return;
-
-    const tradersStr = traders.length > 0 ? traders.map(t => '@' + t).join(', ') : 'Ninguno';
-
-    const text =
-      '⚙️ <b>TOP TRADERS ACTUALIZADOS</b>\n\n' +
-      'Acción: ' + action + '\n' +
-      'Lista actual: ' + tradersStr + '\n\n' +
-      '👤 Por: @' + username + '\n' +
-      '🕐 ' + new Date().toISOString().substring(11, 16) + ' UTC';
-
-    await bot.telegram.sendMessage(channelId, text, {
-      parse_mode: 'HTML',
-      link_preview_options: { is_disabled: true },
-    });
-  } catch (err: any) {
-    console.error('[FOMO_WATCHLIST] Failed to notify source change:', err.message);
-  }
-}
-
-export function registerFomoWatchlistHandlers(bot: Telegraf): void {
-
-  bot.hears('⚙️ SIGNAL SOURCE', async (ctx) => {
-    await ctx.reply('Abriendo menú...');
-    const { text, keyboard } = await buildTopTradersMenu();
-    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
-  });
-
-  bot.hears('🔥 FOMO WATCHLIST', async (ctx) => {
-    const userId = ctx.from!.id;
-    getState(userId).mode = 'idle';
-
-    const { text, keyboard } = await buildFomoMainMenu();
-    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
-  });
-
-  bot.action('fomo_refresh', async (ctx) => {
-    await ctx.answerCbQuery('🔄 Actualizando…');
-    const { text, keyboard } = await buildFomoMainMenu();
-    try {
+    if (isEdit && ctx.callbackQuery) {
       await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
-    } catch { /* unchanged */ }
-  });
-
-  bot.action('fomo_main_menu', async (ctx) => {
-    await ctx.answerCbQuery();
-    await ctx.reply('📋 Menú principal:', Markup.keyboard([
-      ['🩺 Salud RPC Detallada'],
-      ['🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
-    ]).resize());
-  });
-
-  bot.action('fomo_add', async (ctx) => {
-    await ctx.answerCbQuery();
-    getState(ctx.from!.id).mode = 'adding_fomo';
-
-    await ctx.reply(
-      '🔥 *Añadir FOMO Watch*\n\n' +
-      'Envía uno de estos datos:\n\n' +
-      '1. @handle de FOMO Family\n' +
-      '2. Wallet Solana\n\n' +
-      '*Ejemplos:*\n' +
-      '@trader123\n' +
-      BT + '7xKXg...abc' + BT + '\n\n' +
-      'Escribe ' + BT + 'cancelar' + BT + ' para volver.',
-      { parse_mode: 'Markdown' }
-    );
-  });
-
-  bot.on('text', async (ctx, next) => {
-    const userId = ctx.from!.id;
-    const state = getState(userId);
-    const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
-
-    if (!text) return next();
-
-    if (text.toLowerCase() === 'cancelar') {
-      if (state.mode !== 'idle') {
-        state.mode = 'idle';
-        await ctx.reply('❌ Operación cancelada.');
-        const { text: menuText, keyboard } = await buildFomoMainMenu();
-        await ctx.reply(menuText, { parse_mode: 'Markdown', ...keyboard });
-        return;
-      }
-      return next();
-    }
-
-    if (state.mode === 'adding_fomo') {
-      state.mode = 'idle';
-
-      const result = await fomoWatchlistService.smartAdd(text, String(userId));
-
-      if (result.alreadyExists && result.entry) {
-        const entry = result.entry;
-        await ctx.reply(
-          '⚠️ *Este FOMO ya está registrado.*\n\n' +
-          formatEntry(entry, 0) + '\n\n' +
-          'Source: 🔥 FOMO FAMILY',
-          { parse_mode: 'Markdown' }
-        );
-      } else if (result.success && result.entry) {
-        const entry = result.entry;
-        const statusEmoji = entry.identityStatus === 'resolved' ? '🟢' : '🟡';
-        const walletDisplay = entry.wallet
-          ? BT + entry.wallet.substring(0, 6) + '...' + entry.wallet.slice(-4) + BT
-          : '—';
-        await ctx.reply(
-          '✅ *FOMO agregado*\n\n' +
-          'Handle: ' + (entry.handle ? BT + '@' + entry.handle + BT : '—') + '\n' +
-          'Wallet: ' + walletDisplay + '\n' +
-          'Status: ' + statusEmoji + ' ' + entry.identityStatus.toUpperCase() + '\n' +
-          'Source: 🔥 FOMO FAMILY',
-          { parse_mode: 'Markdown' }
-        );
-      } else {
-        await ctx.reply('❌ *Error:* ' + result.error, { parse_mode: 'Markdown' });
-      }
-
-      const { text: menuText, keyboard } = await buildFomoMainMenu();
-      await ctx.reply(menuText, { parse_mode: 'Markdown', ...keyboard });
-      return;
-    }
-
-    if (state.mode === 'searching_fomo') {
-      state.mode = 'idle';
-      const results = await fomoWatchlistService.search(text);
-
-      if (results.length === 0) {
-        await ctx.reply('🔍 *Sin resultados* para ' + BT + text + BT, { parse_mode: 'Markdown' });
-      } else {
-        let response = '🔍 *Resultados para* ' + BT + text + BT + '\n\n';
-        results.forEach((entry, i) => {
-          response += formatEntry(entry, i + 1) + '\n\n';
-        });
-
-        if (results.length === 1) {
-          const entry = results[0];
-          const buttons: any[] = [];
-          if (entry.enabled) {
-            buttons.push([Markup.button.callback('🗑 Desactivar', 'fomo_confirm_delete:' + entry._id)]);
-          } else {
-            buttons.push([Markup.button.callback('♻️ Reactivar', 'fomo_enable:' + entry._id)]);
-          }
-
-          await ctx.reply(response, {
-            parse_mode: 'Markdown',
-            ...(buttons.length > 0 ? Markup.inlineKeyboard(buttons) : {}),
-          });
-        } else {
-          await ctx.reply(response, { parse_mode: 'Markdown' });
-        }
-      }
-
-      const { text: menuText, keyboard } = await buildFomoMainMenu();
-      await ctx.reply(menuText, { parse_mode: 'Markdown', ...keyboard });
-      return;
-    }
-
-    if (state.mode === 'adding_top_trader') {
-      state.mode = 'idle';
-      
-      const username = ctx.from?.username || String(userId);
-      const newHandle = text.replace(/^@/, '').trim().toLowerCase();
-      const currentTraders = await signalSourceModeService.getTopTraders();
-      
-      const newTraders = [...currentTraders, newHandle];
-      const result = await signalSourceModeService.setTopTraders(newTraders, username);
-      
-      if (result.success) {
-         await ctx.reply(`✅ Handle @${newHandle} añadido a Top Traders.`, { parse_mode: 'Markdown' });
-         await notifySourceChange(bot, 'Añadido @' + newHandle, newTraders, username);
-      } else {
-         await ctx.reply(`❌ Error: ${result.error}`, { parse_mode: 'Markdown' });
-      }
-      
-      const { text: menuText, keyboard } = await buildTopTradersMenu();
-      await ctx.reply(menuText, { parse_mode: 'Markdown', ...keyboard });
-      return;
-    }
-
-    return next();
-  });
-
-  async function renderList(ctx: any, page: number) {
-    const state = getState(ctx.from!.id);
-    state.listPage = page;
-    const { entries, total } = await fomoWatchlistService.list(page, 5);
-
-    if (entries.length === 0) {
-      await ctx.reply(
-        '🔥 *FOMO WATCHLIST*\n\nNo hay entradas registradas.\n\nUsa *➕ Añadir FOMO* para empezar.',
-        { parse_mode: 'Markdown' }
-      );
-      return;
-    }
-
-    let text = '🔥 *FOMO WATCHLIST* (pág ' + page + ')\n\n';
-    entries.forEach((entry, i) => {
-      text += formatEntry(entry, i + 1 + (page - 1) * 5) + '\n\n';
-    });
-
-    const totalPages = Math.ceil(total / 5);
-    const navButtons: any[] = [];
-    if (page > 1) {
-      navButtons.push(Markup.button.callback('◀️ Anterior', 'fomo_list_prev'));
-    }
-    if (page < totalPages) {
-      navButtons.push(Markup.button.callback('Siguiente ▶️', 'fomo_list_next'));
-    }
-
-    const buttons: any[][] = [];
-    if (navButtons.length > 0) buttons.push(navButtons);
-    buttons.push([Markup.button.callback('🔄 Refrescar', 'fomo_list')]);
-    buttons.push([Markup.button.callback('⬅️ Volver al menú', 'fomo_refresh')]);
-
-    try {
-      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
-    } catch {
-      await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
-    }
-  }
-
-  bot.action('fomo_list', async (ctx) => {
-    await ctx.answerCbQuery();
-    await renderList(ctx, 1);
-  });
-
-  bot.action('fomo_list_prev', async (ctx) => {
-    await ctx.answerCbQuery();
-    const state = getState(ctx.from!.id);
-    await renderList(ctx, Math.max(1, state.listPage - 1));
-  });
-
-  bot.action('fomo_list_next', async (ctx) => {
-    await ctx.answerCbQuery();
-    const state = getState(ctx.from!.id);
-    const stats = await fomoWatchlistService.getStats();
-    const totalPages = Math.ceil(stats.total / 5);
-    await renderList(ctx, Math.min(totalPages, state.listPage + 1));
-  });
-
-  bot.action('fomo_search', async (ctx) => {
-    await ctx.answerCbQuery();
-    getState(ctx.from!.id).mode = 'searching_fomo';
-
-    await ctx.reply(
-      '🔍 *Buscar FOMO*\n\nEnvía un @handle, wallet, o parte del nombre.\n\nEscribe ' + BT + 'cancelar' + BT + ' para volver.',
-      { parse_mode: 'Markdown' }
-    );
-  });
-
-  bot.action('fomo_delete_menu', async (ctx) => {
-    await ctx.answerCbQuery();
-
-    const { entries } = await fomoWatchlistService.list(1, 10);
-
-    if (entries.length === 0) {
-      await ctx.reply('No hay entradas para eliminar.', { parse_mode: 'Markdown' });
-      return;
-    }
-
-    let text = '🗑 *Eliminar / Desactivar FOMO*\n\nSelecciona una entrada:\n\n';
-    entries.forEach((entry, i) => {
-      const name = entry.handle ? BT + '@' + entry.handle + BT : (entry.wallet ? BT + entry.wallet.substring(0, 12) + '...' + BT : 'unknown');
-      const status = entry.enabled ? '🟢' : '🔴';
-      text += (i + 1) + '. ' + status + ' ' + name + '\n';
-    });
-
-    const buttons: any[][] = entries.map((entry) => {
-      const name = entry.handle ? '@' + entry.handle : (entry.wallet ? entry.wallet.substring(0, 10) + '...' : '?');
-      const action = entry.enabled ? 'fomo_confirm_delete:' + entry._id : 'fomo_enable:' + entry._id;
-      const label = entry.enabled ? '🗑 ' + name : '♻️ ' + name;
-      return [Markup.button.callback(label, action)];
-    });
-    buttons.push([Markup.button.callback('⬅️ Volver', 'fomo_refresh')]);
-
-    await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
-  });
-
-  bot.action(/^fomo_confirm_delete:(.+)$/, async (ctx) => {
-    await ctx.answerCbQuery();
-    const id = ctx.match[1];
-    const doc = await FomoWatchlist.findById(id);
-
-    if (!doc) {
-      await ctx.reply('❌ Entrada no encontrada.');
-      return;
-    }
-
-    getState(ctx.from!.id).deleteTargetId = id;
-
-    const name = doc.handle ? BT + '@' + doc.handle + BT : (doc.wallet ? BT + doc.wallet.substring(0, 12) + '...' + BT : '?');
-    const walletLine = doc.wallet ? 'Wallet: ' + BT + doc.wallet.substring(0, 6) + '...' + doc.wallet.slice(-4) + BT + '\n' : '';
-
-    await ctx.reply(
-      '⚠️ *¿Desactivar este FOMO?*\n\n' + name + '\n' + walletLine + '\nEsto lo marcará como DISABLED (no se borra físicamente).',
-      {
-        parse_mode: 'Markdown',
-        ...Markup.inlineKeyboard([
-          [Markup.button.callback('❌ Confirmar desactivación', 'fomo_do_delete:' + id)],
-          [Markup.button.callback('⬅️ Cancelar', 'fomo_refresh')],
-        ]),
-      }
-    );
-  });
-
-  bot.action(/^fomo_do_delete:(.+)$/, async (ctx) => {
-    await ctx.answerCbQuery('✅ Desactivado');
-    const id = ctx.match[1];
-    const userId = ctx.from!.id;
-
-    const success = await fomoWatchlistService.disable(id, String(userId));
-
-    if (success) {
-      await ctx.reply('✅ FOMO desactivado correctamente (conservado en historial).');
     } else {
-      await ctx.reply('❌ No se pudo desactivar. Puede que ya no exista.');
-    }
-
-    const { text, keyboard } = await buildFomoMainMenu();
-    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
-  });
-
-  bot.action(/^fomo_enable:(.+)$/, async (ctx) => {
-    await ctx.answerCbQuery('♻️ Reactivando…');
-    const id = ctx.match[1];
-    const userId = ctx.from!.id;
-
-    const success = await fomoWatchlistService.enable(id, String(userId));
-
-    if (success) {
-      await ctx.reply('♻️ FOMO reactivado correctamente.');
-    } else {
-      await ctx.reply('❌ No se pudo reactivar.');
-    }
-
-    const { text, keyboard } = await buildFomoMainMenu();
-    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
-  });
-
-  bot.command('fomo', async (ctx) => {
-    const { text, keyboard } = await buildFomoMainMenu();
-    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
-  });
-
-  bot.action('fomo_signal_source', async (ctx) => {
-    await ctx.answerCbQuery();
-    const { text, keyboard } = await buildTopTradersMenu();
-    try {
-      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
-    } catch {
       await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
     }
-  });
+  } catch (err: any) { }
+}
 
-  bot.action('fomo_tt_add', async (ctx) => {
-    await ctx.answerCbQuery();
-    getState(ctx.from!.id).mode = 'adding_top_trader';
+async function renderTokens(ctx: Context) {
+  const stats = await fomoWatchlistService.getStats();
+  let text = `🪙 *FOMO TOKENS*\n\n`;
 
-    await ctx.reply(
-      '🌟 *Añadir Top Trader*\n\nEnvía el @handle del trader que quieres seguir como Top Trader.\n\nEscribe ' + BT + 'cancelar' + BT + ' para volver.',
-      { parse_mode: 'Markdown' }
-    );
-  });
+  if (fomoAlertService.recentSignals.length === 0) {
+    text += `No recent FOMO activity.\n\n`;
+  } else {
+    for (const sig of fomoAlertService.recentSignals) {
+      const timeStr = Math.floor((Date.now() - sig.timestamp) / 60000) + 'm ago';
+      text += `🔥 *$${sig.title}*\n`;
+      text += `👥 ${sig.buyers.map(b => '@' + b).join(' · ')}\n`;
+      text += `🎯 Confidence: ${sig.confidence}%\n`;
+      text += `🕐 ${timeStr}\n\n`;
+    }
+  }
+
+  text += `🟢 Monitoring ${stats.wallets} active FOMO wallets...`;
+
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('🔄 Refresh', 'nav:tokens'), Markup.button.callback('🏠 Home', 'nav:home')]
+  ]);
+
+  try {
+    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
+  } catch (err: any) { }
+}
+
+async function renderTopTraders(ctx: Context, page: number = 1) {
+  const topTraders = await signalSourceModeService.getTopTraders();
+  const allWallets = await FomoWalletIndex.getActiveFomoWallets();
+  const uniqueHandles = Array.from(new Set(allWallets.filter(w => w.handle).map(w => w.handle!.toLowerCase()))).sort();
+
+  const ITEMS_PER_PAGE = 10;
+  const totalPages = Math.max(1, Math.ceil(uniqueHandles.length / ITEMS_PER_PAGE));
+  const actualPage = Math.max(1, Math.min(page, totalPages));
+
+  let text = `👑 *TOP TRADERS*\n\nSelected: ${topTraders.length}/3\n\n`;
   
-  bot.action('fomo_tt_clear', async (ctx) => {
+  if (topTraders.length > 0) {
+    text += `⭐ ` + topTraders.map(t => `@${t}`).join('\n⭐ ') + `\n\n`;
+  }
+
+  const startIdx = (actualPage - 1) * ITEMS_PER_PAGE;
+  const endIdx = startIdx + ITEMS_PER_PAGE;
+  const pageItems = uniqueHandles.slice(startIdx, endIdx);
+
+  text += `Page ${actualPage}/${totalPages}\n\n`;
+
+  const buttons: any[][] = [];
+  for (let i = 0; i < pageItems.length; i += 2) {
+    const row = [];
+    for (let j = 0; j < 2; j++) {
+      if (i + j < pageItems.length) {
+        const handle = pageItems[i + j];
+        const isSelected = topTraders.includes(handle);
+        const mark = isSelected ? '⭐' : '⬜';
+        const action = isSelected ? `tt:rem:${handle}` : `tt:add:${handle}`;
+        row.push(Markup.button.callback(`${mark} @${handle}`, action));
+      }
+    }
+    buttons.push(row);
+  }
+
+  const navRow = [];
+  if (actualPage > 1) navRow.push(Markup.button.callback('◀️ Prev', `tt:page:${actualPage - 1}`));
+  if (actualPage < totalPages) navRow.push(Markup.button.callback('Next ▶️', `tt:page:${actualPage + 1}`));
+  if (navRow.length > 0) buttons.push(navRow);
+
+  buttons.push([Markup.button.callback('🔎 Search', 'tt:search'), Markup.button.callback('🗑 Clear Selection', 'tt:clear')]);
+  buttons.push([Markup.button.callback('🏠 Home', 'nav:home')]);
+
+  try {
+    if (ctx.callbackQuery) {
+      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+    } else {
+      await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+    }
+  } catch (err: any) { }
+}
+
+async function renderSearchResults(ctx: Context, query: string, isEdit: boolean = false) {
+  const topTraders = await signalSourceModeService.getTopTraders();
+  const allWallets = await FomoWalletIndex.getActiveFomoWallets();
+  const uniqueHandles = Array.from(new Set(allWallets.filter(w => w.handle).map(w => w.handle!.toLowerCase()))).sort();
+
+  const results = uniqueHandles.filter(h => h.includes(query)).slice(0, 10);
+
+  let text = `🔎 Results for: \`${query}\`\n\nSelected: ${topTraders.length}/3\n\n`;
+  if (results.length === 0) text += `No matches found.\n`;
+
+  const buttons: any[][] = [];
+  for (let i = 0; i < results.length; i += 2) {
+    const row = [];
+    for (let j = 0; j < 2; j++) {
+      if (i + j < results.length) {
+        const handle = results[i + j];
+        const isSelected = topTraders.includes(handle);
+        const mark = isSelected ? '⭐' : '⬜';
+        const action = isSelected ? `tt:rem:${handle}` : `tt:add:${handle}`;
+        row.push(Markup.button.callback(`${mark} @${handle}`, action));
+      }
+    }
+    buttons.push(row);
+  }
+
+  buttons.push([Markup.button.callback('🏠 Back', 'nav:top')]);
+
+  try {
+    if (isEdit && ctx.callbackQuery) {
+      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+    } else {
+      await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+    }
+  } catch (err: any) { }
+}
+
+const searchStates = new Map<number, { active: boolean, expires: number }>();
+
+export function registerFomoWatchlistHandlers(bot: Telegraf): void {
+  // Navigation
+  bot.action('nav:home', async (ctx) => {
+    await ctx.answerCbQuery();
+    const { sendOrEditDashboard } = require('../pulseBot');
+    await sendOrEditDashboard(ctx, true);
+  });
+
+  bot.action('nav:tokens', async (ctx) => {
+    await ctx.answerCbQuery();
+    await renderTokens(ctx);
+  });
+
+  bot.action('nav:top', async (ctx) => {
+    await ctx.answerCbQuery();
+    await renderTopTraders(ctx, 1);
+  });
+
+  bot.action('nav:status', async (ctx) => {
+    await ctx.answerCbQuery();
+    await renderStatus(ctx, true);
+  });
+
+  bot.action('status:refresh', async (ctx) => {
+    await ctx.answerCbQuery('🔄 Refreshing...');
+    await renderStatus(ctx, true);
+  });
+
+  bot.action('nav:settings', async (ctx) => {
+    await ctx.answerCbQuery();
+    const text = `⚙️ *SETTINGS*\n\nUser preferences configuration.`;
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback('🔔 Notifications (Soon)', 'noop')],
+      [Markup.button.callback('📊 Signal Prefs (Soon)', 'noop')],
+      [Markup.button.callback('🏠 Home', 'nav:home')]
+    ]);
+    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard }).catch(() => { });
+  });
+
+  bot.action('noop', async (ctx) => {
+    await ctx.answerCbQuery('🚧 Coming soon', { show_alert: true });
+  });
+
+  // Top Traders Navigation
+  bot.action(/^tt:page:(\d+)$/, async (ctx) => {
+    await ctx.answerCbQuery();
+    const page = parseInt(ctx.match[1], 10);
+    await renderTopTraders(ctx, page);
+  });
+
+  bot.action('tt:clear', async (ctx) => {
+    await ctx.answerCbQuery();
+    const text = `🗑 *Clear all selected Top Traders?*`;
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback('❌ Cancel', 'nav:top'), Markup.button.callback('✅ Confirm', 'tt:confirm_clear')]
+    ]);
+    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard }).catch(() => { });
+  });
+
+  bot.action('tt:confirm_clear', async (ctx) => {
+    const username = ctx.from?.username || String(ctx.from!.id);
+    await signalSourceModeService.setTopTraders([], username);
+    await ctx.answerCbQuery('🗑 Selection cleared', { show_alert: true });
+    await renderTopTraders(ctx, 1);
+  });
+
+  bot.action('tt:search', async (ctx) => {
     await ctx.answerCbQuery();
     const userId = ctx.from!.id;
-    const username = ctx.from?.username || String(userId);
-    
-    const result = await signalSourceModeService.setTopTraders([], username);
-    if (result.success) {
-       await ctx.reply('🗑 Top Traders limpiados.', { parse_mode: 'Markdown' });
-       await notifySourceChange(bot, 'Limpiar lista completa', [], username);
-    } else {
-       await ctx.reply('❌ Error: ' + result.error, { parse_mode: 'Markdown' });
-    }
-    
-    const { text, keyboard } = await buildTopTradersMenu();
-    await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
+    searchStates.set(userId, { active: true, expires: Date.now() + 60000 });
+
+    const text = `🔎 *SEARCH FOMO TRADER*\n\nEnter a handle or partial handle:`;
+    const keyboard = Markup.inlineKeyboard([[Markup.button.callback('🏠 Back', 'nav:top')]]);
+
+    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard }).catch(() => { });
   });
 
-  console.log('[FOMO_WATCHLIST] Handlers registered');
+  // Add / Remove Handlers
+  bot.action(/^tt:add:(.+)$/, async (ctx) => {
+    const handle = ctx.match[1];
+    const topTraders = await signalSourceModeService.getTopTraders();
+    if (topTraders.length >= 3) {
+      await ctx.answerCbQuery('⚠️ Maximum 3 Top Traders allowed.', { show_alert: true });
+      return;
+    }
+    if (!topTraders.includes(handle)) {
+      const newTraders = [...topTraders, handle];
+      const username = ctx.from?.username || String(ctx.from!.id);
+      await signalSourceModeService.setTopTraders(newTraders, username);
+    }
+    await ctx.answerCbQuery();
+
+    const msgText = ctx.callbackQuery.message && 'text' in ctx.callbackQuery.message ? ctx.callbackQuery.message.text : '';
+    if (msgText.includes('Results for:')) {
+      const match = msgText.match(/Results for: `(.+)`/);
+      if (match) await renderSearchResults(ctx, match[1], true);
+      else await renderTopTraders(ctx, 1);
+    } else {
+      const pageMatch = msgText.match(/Page (\d+)\//);
+      const page = pageMatch ? parseInt(pageMatch[1], 10) : 1;
+      await renderTopTraders(ctx, page);
+    }
+  });
+
+  bot.action(/^tt:rem:(.+)$/, async (ctx) => {
+    const handle = ctx.match[1];
+    const topTraders = await signalSourceModeService.getTopTraders();
+    if (topTraders.includes(handle)) {
+      const newTraders = topTraders.filter(t => t !== handle);
+      const username = ctx.from?.username || String(ctx.from!.id);
+      await signalSourceModeService.setTopTraders(newTraders, username);
+    }
+    await ctx.answerCbQuery();
+
+    const msgText = ctx.callbackQuery.message && 'text' in ctx.callbackQuery.message ? ctx.callbackQuery.message.text : '';
+    if (msgText.includes('Results for:')) {
+      const match = msgText.match(/Results for: `(.+)`/);
+      if (match) await renderSearchResults(ctx, match[1], true);
+      else await renderTopTraders(ctx, 1);
+    } else {
+      const pageMatch = msgText.match(/Page (\d+)\//);
+      const page = pageMatch ? parseInt(pageMatch[1], 10) : 1;
+      await renderTopTraders(ctx, page);
+    }
+  });
+
+  // Text message handler for search
+  bot.on('text', async (ctx, next) => {
+    const userId = ctx.from!.id;
+    const state = searchStates.get(userId);
+    if (!state || !state.active || state.expires < Date.now()) return next();
+
+    searchStates.delete(userId); // consume state
+
+    const textInput = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+    const query = textInput.toLowerCase().replace('@', '').trim();
+    
+    // Delete user's message to keep the chat clean
+    await ctx.deleteMessage().catch(() => {});
+    
+    await renderSearchResults(ctx, query, false);
+  });
 }

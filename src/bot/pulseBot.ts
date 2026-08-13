@@ -132,19 +132,11 @@ bot.action('validate_access', async (ctx) => {
   await ctx.answerCbQuery('✅ Acceso validado').catch(() => {});
   authorizationCache.delete(ctx.from!.id);
   await ctx.deleteMessage().catch(() => { });
-  const welcomeMsg = `🚀 *Master Pump Bot v4.0*\n\n` +
-    `Bienvenido, *${ctx.from?.first_name}*.\n\n` +
-    `Tu acceso ha sido validado exitosamente.\n\n` +
-    `Utiliza el menú inferior para gestionar el sistema.`;
-
-  ctx.reply(welcomeMsg, { parse_mode: 'Markdown', ...mainMenu });
+  await sendOrEditDashboard(ctx, false);
 });
 
 // ─── SINGLE-BUTTON MENU ─────────────────────────────────────────────────────
-const mainMenu = Markup.keyboard([
-  ['🩺 Salud RPC Detallada'],
-  ['🔥 FOMO WATCHLIST', '⚙️ SIGNAL SOURCE'],
-]).resize();
+// Removed legacy static menu
 
 // ─── CONNECT DB & START HEALTH POLLING ───────────────────────────────────────
 connectDB();
@@ -219,7 +211,7 @@ async function getCachedPm2List(): Promise<string | null> {
   }
 }
 
-async function buildDetailedRpcHealthPanel(): Promise<string> {
+export async function buildDetailedRpcHealthPanel(): Promise<string> {
   const endpoints = RpcPoolManager.getEndpoints();
   const errRpc = await getRpcErrorsLast60s();
 
@@ -314,15 +306,29 @@ async function buildDetailedRpcHealthPanel(): Promise<string> {
 }
 
 // ─── COMMANDS ────────────────────────────────────────────────────────────────
-bot.start((ctx) => {
-  const welcomeMsg = `🚀 *Master Pump Bot v4.0*\n\n` +
-    `Bienvenido, *${ctx.from?.first_name}*.\n\n` +
-    `Panel de monitoreo de infraestructura RPC.\n\n` +
-    `👤 *ID:* \`${ctx.from?.id}\`\n` +
-    `📍 *Chat:* \`${ctx.chat?.id}\`\n\n` +
-    `Utiliza el botón inferior para consultar el estado.`;
 
-  ctx.reply(welcomeMsg, { parse_mode: 'Markdown', ...mainMenu });
+// Helper for the new dashboard
+export async function sendOrEditDashboard(ctx: Context, isEdit: boolean = true) {
+  const { buildDashboardMenu } = require('./handlers/fomoWatchlistHandlers');
+  const { text, keyboard } = await buildDashboardMenu();
+  try {
+    if (isEdit && ctx.callbackQuery) {
+      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
+    } else {
+      await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
+    }
+  } catch (err: any) {
+    if (err.message && !err.message.includes('message is not modified')) {
+      await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
+    }
+  }
+}
+
+bot.start(async (ctx) => {
+  if (ctx.from) {
+    await ctx.deleteMessage().catch(() => {});
+  }
+  await sendOrEditDashboard(ctx, false);
 });
 
 bot.command('id', (ctx) => {
@@ -332,32 +338,15 @@ bot.command('id', (ctx) => {
     { parse_mode: 'Markdown' });
 });
 
-bot.command('menu', (ctx) => {
-  ctx.reply('📋 Menú principal:', mainMenu);
+bot.command('menu', async (ctx) => {
+  await ctx.deleteMessage().catch(() => {});
+  await sendOrEditDashboard(ctx, false);
 });
 
-// ─── RPC HEALTH BUTTON & REFRESH ─────────────────────────────────────────────
-bot.hears('🩺 Salud RPC Detallada', async (ctx) => {
-  const panel = await buildDetailedRpcHealthPanel();
-  await ctx.reply(panel, {
-    parse_mode: 'Markdown',
-    ...Markup.inlineKeyboard([
-      [Markup.button.callback('🔄 Actualizar ahora', 'rpc_health_refresh')],
-    ]),
-  });
-});
-
-bot.action('rpc_health_refresh', async (ctx) => {
-  await ctx.answerCbQuery('🔄 Actualizando…');
-  try {
-    const panel = await buildDetailedRpcHealthPanel();
-    await ctx.editMessageText(panel, {
-      parse_mode: 'Markdown',
-      ...Markup.inlineKeyboard([
-        [Markup.button.callback('🔄 Actualizar ahora', 'rpc_health_refresh')],
-      ]),
-    });
-  } catch { /* message unchanged if data is the same */ }
+bot.command('status', async (ctx) => {
+  await ctx.deleteMessage().catch(() => {});
+  const { renderStatus } = require('./handlers/fomoWatchlistHandlers');
+  await renderStatus(ctx, false);
 });
 
 // ─── FOMO WATCHLIST HANDLERS ────────────────────────────────────────────────

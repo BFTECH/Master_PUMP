@@ -6,6 +6,7 @@ import { ConvergenceBufferItem } from '../smartMoney/ConvergenceDetector';
 
 class FomoAlertService {
   private bot: Telegraf | null = null;
+  public recentSignals: Array<{ title: string, confidence: number, timestamp: number, buyers: string[] }> = [];
 
   public init(): void {
     if (!config.telegramToken) {
@@ -47,7 +48,6 @@ class FomoAlertService {
             reply_markup: keyboard.reply_markup,
           });
           logger.info(`[FOMO_ALERT] Updated Canonical Signal for ${item.mint}`);
-          return item.messageId;
         } else {
           // Send new message
           const sent = await this.bot.telegram.sendMessage(chatId, message, {
@@ -56,8 +56,26 @@ class FomoAlertService {
             reply_markup: keyboard.reply_markup,
           });
           logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal for ${item.mint} (msgId: ${sent.message_id})`);
-          return sent.message_id;
+          item.messageId = sent.message_id;
         }
+
+        // --- Cache for UI Dashboard (Bounded: max 5) ---
+        const existingIdx = this.recentSignals.findIndex(s => s.title === item.tokenSymbol);
+        const newSig = {
+          title: item.tokenSymbol || '???',
+          confidence: qualityScore,
+          timestamp: Date.now(),
+          buyers: Array.from(item.uniqueBuyers.values()).map(b => b.handle),
+        };
+        if (existingIdx !== -1) {
+          this.recentSignals[existingIdx] = newSig;
+        } else {
+          this.recentSignals.unshift(newSig);
+          if (this.recentSignals.length > 5) this.recentSignals.pop();
+        }
+        // ------------------------------------------------
+
+        return item.messageId;
       } else {
         logger.info(`[FOMO_ALERT] (no bot) Canonical Signal: ${item.mint} [${signalType}]`);
         return 12345; // dummy id
