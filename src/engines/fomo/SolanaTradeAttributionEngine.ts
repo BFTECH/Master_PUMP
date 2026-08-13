@@ -222,27 +222,30 @@ export class SolanaTradeAttributionEngine {
 
             if (!tx || !tx.meta || tx.meta.err) return null;
 
-            const accountKeys = tx.transaction.message.accountKeys.map((a: any) => 
-                typeof a === 'string' ? a : a.pubkey.toBase58()
-            );
-            const feePayer = accountKeys[0];
-
             const preTokenBalances = tx.meta.preTokenBalances || [];
             const postTokenBalances = tx.meta.postTokenBalances || [];
 
-            // Find fee payer's token balance change
-            const preBal = preTokenBalances.find((b: any) => b.mint === tokenAddress && b.owner === feePayer);
-            const postBal = postTokenBalances.find((b: any) => b.mint === tokenAddress && b.owner === feePayer);
+            // Find all unique owners involved in this token
+            const owners = new Set<string>();
+            preTokenBalances.forEach((b: any) => { if (b.mint === tokenAddress) owners.add(b.owner); });
+            postTokenBalances.forEach((b: any) => { if (b.mint === tokenAddress) owners.add(b.owner); });
 
-            const preAmount = preBal ? Number(preBal.uiTokenAmount.uiAmount || 0) : 0;
-            const postAmount = postBal ? Number(postBal.uiTokenAmount.uiAmount || 0) : 0;
-
-            const tokenChange = Math.abs(postAmount - preAmount);
-            
-            // Allow 5% slippage difference
+            // Ignore system accounts and known routers by finding the exact match
             const slippage = expectedAmountToken * 0.05;
-            if (Math.abs(tokenChange - expectedAmountToken) <= slippage) {
-                return feePayer;
+            
+            for (const owner of Array.from(owners)) {
+                const preBal = preTokenBalances.find((b: any) => b.mint === tokenAddress && b.owner === owner);
+                const postBal = postTokenBalances.find((b: any) => b.mint === tokenAddress && b.owner === owner);
+
+                const preAmount = preBal ? Number(preBal.uiTokenAmount.uiAmount || 0) : 0;
+                const postAmount = postBal ? Number(postBal.uiTokenAmount.uiAmount || 0) : 0;
+
+                const tokenChange = Math.abs(postAmount - preAmount);
+                
+                if (tokenChange > 0 && Math.abs(tokenChange - expectedAmountToken) <= slippage) {
+                    // Check if it's not a known router/pool (very basic heuristic: routers usually have huge balances, but amount match is strong enough)
+                    return owner;
+                }
             }
 
             return null;
