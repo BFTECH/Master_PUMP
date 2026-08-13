@@ -81,8 +81,8 @@ export class FomoIdentityCorrelationEngine {
             identity.candidates.push(candidate!);
         }
 
-        if (!candidate!.matchedTradeEvents.includes(event._id as string)) {
-            candidate!.matchedTradeEvents.push(event._id as string);
+        if (!candidate!.matchedTradeEvents.includes(event._id.toString())) {
+            candidate!.matchedTradeEvents.push(event._id.toString());
             
             // Vector de evidencia (altamente determinista gracias a exact amounts)
             const evidence = {
