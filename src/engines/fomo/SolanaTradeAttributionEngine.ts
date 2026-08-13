@@ -9,31 +9,35 @@ export class SolanaTradeAttributionEngine {
     private isRunning = false;
     private timer: NodeJS.Timeout | null = null;
     private axiosInstance = axios.create({ timeout: 10000 });
-    private lastGtRequestTime = 0;
+    
+    // Strict queue to prevent race conditions on GT requests
+    private gtRequestQueue: Promise<void> = Promise.resolve();
 
     // Helper to strictly enforce 2.5s between GT requests (max 24 req/min)
     private async gtDelay() {
-        const now = Date.now();
-        const timeSinceLast = now - this.lastGtRequestTime;
-        if (timeSinceLast < 2500) {
-            await new Promise(r => setTimeout(r, 2500 - timeSinceLast));
-        }
-        this.lastGtRequestTime = Date.now();
+        this.gtRequestQueue = this.gtRequestQueue.then(async () => {
+            await new Promise(r => setTimeout(r, 2500));
+        });
+        await this.gtRequestQueue;
     }
 
     public start() {
         if (this.isRunning) return;
         this.isRunning = true;
-        this.timer = setInterval(() => this.processPendingEvents(), 30000);
         logger.info('[AttributionEngine] Started background polling loop (30s interval).');
-        // Run immediately on start
-        this.processPendingEvents();
+        this.loop();
     }
 
     public stop() {
         this.isRunning = false;
-        if (this.timer) clearInterval(this.timer);
+        if (this.timer) clearTimeout(this.timer);
         logger.info('[AttributionEngine] Stopped background polling loop.');
+    }
+
+    private async loop() {
+        if (!this.isRunning) return;
+        await this.processPendingEvents();
+        this.timer = setTimeout(() => this.loop(), 30000);
     }
 
     private async processPendingEvents() {
@@ -166,6 +170,12 @@ export class SolanaTradeAttributionEngine {
             logger.error(`[AttributionEngine] Error processing event ${event.fomoId}: ${err.message}`);
             if (err.message === 'GT_RATE_LIMIT') {
                 // Do not mark processed, leave as PENDING to retry later
+                // Add a 60s quarantine penalty to the global queue
+                this.gtRequestQueue = this.gtRequestQueue.then(async () => {
+                    await new Promise(r => setTimeout(r, 60000));
+                });
+                // Throw so the batch stops processing immediately
+                throw err;
             } else {
                 await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'UNMATCHED' });
             }
