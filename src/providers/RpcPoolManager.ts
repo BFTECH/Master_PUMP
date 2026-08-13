@@ -12,7 +12,7 @@ const PROVIDER_LIMITS: Record<string, { maxTokens: number; refillRate: number }>
   alchemy:         { maxTokens: 20, refillRate: 15 }, // Alchemy: 500 CU/s, use 15 req/s refill
   getblock:        { maxTokens:  5, refillRate:  2 }, // Shyft/GetBlock: 2 req/s refill
   helius:          { maxTokens:  8, refillRate:  8 }, // Helius Free: 10 req/s hard cap — burst to 8 only
-  quicknode:       { maxTokens: 12, refillRate: 10 }, // QuickNode: 15 req/s limit, use 10 req/s refill
+  quicknode:       { maxTokens:  5, refillRate:  5 }, // QuickNode: Reduced to 5 req/s to avoid 429
 };
 
 // Fail-fast timeout fetch wrapper for Connection configuration
