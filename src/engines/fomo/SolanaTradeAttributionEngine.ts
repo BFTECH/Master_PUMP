@@ -13,6 +13,15 @@ export class SolanaTradeAttributionEngine {
     // Strict queue to prevent race conditions on GT requests
     private gtRequestQueue: Promise<void> = Promise.resolve();
 
+    // Token → pool cache: avoids redundant GeckoTerminal /pools calls for tokens
+    // that appear in many events (whales trade the same tokens repeatedly).
+    private poolCache = new Map<string, { pool: string | null; at: number }>();
+    private readonly POOL_CACHE_TTL_MS = 60 * 60 * 1000;       // 60 min for a found pool
+    private readonly POOL_CACHE_TTL_NULL_MS = 15 * 60 * 1000;  // 15 min for a negative result
+    private readonly POOL_CACHE_MAX_ENTRIES = 20000;
+    private lastBulkIgnoreAt = 0;
+    private readonly BULK_IGNORE_INTERVAL_MS = 30 * 1000;
+
     // Helper to strictly enforce 2.5s between GT requests (max 24 req/min)
     private async gtDelay() {
         this.gtRequestQueue = this.gtRequestQueue.then(async () => {
@@ -36,25 +45,55 @@ export class SolanaTradeAttributionEngine {
 
     private async loop() {
         if (!this.isRunning) return;
-        await this.processPendingEvents();
-        this.timer = setTimeout(() => this.loop(), 30000);
-    }
-
-    private async processPendingEvents() {
+        let idle = true;
         try {
-            // Find 5 pending events to process (control RAM and rate limits)
-            const pendingEvents = await FomoTradeEvent.find({ correlationStatus: 'PENDING' })
-                .sort({ createdAt: -1 })
-                .limit(5)
-                .lean();
-
-            if (pendingEvents.length === 0) return;
-
-            for (const event of pendingEvents as any[]) {
-                await this.processEvent(event);
+            // Cheap periodic sweep: bulk-mark EVM (0x) events as IGNORED. They never
+            // need GeckoTerminal, so they must not wait in the PENDING queue.
+            if (Date.now() - this.lastBulkIgnoreAt >= this.BULK_IGNORE_INTERVAL_MS) {
+                this.lastBulkIgnoreAt = Date.now();
+                await this.bulkIgnoreNonSolana();
             }
+            idle = await this.processPendingEvents();
         } catch (error: any) {
             logger.error(`[AttributionEngine] Error in processing loop: ${error.message}`);
+        }
+        // Continuous draining: gtDelay() is the real rate limiter. Only back off when idle.
+        this.timer = setTimeout(() => this.loop(), idle ? 30000 : 1000);
+    }
+
+    private async processPendingEvents(): Promise<boolean> {
+        // Larger batch now that the loop is continuous; gtDelay() still caps
+        // GeckoTerminal throughput at 24 req/min.
+        const pendingEvents = await FomoTradeEvent.find({ correlationStatus: 'PENDING' })
+            .sort({ createdAt: -1 })
+            .limit(10)
+            .lean();
+
+        if (pendingEvents.length === 0) return true;
+
+        for (const event of pendingEvents as any[]) {
+            await this.processEvent(event);
+        }
+        return false;
+    }
+
+    private async bulkIgnoreNonSolana(): Promise<void> {
+        try {
+            const result = await FomoTradeEvent.updateMany(
+                {
+                    correlationStatus: 'PENDING',
+                    $or: [
+                        { inTokenAddress: /^0x/i },
+                        { outTokenAddress: /^0x/i },
+                    ],
+                },
+                { $set: { processed: true, correlationStatus: 'IGNORED' } }
+            );
+            if (result.modifiedCount && result.modifiedCount > 0) {
+                logger.info(`[AttributionEngine] Bulk-ignored ${result.modifiedCount} non-Solana (EVM) events.`);
+            }
+        } catch (error: any) {
+            logger.warn(`[AttributionEngine] bulkIgnoreNonSolana error: ${error.message}`);
         }
     }
 
@@ -177,22 +216,45 @@ export class SolanaTradeAttributionEngine {
     }
 
     private async getGeckoTerminalPool(tokenAddress: string): Promise<string | null> {
+        const cached = this.poolCache.get(tokenAddress);
+        if (cached) {
+            const ttl = cached.pool ? this.POOL_CACHE_TTL_MS : this.POOL_CACHE_TTL_NULL_MS;
+            if (Date.now() - cached.at < ttl) {
+                return cached.pool;
+            }
+        }
+
         try {
             await this.gtDelay();
             const url = `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${tokenAddress}/pools?page=1`;
             const res = await this.axiosInstance.get(url);
+            let pool: string | null = null;
             if (res.data && res.data.data && res.data.data.length > 0) {
                 // Return the ID (pool address) of the top pool
-                return res.data.data[0].attributes.address || res.data.data[0].id.replace('solana_', '');
+                pool = res.data.data[0].attributes.address || res.data.data[0].id.replace('solana_', '');
             }
-            return null;
+            this.cachePool(tokenAddress, pool);
+            return pool;
         } catch (err: any) {
             if (err.response?.status === 429) {
                 logger.warn('[AttributionEngine] GeckoTerminal Rate Limit hit (Pools).');
                 throw new Error('GT_RATE_LIMIT');
             }
+            // Transient error → do not cache, so a later attempt can retry.
             return null;
         }
+    }
+
+    private cachePool(tokenAddress: string, pool: string | null): void {
+        if (this.poolCache.size >= this.POOL_CACHE_MAX_ENTRIES) {
+            const now = Date.now();
+            for (const [key, entry] of this.poolCache) {
+                const ttl = entry.pool ? this.POOL_CACHE_TTL_MS : this.POOL_CACHE_TTL_NULL_MS;
+                if (now - entry.at >= ttl) this.poolCache.delete(key);
+            }
+            if (this.poolCache.size >= this.POOL_CACHE_MAX_ENTRIES) this.poolCache.clear();
+        }
+        this.poolCache.set(tokenAddress, { pool, at: Date.now() });
     }
 
     private async getGeckoTerminalTrades(poolAddress: string): Promise<any[]> {

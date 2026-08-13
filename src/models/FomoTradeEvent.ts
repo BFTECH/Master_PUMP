@@ -18,7 +18,7 @@ export interface IFomoTradeEvent extends Document {
   
   // Correlation tracking
   processed: boolean;
-  correlationStatus: 'PENDING' | 'NO_CANDIDATES' | 'CANDIDATE_FOUND' | 'CONFLICT';
+  correlationStatus: 'PENDING' | 'IGNORED' | 'UNMATCHED' | 'RESOLVED' | 'NO_CANDIDATES' | 'CANDIDATE_FOUND' | 'CONFLICT';
 }
 
 const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
@@ -39,7 +39,7 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
   processed: { type: Boolean, default: false },
   correlationStatus: { 
     type: String, 
-    enum: ['PENDING', 'NO_CANDIDATES', 'CANDIDATE_FOUND', 'CONFLICT'], 
+    enum: ['PENDING', 'IGNORED', 'UNMATCHED', 'RESOLVED', 'NO_CANDIDATES', 'CANDIDATE_FOUND', 'CONFLICT'], 
     default: 'PENDING' 
   }
 });
