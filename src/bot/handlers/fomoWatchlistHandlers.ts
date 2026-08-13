@@ -251,8 +251,8 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   bot.action(/^tt:add:(.+)$/, async (ctx) => {
     const handle = ctx.match[1];
     const topTraders = await signalSourceModeService.getTopTraders();
-    if (topTraders.length >= 3) {
-      await ctx.answerCbQuery('⚠️ Maximum 3 Top Traders allowed.', { show_alert: true });
+    if (topTraders.length >= 15) {
+      await ctx.answerCbQuery('⚠️ Maximum 15 Top Traders allowed.', { show_alert: true });
       return;
     }
     if (!topTraders.includes(handle)) {
