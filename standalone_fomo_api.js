@@ -108,6 +108,53 @@ async function main() {
       return;
     }
 
+    // POST /api/fomo/trade-event — receives swaps payload
+    if (req.method === 'POST' && url.startsWith('/api/fomo/trade-event')) {
+      let body = '';
+      req.on('data', chunk => body += chunk.toString());
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body);
+          const { fomoHandle, data } = payload;
+          const FomoTradeEvent = require('./dist/models/FomoTradeEvent').default;
+          
+          if (data && data.responseObject && Array.isArray(data.responseObject.swaps)) {
+              for (const swap of data.responseObject.swaps) {
+                  try {
+                      await FomoTradeEvent.findOneAndUpdate(
+                          { fomoId: swap.id },
+                          {
+                              fomoId: swap.id,
+                              fomoHandle: fomoHandle,
+                              displayWallet: swap.address,
+                              inTokenAddress: swap.inTokenAddress,
+                              inAmount: swap.inAmount,
+                              inHumanAmount: swap.inHumanAmount,
+                              outTokenAddress: swap.outTokenAddress,
+                              outAmount: swap.outAmount,
+                              outHumanAmount: swap.outHumanAmount,
+                              provider: swap.provider,
+                              createdAt: new Date(swap.createdAt),
+                          },
+                          { upsert: true, new: true }
+                      );
+                  } catch (err) {
+                      console.error(`Error saving trade event ${swap.id}:`, err);
+                  }
+              }
+              console.log(`[STANDALONE] 🎯 Ingested ${data.responseObject.swaps.length} trade events for @${fomoHandle}`);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'ok' }));
+        } catch (e) {
+          console.error('[STANDALONE] /trade-event parse error:', e.message);
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+        }
+      });
+      return;
+    }
+
     // Health check
     if (req.method === 'GET' && url === '/health') {
       const unresolved = await FomoWatchlist.countDocuments({ identityStatus: 'unresolved' });

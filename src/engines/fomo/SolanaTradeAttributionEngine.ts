@@ -1,63 +1,245 @@
 import { logger } from '../../shared/logger';
-import { IFomoTradeEvent } from '../../models/FomoTradeEvent';
+import FomoTradeEvent, { IFomoTradeEvent } from '../../models/FomoTradeEvent';
+import IdentityCorrelation from '../../models/IdentityCorrelation';
+import { RpcProvider } from '../../providers/RpcProvider';
+import { ProviderManager } from '../../providers/ProviderManager';
+import axios from 'axios';
 
-export interface AttributionResult {
-    wallet: string;
-    signature: string;
-    matchedInAmount: boolean;
-    matchedOutAmount: boolean;
-}
-
-/**
- * SolanaTradeAttributionEngine
- * Responsable de encontrar el actor económico (wallet) real que originó
- * un trade reportado por Fomo, utilizando DexScreener para discovery 
- * y Helius Parsed Transactions para validación determinista.
- */
 export class SolanaTradeAttributionEngine {
-    
-    /**
-     * Busca wallets candidatas para un evento dado.
-     */
-    public async findCandidates(event: IFomoTradeEvent): Promise<AttributionResult[]> {
-        logger.info(`[AttributionEngine] Búsqueda iniciada para evento ${event.fomoId} de ${event.fomoHandle}`);
-        
-        try {
-            // Paso 1: Usar DexScreener o similar para obtener los últimos trades del token (outTokenAddress o inTokenAddress)
-            // alrededor de event.createdAt (± 30 segundos).
-            // NOTA: Implementación simulada de la llamada a DexScreener.
-            const candidateSignatures = await this.discoverRecentTradesViaDexScreener(event);
-            
-            const results: AttributionResult[] = [];
+    private isRunning = false;
+    private timer: NodeJS.Timeout | null = null;
+    private axiosInstance = axios.create({ timeout: 10000 });
 
-            // Paso 2: Validar cada firma usando el RPC (Helius)
-            for (const sig of candidateSignatures) {
-                const validation = await this.validateTransaction(sig, event);
-                if (validation) {
-                    results.push(validation);
-                }
+    public start() {
+        if (this.isRunning) return;
+        this.isRunning = true;
+        this.timer = setInterval(() => this.processPendingEvents(), 30000);
+        logger.info('[AttributionEngine] Started background polling loop (30s interval).');
+        // Run immediately on start
+        this.processPendingEvents();
+    }
+
+    public stop() {
+        this.isRunning = false;
+        if (this.timer) clearInterval(this.timer);
+        logger.info('[AttributionEngine] Stopped background polling loop.');
+    }
+
+    private async processPendingEvents() {
+        try {
+            // Find 5 pending events to process (control RAM and rate limits)
+            const pendingEvents = await FomoTradeEvent.find({ correlationStatus: 'PENDING' })
+                .limit(5)
+                .lean();
+
+            if (pendingEvents.length === 0) return;
+
+            for (const event of pendingEvents as any[]) {
+                await this.processEvent(event);
+            }
+        } catch (error: any) {
+            logger.error(`[AttributionEngine] Error in processing loop: ${error.message}`);
+        }
+    }
+
+    private async processEvent(event: any) {
+        try {
+            // 1. Filtrar solo Solana tokens (base58, 32-44 chars). Ignorar tokens ETH.
+            if (!this.isSolanaAddress(event.inTokenAddress) || !this.isSolanaAddress(event.outTokenAddress)) {
+                logger.info(`[AttributionEngine] Ignoring non-Solana event ${event.fomoId} for @${event.fomoHandle}`);
+                await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'IGNORED' });
+                return;
             }
 
-            return results;
-        } catch (error) {
-            logger.error(`[AttributionEngine] Error buscando candidatos: ${error}`);
+            // Determine which one is the traded token (not SOL or USDC)
+            let tokenAddress = event.inTokenAddress;
+            let expectedAmountToken = event.inHumanAmount;
+            
+            const SOL_MINT = 'So11111111111111111111111111111111111111112';
+            const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+            
+            if (tokenAddress === SOL_MINT || tokenAddress === USDC_MINT) {
+                tokenAddress = event.outTokenAddress;
+                expectedAmountToken = event.outHumanAmount;
+            }
+            if (tokenAddress === SOL_MINT || tokenAddress === USDC_MINT) {
+                 // Swap between SOL and USDC, can't easily query GeckoTerminal pool
+                 await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'IGNORED' });
+                 return;
+            }
+
+            logger.info(`[AttributionEngine] Búsqueda iniciada para evento ${event.fomoId} de @${event.fomoHandle}`);
+            
+            // 2. GeckoTerminal Discovery
+            const poolAddress = await this.getGeckoTerminalPool(tokenAddress);
+            if (!poolAddress) {
+                logger.warn(`[AttributionEngine] No pool found on GeckoTerminal for ${tokenAddress}`);
+                // Mark ignored as GT doesn't track it
+                await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'UNMATCHED' });
+                return;
+            }
+
+            const trades = await this.getGeckoTerminalTrades(poolAddress);
+            
+            // 3. Match Trade
+            const eventTime = new Date(event.createdAt).getTime();
+            const matchedTrades = trades.filter((t: any) => {
+                const tradeTime = new Date(t.attributes.block_timestamp).getTime();
+                const timeDiff = Math.abs(eventTime - tradeTime);
+                if (timeDiff > 90000) return false; // Must be within 90s
+
+                // Check amount
+                const fromToken = Number(t.attributes.from_token_amount);
+                const toToken = Number(t.attributes.to_token_amount);
+                const tokenAmount = Math.max(fromToken, toToken); // one of them is the token
+                
+                // Allow 5% slippage difference just in case
+                const slippage = expectedAmountToken * 0.05;
+                if (Math.abs(tokenAmount - expectedAmountToken) <= slippage) {
+                    return true;
+                }
+                return false;
+            });
+
+            if (matchedTrades.length === 0) {
+                logger.info(`[AttributionEngine] No matching trade found on GT for event ${event.fomoId}`);
+                await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'UNMATCHED' });
+                return;
+            }
+
+            // We take the closest match by time
+            matchedTrades.sort((a: any, b: any) => {
+                const aTime = new Date(a.attributes.block_timestamp).getTime();
+                const bTime = new Date(b.attributes.block_timestamp).getTime();
+                return Math.abs(eventTime - aTime) - Math.abs(eventTime - bTime);
+            });
+
+            const txHash = matchedTrades[0].attributes.tx_hash;
+            logger.info(`[AttributionEngine] Match found on GT! Signature: ${txHash}`);
+
+            // 4. On-Chain Verification
+            const verifiedWallet = await this.verifyTransactionOnChain(txHash, tokenAddress, expectedAmountToken);
+
+            if (verifiedWallet) {
+                logger.info(`[AttributionEngine] ✅ IDENTITY CORRELATED: @${event.fomoHandle} -> ${verifiedWallet}`);
+                
+                // Upsert IdentityCorrelation
+                await IdentityCorrelation.findOneAndUpdate(
+                    { handle: event.fomoHandle },
+                    {
+                        handle: event.fomoHandle,
+                        displayWallet: event.displayWallet,
+                        candidateWallet: verifiedWallet,
+                        correlationStatus: 'VERIFIED',
+                        $push: {
+                            matchedTradeEvents: event._id.toString(),
+                            evidence: {
+                                source: 'SolanaTradeAttributionEngine',
+                                txSignature: txHash,
+                                details: `Matched trade of ${expectedAmountToken} tokens on pool ${poolAddress}`
+                            }
+                        },
+                        $inc: { confidenceScore: 10 }
+                    },
+                    { upsert: true, new: true }
+                );
+
+                await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'RESOLVED' });
+            } else {
+                logger.info(`[AttributionEngine] ❌ Verification failed for tx ${txHash}`);
+                await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'UNMATCHED' });
+            }
+
+        } catch (err: any) {
+            logger.error(`[AttributionEngine] Error processing event ${event.fomoId}: ${err.message}`);
+            if (err.message === 'GT_RATE_LIMIT') {
+                // Do not mark processed, leave as PENDING to retry later
+            } else {
+                await FomoTradeEvent.updateOne({ _id: event._id }, { processed: true, correlationStatus: 'UNMATCHED' });
+            }
+        }
+    }
+
+    private isSolanaAddress(address: string): boolean {
+        return address && address.length >= 32 && address.length <= 44 && !address.startsWith('0x');
+    }
+
+    private async getGeckoTerminalPool(tokenAddress: string): Promise<string | null> {
+        try {
+            const url = `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${tokenAddress}/pools?page=1`;
+            const res = await this.axiosInstance.get(url);
+            if (res.data && res.data.data && res.data.data.length > 0) {
+                // Return the ID (pool address) of the top pool
+                return res.data.data[0].attributes.address || res.data.data[0].id.replace('solana_', '');
+            }
+            return null;
+        } catch (err: any) {
+            if (err.response?.status === 429) {
+                logger.warn('[AttributionEngine] GeckoTerminal Rate Limit hit (Pools).');
+                throw new Error('GT_RATE_LIMIT');
+            }
+            return null;
+        }
+    }
+
+    private async getGeckoTerminalTrades(poolAddress: string): Promise<any[]> {
+        try {
+            const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${poolAddress}/trades?page=1`;
+            const res = await this.axiosInstance.get(url);
+            if (res.data && res.data.data) {
+                return res.data.data;
+            }
+            return [];
+        } catch (err: any) {
+            if (err.response?.status === 429) {
+                logger.warn('[AttributionEngine] GeckoTerminal Rate Limit hit (Trades).');
+                throw new Error('GT_RATE_LIMIT');
+            }
             return [];
         }
     }
 
-    private async discoverRecentTradesViaDexScreener(event: IFomoTradeEvent): Promise<string[]> {
-        // TODO: Llamada real a la API pública de DexScreener o GeckoTerminal
-        // para ahorrar cuota de RPC y evitar getSignaturesForAddress en tokens hiperactivos.
-        // Simulamos que encontramos 0 firmas por ahora (esto requerirá la integración HTTP real).
-        return [];
-    }
+    private async verifyTransactionOnChain(signature: string, tokenAddress: string, expectedAmountToken: number): Promise<string | null> {
+        try {
+            // Using RPC rotation to respect Free Tier
+            const tx: any = await ProviderManager.executeWithRotation(async (provider) => {
+                let conn;
+                if (provider === 'helius') conn = RpcProvider.getHeliusConnection();
+                else if (provider === 'alchemy') conn = RpcProvider.getAlchemyConnection();
+                else conn = RpcProvider.getValidationCloudConnection();
 
-    private async validateTransaction(signature: string, event: IFomoTradeEvent): Promise<AttributionResult | null> {
-        // TODO: Hacer fetch a Helius con parse=true
-        // Analizar las preTokenBalances y postTokenBalances.
-        // Validar que la wallet X disminuyó su balance de inTokenAddress en EXACTAMENTE inAmount (± slippage mínimo o exacto).
-        // Validar que la wallet X aumentó su balance de outTokenAddress en EXACTAMENTE outAmount.
-        // Garantizar que la wallet es un signer y fee payer (no un MEV bot).
-        return null;
+                return await conn.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0 });
+            }, { maxRetries: 3, initialDelayMs: 300 });
+
+            if (!tx || !tx.meta || tx.meta.err) return null;
+
+            const accountKeys = tx.transaction.message.accountKeys.map((a: any) => 
+                typeof a === 'string' ? a : a.pubkey.toBase58()
+            );
+            const feePayer = accountKeys[0];
+
+            const preTokenBalances = tx.meta.preTokenBalances || [];
+            const postTokenBalances = tx.meta.postTokenBalances || [];
+
+            // Find fee payer's token balance change
+            const preBal = preTokenBalances.find((b: any) => b.mint === tokenAddress && b.owner === feePayer);
+            const postBal = postTokenBalances.find((b: any) => b.mint === tokenAddress && b.owner === feePayer);
+
+            const preAmount = preBal ? Number(preBal.uiTokenAmount.uiAmount || 0) : 0;
+            const postAmount = postBal ? Number(postBal.uiTokenAmount.uiAmount || 0) : 0;
+
+            const tokenChange = Math.abs(postAmount - preAmount);
+            
+            // Allow 5% slippage difference
+            const slippage = expectedAmountToken * 0.05;
+            if (Math.abs(tokenChange - expectedAmountToken) <= slippage) {
+                return feePayer;
+            }
+
+            return null;
+        } catch (err: any) {
+            logger.error(`[AttributionEngine] Error validating tx ${signature}: ${err.message}`);
+            return null;
+        }
     }
 }
