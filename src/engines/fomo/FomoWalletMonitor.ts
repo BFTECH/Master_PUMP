@@ -204,7 +204,7 @@ class FomoWalletMonitor extends EventEmitter {
         }
       }
 
-      await new Promise(r => setTimeout(r, 100)); // Rate limit fair loop
+      await new Promise(r => setTimeout(r, config.fomoPollIntervalMs)); // Rate limit fair loop
     }
   }
 

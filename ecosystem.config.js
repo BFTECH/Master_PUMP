@@ -151,6 +151,7 @@ module.exports = {
         QUICKNODE_RPC_URL: process.env.QUICKNODE_RPC_URL,
         SOLANA_TRACKER_API_KEY: process.env.SOLANA_TRACKER_API_KEY,
         FOMOSCAN_API_KEY: process.env.FOMOSCAN_API_KEY || '',
+        FOMO_POLL_INTERVAL_MS: process.env.FOMO_POLL_INTERVAL_MS || '500',
       },
     },
     {

@@ -70,6 +70,9 @@ export const config = {
   // FomoScan API
   fomoScanApiKey: process.env.FOMOSCAN_API_KEY || '',
   fomoDiscoveryEnabled: process.env.FOMO_DISCOVERY_ENABLED !== 'false', // Default true
+  // FOMO wallet monitor: ms between wallet polls (getSignaturesForAddress round-robin).
+  // Lowering this reduces RPC load on rate-limited endpoints (Alchemy/Helius).
+  fomoPollIntervalMs: parseInt(process.env.FOMO_POLL_INTERVAL_MS || '500', 10),
   // PumpDev Socket.IO v4 WebSocket — free, no API key required
   pumpDevWsUrl: process.env.PUMPDEV_WS_URL || 'wss://frontend-api.pump.fun/socket.io/?EIO=4&transport=websocket',
 
