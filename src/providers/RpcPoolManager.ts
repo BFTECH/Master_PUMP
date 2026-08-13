@@ -81,6 +81,7 @@ class RpcPoolManagerService {
         type: 'validationcloud',
         connection: new Connection(config.validationCloudRpcUrl, {
           commitment: 'confirmed',
+          disableRetryOnRateLimit: true,
           fetch: fetchWithTimeout as any
         }),
         isUp: true,
@@ -103,6 +104,7 @@ class RpcPoolManagerService {
         type: 'quicknode',
         connection: new Connection(config.quicknodeRpcUrl, {
           commitment: 'confirmed',
+          disableRetryOnRateLimit: true,
           fetch: fetchWithTimeout as any
         }),
         isUp: true,
@@ -125,6 +127,7 @@ class RpcPoolManagerService {
         type: 'alchemy',
         connection: new Connection(config.alchemyRpcUrl, {
           commitment: 'confirmed',
+          disableRetryOnRateLimit: true,
           fetch: fetchWithTimeout as any
         }),
         isUp: true,
@@ -147,6 +150,7 @@ class RpcPoolManagerService {
         type: 'getblock',
         connection: new Connection(config.getblockRpcUrl, {
           commitment: 'confirmed',
+          disableRetryOnRateLimit: true,
           fetch: fetchWithTimeout as any
         }),
         isUp: true,
@@ -170,6 +174,7 @@ class RpcPoolManagerService {
         type: 'helius',
         connection: new Connection(url, {
           commitment: 'confirmed',
+          disableRetryOnRateLimit: true,
           fetch: fetchWithTimeout as any
         }),
         isUp: true,
