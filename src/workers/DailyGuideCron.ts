@@ -51,13 +51,13 @@ export class DailyGuideCron {
 
     const topTraders = await signalSourceModeService.getTopTraders();
     
-    let message = `🚀 FOMO Radar es un sistema de inteligencia de mercado diseñado para detectar y priorizar compras reales de traders altamente calificados. 🧠 Combina verificación on-chain, historial de wallets, calidad, reputación y convergencia de compradores para identificar movimientos con mayor convicción. ⚡ No solo analiza cuántos compran, sino quién compra, qué tan buenos son y qué tan rápido convergen. 🎯 Esto permite diferenciar señales respaldadas por traders de alto rendimiento de simples movimientos de mercado. 🛡️ Su arquitectura busca reducir falsos positivos y generar señales tempranas, trazables y basadas en Smart Money real. 🔥 Detectar temprano. Filtrar mejor. Operar con información.\n\n`;
+    let message = '';
 
     if (topTraders.length > 0) {
       const handlesList = topTraders.map(t => `• @${t}`).join('\n');
-      message += `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nLas siguientes cuentas están configuradas como indicadores principales de alta convicción:\n${handlesList}`;
+      message = `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nLas siguientes cuentas están configuradas como indicadores principales de alta convicción:\n${handlesList}`;
     } else {
-      message += `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nActualmente no hay Top Traders específicos fijados en el sistema (operando en modo de convergencia general).`;
+      message = `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nActualmente no hay Top Traders específicos fijados en el sistema (operando en modo de convergencia general).`;
     }
 
     await this.telegramClient.sendMessage(channelId, message, {
