@@ -4,17 +4,7 @@ import { config } from '../shared/config';
 import { getSystemConfig } from '../models/SystemConfig';
 import { logger } from '../shared/logger';
 
-const GUIDE_MESSAGE = `📚 <b>LEYENDA DE SEÑALES</b>
-
-✅ <b>Fomo Verified</b>: Trader de Fomo 100% confirmado.
-🔎 <b>Fomo Discovered</b>: Detectado por el bot, pendiente de verificar.
-🧠 <b>Smart Money</b>: Wallet con alto winrate/rentabilidad histórica.
-💰 <b>Buy</b>: Compra on-chain detectada.
-🚀 <b>Signal</b>: Compra que superó todos los filtros y fue publicada.
-
-⚙️ <b>MODOS DEL BOT</b>
-🔒 <b>Fomo Only</b>: Solo envía alertas de la lista oficial de Fomo.
-🌐 <b>All Sources</b>: Envía alertas de cualquier fuente habilitada.`;
+const GUIDE_MESSAGE = `🚀 FOMO Radar es un sistema de inteligencia de mercado diseñado para detectar y priorizar compras reales de traders pertenecientes a FOMO Family. 🧠 Combina verificación FOMO, historial de wallets, calidad, reputación y convergencia de compradores para identificar movimientos con mayor convicción. ⚡ No solo analiza cuántos compran, sino quién compra, qué tan buenos son y qué tan rápido convergen. 🎯 Esto permite diferenciar señales respaldadas por traders de alto rendimiento de simples movimientos de mercado. 🛡️ Su arquitectura busca reducir falsos positivos y generar señales tempranas, trazables y basadas en Smart Money real. 🔥 Detectar temprano. Filtrar mejor. Operar con información.`;
 
 export class DailyGuideCron {
   private isRunning = false;
