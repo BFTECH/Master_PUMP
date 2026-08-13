@@ -1,6 +1,7 @@
 import http from 'http';
 import { logger } from '../../shared/logger';
 import FomoWatchlist from '../../models/FomoWatchlist';
+import FomoRawEvent from '../../models/FomoRawEvent';
 import { BrowserResolutionReceiver } from './BrowserResolutionReceiver';
 
 export class FomoBrowserApiService {
@@ -26,6 +27,8 @@ export class FomoBrowserApiService {
         await this.handleNext(req, res);
       } else if (req.method === 'POST' && url.startsWith('/api/fomo/identity-resolution')) {
         await this.handleResolution(req, res);
+      } else if (req.method === 'POST' && url.startsWith('/api/fomo/raw-event')) {
+        await this.handleRawEvent(req, res);
       } else {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Not Found' }));
@@ -87,6 +90,32 @@ export class FomoBrowserApiService {
         }
       } catch (err: any) {
         logger.error(`[FOMO_BROWSER_API] /resolution Error: ${err.message}`);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+      }
+    });
+  }
+
+  private async handleRawEvent(req: http.IncomingMessage, res: http.ServerResponse) {
+    let body = '';
+    req.on('data', chunk => { body += chunk.toString(); });
+
+    req.on('end', async () => {
+      try {
+        const payload = JSON.parse(body);
+        
+        await FomoRawEvent.create({
+          endpoint: payload.endpoint || 'unknown',
+          method: payload.method || 'unknown',
+          payload: payload.data,
+          headers: payload.headers
+        });
+
+        logger.info(`[FOMO_BROWSER_API] Raw event captured from ${payload.endpoint}`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true }));
+      } catch (err: any) {
+        logger.error(`[FOMO_BROWSER_API] /raw-event Error: ${err.message}`);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
       }

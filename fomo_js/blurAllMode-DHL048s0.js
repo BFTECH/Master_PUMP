@@ -1,0 +1,1 @@
+import{p as l,c as s}from"./middleware-3xuusGPK.js";import{c as a}from"./react-FUp8dZH3.js";const u=a()(l(e=>({blurAll:!1,setBlurAll:r=>e({blurAll:r})}),{name:"blur-all-mode-storage",storage:s(()=>sessionStorage)}));export{u};

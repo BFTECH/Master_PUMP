@@ -1,0 +1,1 @@
+import{p as a}from"./middleware-3xuusGPK.js";import{c as o}from"./react-FUp8dZH3.js";const s=o()(a(e=>({referralCode:null,setReferralCode:r=>e({referralCode:r}),clearReferralCode:()=>e({referralCode:null})}),{name:"referral-code-storage"}));export{s as u};
