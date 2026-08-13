@@ -368,7 +368,7 @@ class FomoWalletMonitor extends EventEmitter {
     let tx;
 
     try {
-      tx = await RpcPoolManager.executeWithTierFallback('analysis', async (conn) => {
+      tx = await RpcPoolManager.executeWithTierFallback('parsing', async (conn) => {
         return await conn.getParsedTransaction(signature, {
           maxSupportedTransactionVersion: 0,
           commitment: 'confirmed',

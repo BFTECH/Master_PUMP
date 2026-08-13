@@ -24,9 +24,9 @@ export class RpcProvider {
    */
   public static async execute<T>(
     task: (connection: Connection) => Promise<T>,
-    priority: 'high' | 'normal' = 'normal'
+    priority: 'high' | 'normal' | 'parsing' = 'normal'
   ): Promise<T> {
-    const tier = priority === 'high' ? 'critical' : 'monitoring';
+    const tier = priority === 'high' ? 'critical' : priority === 'parsing' ? 'parsing' : 'monitoring';
     return RpcPoolManager.executeWithTierFallback(tier, task, 1);
   }
 }

@@ -41,7 +41,7 @@ export interface RpcEndpoint {
   creditsUsed: number;
 }
 
-export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'helius_only';
+export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'parsing' | 'helius_only';
 
 class RpcPoolManagerService {
   private endpoints: RpcEndpoint[] = [];
@@ -319,6 +319,14 @@ class RpcPoolManagerService {
         ...this.endpoints.filter(e => e.type === 'alchemy'),
         ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
+      ];
+    } else if (tier === 'parsing') {
+      // parsing (getParsedTransaction, heavy CU) -> ValidationCloud + QuickNode ONLY.
+      // Alchemy enforces a CU/s cap and Helius Free 429s under parsed-tx load, so
+      // keep both out of this path and let lighter tiers handle them.
+      return [
+        ...this.endpoints.filter(e => e.type === 'validationcloud'),
+        ...this.endpoints.filter(e => e.type === 'quicknode'),
       ];
     } else if (tier === 'helius_only') {
       return this.endpoints.filter(e => e.type === 'helius');

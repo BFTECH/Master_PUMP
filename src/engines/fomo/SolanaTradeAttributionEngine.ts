@@ -280,7 +280,7 @@ export class SolanaTradeAttributionEngine {
             // Using RpcProvider.execute to use the TokenBucket rate-limiter and QuickNode
             const tx: any = await RpcProvider.execute(async (conn) => {
                 return await conn.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0 });
-            }, 'normal');
+            }, 'parsing');
 
             if (!tx || !tx.meta || tx.meta.err) return null;
 
