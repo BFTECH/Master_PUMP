@@ -204,14 +204,10 @@ export class SolanaTradeAttributionEngine {
 
     private async verifyTransactionOnChain(signature: string, tokenAddress: string, expectedAmountToken: number): Promise<string | null> {
         try {
-            // Using RPC rotation to respect Free Tier
-            const tx: any = await ProviderManager.executeWithRotation(async (provider) => {
-                let conn;
-                if (provider === 'helius') conn = RpcProvider.getHeliusConnection();
-                else conn = RpcProvider.getActiveConnection();
-
+            // Using RpcProvider.execute to use the TokenBucket rate-limiter and QuickNode
+            const tx: any = await RpcProvider.execute(async (conn) => {
                 return await conn.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0 });
-            }, { maxRetries: 3, initialDelayMs: 300 });
+            }, 'normal');
 
             if (!tx || !tx.meta || tx.meta.err) return null;
 
