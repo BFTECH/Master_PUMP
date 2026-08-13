@@ -141,21 +141,11 @@ export class SolanaTradeAttributionEngine {
                 
                 // Upsert IdentityCorrelation
                 await IdentityCorrelation.findOneAndUpdate(
-                    { handle: event.fomoHandle },
+                    { fomoHandle: event.fomoHandle },
                     {
-                        handle: event.fomoHandle,
-                        displayWallet: event.displayWallet,
-                        candidateWallet: verifiedWallet,
-                        correlationStatus: 'VERIFIED',
-                        $push: {
-                            matchedTradeEvents: event._id.toString(),
-                            evidence: {
-                                source: 'SolanaTradeAttributionEngine',
-                                txSignature: txHash,
-                                details: `Matched trade of ${expectedAmountToken} tokens on pool ${poolAddress}`
-                            }
-                        },
-                        $inc: { confidenceScore: 10 }
+                        fomoHandle: event.fomoHandle,
+                        status: 'VERIFIED',
+                        verifiedWallet: verifiedWallet
                     },
                     { upsert: true, new: true }
                 );
