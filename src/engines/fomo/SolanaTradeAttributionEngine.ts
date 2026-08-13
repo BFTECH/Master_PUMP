@@ -29,6 +29,7 @@ export class SolanaTradeAttributionEngine {
         try {
             // Find 5 pending events to process (control RAM and rate limits)
             const pendingEvents = await FomoTradeEvent.find({ correlationStatus: 'PENDING' })
+                .sort({ createdAt: -1 })
                 .limit(5)
                 .lean();
 
@@ -36,6 +37,8 @@ export class SolanaTradeAttributionEngine {
 
             for (const event of pendingEvents as any[]) {
                 await this.processEvent(event);
+                // Sleep 1.5 seconds between events to avoid GeckoTerminal burst limits (30/min max)
+                await new Promise(r => setTimeout(r, 1500));
             }
         } catch (error: any) {
             logger.error(`[AttributionEngine] Error in processing loop: ${error.message}`);
