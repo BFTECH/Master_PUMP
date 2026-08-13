@@ -1,87 +1,68 @@
-import SignalSourceModeConfig, { SignalSourceMode } from '../../models/SignalSourceModeConfig';
+import SignalSourceModeConfig from '../../models/SignalSourceModeConfig';
 import { logger } from '../../shared/logger';
+import { FomoWalletIndex } from './FomoWalletIndex';
 
 export interface SignalSourceState {
-  mode: SignalSourceMode;
-  handle: string | null;
+  topTraders: string[];
 }
 
 class SignalSourceModeService {
-  private cache: SignalSourceState & { cachedAt: number } = { mode: 'all_sources', handle: null, cachedAt: 0 };
+  private cache: SignalSourceState & { cachedAt: number } = { topTraders: [], cachedAt: 0 };
   private CACHE_TTL_MS = 5000; // 5 seconds — short to pick up changes quickly
 
-  /** Get the current signal source mode */
-  async getMode(): Promise<SignalSourceMode> {
-    return (await this.getState()).mode;
+  /** Get the current top traders */
+  async getTopTraders(): Promise<string[]> {
+    return (await this.getState()).topTraders;
   }
 
-  /** Get the currently selected handle (only meaningful in single_handle mode) */
-  async getHandle(): Promise<string | null> {
-    return (await this.getState()).handle;
-  }
-
-  /** Get the full signal source state (mode + selected handle) */
+  /** Get the full signal source state */
   async getState(): Promise<SignalSourceState> {
     const now = Date.now();
     if (now - this.cache.cachedAt < this.CACHE_TTL_MS) {
-      return { mode: this.cache.mode, handle: this.cache.handle };
+      return { topTraders: this.cache.topTraders };
     }
 
     try {
       const doc = await SignalSourceModeConfig.findOne({ key: 'signal_source_mode' });
-      const mode = doc?.mode || 'all_sources';
-      const handle = doc?.handle || null;
-      this.cache = { mode, handle, cachedAt: now };
-      return { mode, handle };
+      const topTraders = doc?.topTraders || [];
+      this.cache = { topTraders, cachedAt: now };
+      return { topTraders };
     } catch (err: any) {
       logger.error(`[SIGNAL_SOURCE_MODE] Failed to read: ${err.message}`);
-      return { mode: this.cache.mode, handle: this.cache.handle }; // Return last known state on failure
+      return { topTraders: this.cache.topTraders }; // Return last known state on failure
     }
   }
 
-  /** Set the signal source mode. `handle` is required when mode === 'single_handle'. */
-  async setMode(mode: SignalSourceMode, updatedBy: string, handle?: string): Promise<{ success: boolean; error?: string }> {
+  /** Set the top traders list */
+  async setTopTraders(topTraders: string[], updatedBy: string): Promise<{ success: boolean; error?: string }> {
     try {
-      const normalizedHandle = handle ? handle.replace(/^@+/, '').trim().toLowerCase() : null;
-      const storedHandle = mode === 'single_handle' ? normalizedHandle : null;
+      if (topTraders.length > 3) {
+        return { success: false, error: 'Maximum 3 Top Traders allowed.' };
+      }
+
+      // Validate all handles against FomoWalletIndex
+      for (const handle of topTraders) {
+        if (!(await FomoWalletIndex.isFomoHandle(handle))) {
+           return { success: false, error: `Handle @${handle} is not a recognized FOMO handle.` };
+        }
+      }
+
+      const normalizedTraders = topTraders.map(h => h.replace(/^@+/, '').trim().toLowerCase());
 
       await SignalSourceModeConfig.findOneAndUpdate(
         { key: 'signal_source_mode' },
-        { mode, handle: storedHandle, updatedBy },
-        { upsert: true, new: true }
+        { topTraders: normalizedTraders, updatedBy },
+        { upsert: true, new: true, runValidators: true }
       );
 
       // Immediately invalidate cache
-      this.cache = { mode, handle: storedHandle, cachedAt: Date.now() };
-      logger.info(
-        `[SIGNAL_SOURCE_MODE] Changed to ${mode} by ${updatedBy}` +
-        (storedHandle ? ` (handle: @${storedHandle})` : '')
-      );
+      this.cache = { topTraders: normalizedTraders, cachedAt: Date.now() };
+      logger.info(`[SIGNAL_SOURCE_MODE] Top Traders updated to [${normalizedTraders.join(', ')}] by ${updatedBy}`);
       return { success: true };
     } catch (err: any) {
       logger.error(`[SIGNAL_SOURCE_MODE] Failed to set: ${err.message}`);
       return { success: false, error: err.message };
     }
-  }
-
-  /** Convenience: is FOMO ONLY active? */
-  async isFomoOnly(): Promise<boolean> {
-    return (await this.getMode()) === 'fomo_only';
-  }
-
-  /** Convenience: is ALL SOURCES active? */
-  async isAllSources(): Promise<boolean> {
-    return (await this.getMode()) === 'all_sources';
-  }
-
-  /** Convenience: is SINGLE ELITE active? */
-  async isSingleElite(): Promise<boolean> {
-    return (await this.getMode()) === 'single_elite';
-  }
-
-  /** Convenience: is SINGLE HANDLE active? */
-  async isSingleHandle(): Promise<boolean> {
-    return (await this.getMode()) === 'single_handle';
   }
 
   /** Invalidate cache (called externally if needed) */

@@ -69,21 +69,12 @@ async function main() {
   ConvergenceDetector.initialize();
   logger.info('[FOMO] ConvergenceDetector initialized for pipeline feed');
 
-  // Wire monitor → alert + convergence + event ledger
+  // Wire monitor → convergence + event ledger
   fomoWalletMonitor.on('buy', (event) => {
-    // Path 1: Telegram alert (existing — UNCHANGED)
-    fomoAlertService.sendAlert(event).catch((err: any) => {
-      logger.error(`[FOMO] Alert send error: ${err.message}`);
-    });
-
-    // Path 2: Feed main Convergence pipeline (existing — UNCHANGED)
-    // Fire-and-forget: don't block the alert, don't crash on error
-    ConvergenceDetector.registerSmartMoneyBuy(
-      event.tokenMint,
-      event.wallet,
-      event.marketCap || 0
-    ).catch((err: any) => {
-      logger.debug(`[FOMO→CONVERGENCE] registerSmartMoneyBuy error (${event.wallet}→${event.tokenMint}): ${err.message}`);
+    // Path 1: Feed main Convergence pipeline (NEW — This handles all Telegram alerts and aggregation)
+    // Fire-and-forget: don't block the monitor, don't crash on error
+    ConvergenceDetector.registerFomoBuy(event).catch((err: any) => {
+      logger.debug(`[FOMO→CONVERGENCE] registerFomoBuy error (${event.wallet}→${event.tokenMint}): ${err.message}`);
     });
 
     // Path 3: BuyEvent Ledger (NEW — observability, no behavior change)

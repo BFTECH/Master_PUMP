@@ -66,7 +66,7 @@ class FomoWalletIndexService {
         const rank = rankMap.get(identity.handle);
 
         // Compute tiers
-        const tiers: FomoTier[] = [...identity.tiers];
+        const tiers: FomoTier[] = identity.tiers && Array.isArray(identity.tiers) ? [...identity.tiers] : [];
         const isSmartMoney = !!(identity.verified && perf && ['ELITE', 'TRUSTED'].includes(perf.reputation));
         if (isSmartMoney && !tiers.includes('SMART_MONEY')) {
           tiers.push('SMART_MONEY');
@@ -123,6 +123,30 @@ class FomoWalletIndexService {
    */
   public invalidateCache(): void {
     this.lastRefresh = 0;
+  }
+
+  /**
+   * Checks if a wallet is currently in the active FOMO index.
+   */
+  public async isFomoWallet(wallet: string): Promise<boolean> {
+    const wallets = await this.getActiveFomoWallets();
+    return wallets.some(w => w.wallet === wallet);
+  }
+
+  /**
+   * Gets the canonical handle for a given wallet from the index.
+   */
+  public async getCanonicalHandle(wallet: string): Promise<string | undefined> {
+    const wallets = await this.getActiveFomoWallets();
+    return wallets.find(w => w.wallet === wallet)?.handle;
+  }
+
+  /**
+   * Checks if a handle is currently in the active FOMO index.
+   */
+  public async isFomoHandle(handle: string): Promise<boolean> {
+    const wallets = await this.getActiveFomoWallets();
+    return wallets.some(w => w.handle.toLowerCase() === handle.toLowerCase());
   }
 }
 
