@@ -189,5 +189,16 @@ module.exports = {
         SOLANA_TRACKER_API_KEY: process.env.SOLANA_TRACKER_API_KEY,
       },
     },
+    {
+      name: 'fomo-resolver-api',
+      script: './standalone_fomo_api.js',
+      node_args: '--max-old-space-size=128',
+      max_memory_restart: '200M',
+      watch: false,
+      env_production: {
+        NODE_ENV: 'production',
+        MONGO_URI: process.env.MONGO_URI,
+      },
+    },
   ],
 };
