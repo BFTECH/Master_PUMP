@@ -56,6 +56,31 @@ async function main() {
       return;
     }
 
+    // GET /api/fomo/identity-resolution-img?handle=X&wallet=Y — receives wallet via <img> tag GET to bypass CSP
+    if (req.method === 'GET' && url.startsWith('/api/fomo/identity-resolution-img')) {
+      try {
+        const parsedUrl = new URL(url, 'http://localhost:3005');
+        const handle = parsedUrl.searchParams.get('handle');
+        const wallet = parsedUrl.searchParams.get('wallet');
+        if (handle && wallet) {
+          const payload = {
+            handle,
+            wallet,
+            source: 'FOMO_BROWSER',
+            evidence: { endpoint: 'prod-api.fomo.family/v2/users/', field: 'responseObject.address' }
+          };
+          console.log(`[STANDALONE] GET /resolution-img ← @${handle} wallet=${wallet.substring(0,12)}...`);
+          await BrowserResolutionReceiver.process(payload);
+        }
+        res.writeHead(200, { 'Content-Type': 'image/gif' });
+        res.end(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')); // 1x1 transparent gif
+      } catch (e) {
+        console.error('[STANDALONE] /resolution-img error:', e.message);
+        res.writeHead(500); res.end();
+      }
+      return;
+    }
+
     // POST /api/fomo/identity-resolution — receives wallet from browser
     if (req.method === 'POST' && url.startsWith('/api/fomo/identity-resolution')) {
       let body = '';

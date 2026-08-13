@@ -6,6 +6,22 @@ import { fomoAlertService } from '../fomo/FomoAlertService';
 import { OnChainValidator } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
 
+// Mock legacy interface to keep SignalEngine and OnChainValidator compiling
+export interface OpportunitySnapshot {
+  mint: string;
+  smartWalletCount: number;
+  eliteWalletCount: number;
+  trustedWalletCount: number;
+  convergenceWindowSeconds: number;
+  averageQuality: number;
+  maxQuality: number;
+  combinedConfidence: number;
+  weightedEvidence: number;
+  marketCap: number;
+  smartMoneyAttribution: any[];
+  validationResult?: any;
+}
+
 export interface BuyerInfo {
   wallet: string;
   handle: string;

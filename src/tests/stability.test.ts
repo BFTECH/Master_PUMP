@@ -25,28 +25,28 @@ async function runStabilityTests() {
     wallet: 'WALLET_C', historicalParticipations: 10, winRate20pct: 0.8, medianROI24h: 1.5
   });
 
-  try {
-    // ── Concurrency Test ──
-    const testMint = 'TEST_MINT_CONCURRENCY';
-    CacheManager.analysisLockCache.delete(testMint);
-    (ConvergenceDetector as any).buffer.delete(testMint);
-
-    await Promise.all([
-      ConvergenceDetector.registerSmartMoneyBuy(testMint, 'WALLET_A', 50000),
-      ConvergenceDetector.registerSmartMoneyBuy(testMint, 'WALLET_B', 50000),
-      ConvergenceDetector.registerSmartMoneyBuy(testMint, 'WALLET_C', 50000)
-    ]);
-
-    const bufferItem = (ConvergenceDetector as any).buffer.get(testMint);
-    assert.ok(bufferItem, 'Buffer item should exist');
-    assert.strictEqual(bufferItem.uniqueBuyers.size, 3, 'All 3 buyers should be registered');
-    assert.ok(bufferItem.uniqueBuyers.has('WALLET_A'));
-    assert.ok(bufferItem.uniqueBuyers.has('WALLET_B'));
-    assert.ok(bufferItem.uniqueBuyers.has('WALLET_C'));
-    
-    // Test duplicate wallet
-    await ConvergenceDetector.registerSmartMoneyBuy(testMint, 'WALLET_A', 50000);
-    assert.strictEqual(bufferItem.uniqueBuyers.size, 3, 'Duplicate buyer should be ignored');
+    try {
+      // ── Concurrency Test ──
+      const testMint = 'TEST_MINT_CONCURRENCY';
+      CacheManager.analysisLockCache.delete(testMint);
+      (ConvergenceDetector as any).buffer.delete(testMint);
+  
+      await Promise.all([
+        ConvergenceDetector.registerFomoBuy({ tokenMint: testMint, wallet: 'WALLET_A', baseAmount: 50000 } as any),
+        ConvergenceDetector.registerFomoBuy({ tokenMint: testMint, wallet: 'WALLET_B', baseAmount: 50000 } as any),
+        ConvergenceDetector.registerFomoBuy({ tokenMint: testMint, wallet: 'WALLET_C', baseAmount: 50000 } as any)
+      ]);
+  
+      const bufferItem = (ConvergenceDetector as any).buffer.get(testMint);
+      assert.ok(bufferItem, 'Buffer item should exist');
+      assert.strictEqual(bufferItem.uniqueBuyers.size, 3, 'All 3 buyers should be registered');
+      assert.ok(bufferItem.uniqueBuyers.has('WALLET_A'));
+      assert.ok(bufferItem.uniqueBuyers.has('WALLET_B'));
+      assert.ok(bufferItem.uniqueBuyers.has('WALLET_C'));
+      
+      // Test duplicate wallet
+      await ConvergenceDetector.registerFomoBuy({ tokenMint: testMint, wallet: 'WALLET_A', baseAmount: 50000 } as any);
+      assert.strictEqual(bufferItem.uniqueBuyers.size, 3, 'Duplicate buyer should be ignored');
 
     console.log('✅ Concurrency Test Passed');
 

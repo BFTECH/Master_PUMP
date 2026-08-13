@@ -1,8 +1,7 @@
 import { logger } from '../../shared/logger';
 import SmartWallet from '../../models/SmartWallet';
-import { ISmartMoneyDiscoverySource } from './ISmartMoneyDiscoverySource';
 
-export class FomoDiscoverySourceService implements ISmartMoneyDiscoverySource {
+export class FomoDiscoverySourceService {
   public start() {
     logger.info('[FOMO_DISCOVERY] Ingress adapter started. Ready to receive candidates.');
   }

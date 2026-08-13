@@ -59,8 +59,8 @@ export const alertWorker = new Worker(
       if (wallets.length > 0) {
         let allowed = false;
         for (const w of wallets) {
-          const gateResult = await signalSourceGate.evaluate(w, alert.alertType);
-          if (gateResult.allowed) {
+          const gateResult = await signalSourceGate.evaluate(w);
+          if (gateResult.accepted) {
             allowed = true;
             break;
           }
