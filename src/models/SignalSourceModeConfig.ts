@@ -2,7 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export interface ISignalSourceModeConfig extends Document {
   key: 'signal_source_mode';           // singleton key
-  topTraders: string[];                // selected handles (max 3)
+  topTraders: string[];                // selected handles (max 20)
   updatedBy: string;                   // who changed it
   updatedAt: Date;
 }
@@ -20,9 +20,9 @@ const SignalSourceModeConfigSchema = new Schema<ISignalSourceModeConfig>({
     default: [],
     validate: {
       validator: function(v: string[]) {
-        return v.length <= 3;
+        return v.length <= 20;
       },
-      message: 'Cannot select more than 3 Top Traders.'
+      message: 'Cannot select more than 20 Top Traders.'
     }
   },
   updatedBy: { type: String, default: 'system' },
