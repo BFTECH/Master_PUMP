@@ -161,7 +161,7 @@ export class SolanaTradeAttributionEngine {
     }
 
     private isSolanaAddress(address: string): boolean {
-        return address && address.length >= 32 && address.length <= 44 && !address.startsWith('0x');
+        return Boolean(address && address.length >= 32 && address.length <= 44 && !address.startsWith('0x'));
     }
 
     private async getGeckoTerminalPool(tokenAddress: string): Promise<string | null> {
