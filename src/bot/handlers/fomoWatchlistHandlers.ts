@@ -88,7 +88,7 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
   const totalPages = Math.max(1, Math.ceil(uniqueHandles.length / ITEMS_PER_PAGE));
   const actualPage = Math.max(1, Math.min(page, totalPages));
 
-  let text = `👑 *TOP TRADERS*\n\nSelected: ${topTraders.length}/20\n\n`;
+  let text = `👑 <b>TOP TRADERS</b>\n\nSelected: ${topTraders.length}/20\n\n`;
   
   if (topTraders.length > 0) {
     text += `⭐ ` + topTraders.map(t => `@${t}`).join('\n⭐ ') + `\n\n`;
@@ -125,11 +125,13 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
 
   try {
     if (ctx.callbackQuery) {
-      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+      await ctx.editMessageText(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
     } else {
-      await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+      await ctx.reply(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
     }
-  } catch (err: any) { }
+  } catch (err: any) { 
+    require('../../shared/logger').logger.error(`[TopTraders] Error rendering menu: ${err.message}`);
+  }
 }
 
 async function renderSearchResults(ctx: Context, query: string, isEdit: boolean = false) {
@@ -139,7 +141,7 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
 
   const results = uniqueHandles.filter(h => h.includes(query)).slice(0, 10);
 
-  let text = `🔎 Results for: \`${query}\`\n\nSelected: ${topTraders.length}/20\n\n`;
+  let text = `🔎 Results for: <code>${query}</code>\n\nSelected: ${topTraders.length}/20\n\n`;
   if (results.length === 0) text += `No matches found.\n`;
 
   const buttons: any[][] = [];
@@ -161,11 +163,13 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
 
   try {
     if (isEdit && ctx.callbackQuery) {
-      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+      await ctx.editMessageText(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
     } else {
-      await ctx.reply(text, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(buttons) });
+      await ctx.reply(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
     }
-  } catch (err: any) { }
+  } catch (err: any) { 
+    require('../../shared/logger').logger.error(`[TopTraders] Error rendering search: ${err.message}`);
+  }
 }
 
 const searchStates = new Map<number, { active: boolean, expires: number }>();
@@ -222,11 +226,11 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
   bot.action('tt:clear', async (ctx) => {
     await ctx.answerCbQuery();
-    const text = `🗑 *Clear all selected Top Traders?*`;
+    const text = `🗑 <b>Clear all selected Top Traders?</b>`;
     const keyboard = Markup.inlineKeyboard([
       [Markup.button.callback('❌ Cancel', 'nav:top'), Markup.button.callback('✅ Confirm', 'tt:confirm_clear')]
     ]);
-    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard }).catch(() => { });
+    await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard }).catch(() => { });
   });
 
   bot.action('tt:confirm_clear', async (ctx) => {
@@ -241,10 +245,10 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     const userId = ctx.from!.id;
     searchStates.set(userId, { active: true, expires: Date.now() + 60000 });
 
-    const text = `🔎 *SEARCH FOMO TRADER*\n\nEnter a handle or partial handle:`;
+    const text = `🔎 <b>SEARCH FOMO TRADER</b>\n\nEnter a handle or partial handle:`;
     const keyboard = Markup.inlineKeyboard([[Markup.button.callback('🏠 Back', 'nav:top')]]);
 
-    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard }).catch(() => { });
+    await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard }).catch(() => { });
   });
 
   // Add / Remove Handlers
