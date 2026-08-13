@@ -24,7 +24,7 @@ class FomoAlertService {
     item: ConvergenceBufferItem,
     signalType: 'FOMO_TOP_TRADER' | 'FOMO_TOKEN',
     latestEvent: FomoBuyEvent,
-    qualityScore: number
+    intelligence: { rawScore: number, calibratedProb: number }
   ): Promise<number | undefined> {
     const chatId = config.pulseAlertChatId;
     if (!chatId) {
@@ -32,7 +32,7 @@ class FomoAlertService {
       return;
     }
 
-    const message = this.formatCanonicalAlert(item, signalType, qualityScore);
+    const message = this.formatCanonicalAlert(item, signalType, intelligence);
     const keyboard = Markup.inlineKeyboard([
       [Markup.button.url('👻 COMPRAR', `https://phantom.app/ul/v1/swap/?buy=solana%3A101%2Faddress%3A${item.mint}`)],
       [Markup.button.url('📊 DexScreener', `https://dexscreener.com/solana/${item.mint}`)],
@@ -63,7 +63,7 @@ class FomoAlertService {
         const existingIdx = this.recentSignals.findIndex(s => s.title === item.tokenSymbol);
         const newSig = {
           title: item.tokenSymbol || '???',
-          confidence: qualityScore,
+          confidence: intelligence.rawScore,
           timestamp: Date.now(),
           buyers: Array.from(item.uniqueBuyers.values()).map(b => b.handle),
         };
@@ -89,7 +89,7 @@ class FomoAlertService {
   private formatCanonicalAlert(
     item: ConvergenceBufferItem,
     signalType: 'FOMO_TOP_TRADER' | 'FOMO_TOKEN',
-    qualityScore: number
+    intelligence: { rawScore: number, calibratedProb: number }
   ): string {
     const dexToken = `https://dexscreener.com/solana/${item.mint}`;
     const mcStr = item.marketCapAtTrigger
@@ -117,7 +117,8 @@ ${title}
 🟢 <b>BUY</b>
 Token: <a href="${dexToken}">$${item.tokenSymbol || '???'}</a>
 MC: ${mcStr}
-Score: ${qualityScore}/100
+Score: ${intelligence.rawScore}/100
+Probability: ${(intelligence.calibratedProb * 100).toFixed(1)}%
 
 👥 <b>FOMO Buyers (${buyers.length})</b>
 ${buyersList}

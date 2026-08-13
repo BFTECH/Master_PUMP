@@ -434,6 +434,10 @@ class FomoWalletMonitor extends EventEmitter {
         fomoVerified: wallet.verified,
         smartWalletReputation: wallet.ourPerformance?.reputation,
         qualityScore: wallet.ourPerformance?.qualityScore,
+        walletConfidence: wallet.ourPerformance?.confidence,
+        winRate: wallet.ourPerformance?.winRate,
+        roi7d: wallet.ourPerformance?.roi7d,
+        roi30d: wallet.ourPerformance?.roi30d,
         detectionLatencyMs: Date.now() - detectionStart,
       };
 

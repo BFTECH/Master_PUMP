@@ -29,6 +29,9 @@ export interface FomoTrackedWallet {
     medianROI?: number;
     reputation?: string;
     qualityScore?: number;
+    confidence?: number;
+    roi7d?: number;
+    roi30d?: number;
   };
 
   lastResolvedAt: Date;
@@ -69,6 +72,10 @@ export interface FomoBuyEvent {
   fomoVerified?: boolean;
   smartWalletReputation?: string;
   qualityScore?: number;
+  walletConfidence?: number;
+  winRate?: number;
+  roi7d?: number;
+  roi30d?: number;
 
   // Latency metrics
   detectionLatencyMs?: number;
