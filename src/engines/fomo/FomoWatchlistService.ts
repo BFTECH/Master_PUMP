@@ -260,15 +260,16 @@ class FomoWatchlistService {
   // ─── STATS ────────────────────────────────────────────────────────────────
 
   async getStats(): Promise<WatchlistStats> {
-    const [total, active, unresolved, disabled] = await Promise.all([
-      FomoWatchlist.countDocuments({}),
-      FomoWatchlist.countDocuments({ enabled: true }),
-      FomoWatchlist.countDocuments({ identityStatus: 'unresolved' }),
-      FomoWatchlist.countDocuments({ identityStatus: 'disabled' }),
-    ]);
+    const IdentityCorrelation = require('../../models/IdentityCorrelation').default;
+    const FomoTradeEvent = require('../../models/FomoTradeEvent').default;
 
-    const wallets = await FomoWatchlist.countDocuments({ wallet: { $exists: true, $ne: null } });
-    const handles = await FomoWatchlist.countDocuments({ handle: { $exists: true, $ne: null } });
+    const total = await FomoTradeEvent.countDocuments();
+    const active = await FomoTradeEvent.countDocuments({ correlationStatus: 'PENDING' });
+    const disabled = await FomoTradeEvent.countDocuments({ correlationStatus: 'IGNORED' });
+    const unresolved = await FomoTradeEvent.countDocuments({ correlationStatus: 'UNMATCHED' });
+
+    const wallets = await IdentityCorrelation.countDocuments({ status: 'VERIFIED' });
+    const handles = await IdentityCorrelation.countDocuments({ status: 'VERIFIED' });
 
     return { total, active, unresolved, disabled, wallets, handles };
   }
