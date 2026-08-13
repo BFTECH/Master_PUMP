@@ -36,8 +36,8 @@ class SignalSourceModeService {
   /** Set the top traders list */
   async setTopTraders(topTraders: string[], updatedBy: string): Promise<{ success: boolean; error?: string }> {
     try {
-      if (topTraders.length > 15) {
-        return { success: false, error: 'Maximum 15 Top Traders allowed.' };
+      if (topTraders.length > 20) {
+        return { success: false, error: 'Maximum 20 Top Traders allowed.' };
       }
 
       // Validate all handles against FomoWalletIndex

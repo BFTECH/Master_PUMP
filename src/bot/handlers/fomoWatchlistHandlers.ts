@@ -15,7 +15,7 @@ export async function buildDashboardMenu(): Promise<{ text: string; keyboard: an
     `🟢 RPC: HEALTHY\n\n` +
     `👛 FOMO Wallets: ${stats.wallets}\n` +
     `👤 FOMO Handles: ${stats.handles}\n` +
-    `👑 Top Traders: ${topTraders.length}/3\n\n` +
+    `👑 Top Traders: ${topTraders.length}/20\n\n` +
     `🕐 Last update: ${time}`;
 
   const keyboard = Markup.inlineKeyboard([
@@ -35,7 +35,7 @@ export async function renderStatus(ctx: Context, isEdit: boolean = true) {
   const fomoStatus = `*FOMO SYSTEM*\n` +
     `👛 Wallets: ${stats.wallets}\n` +
     `👤 Handles: ${stats.handles}\n` +
-    `👑 Top Traders: ${topTraders.length}/3\n\n`;
+    `👑 Top Traders: ${topTraders.length}/20\n\n`;
 
   text = text.replace('🩺 *SALUD DETALLADA DE RPCs*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *SALUD DETALLADA DE RPCs*`);
 
@@ -88,7 +88,7 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
   const totalPages = Math.max(1, Math.ceil(uniqueHandles.length / ITEMS_PER_PAGE));
   const actualPage = Math.max(1, Math.min(page, totalPages));
 
-  let text = `👑 *TOP TRADERS*\n\nSelected: ${topTraders.length}/3\n\n`;
+  let text = `👑 *TOP TRADERS*\n\nSelected: ${topTraders.length}/20\n\n`;
   
   if (topTraders.length > 0) {
     text += `⭐ ` + topTraders.map(t => `@${t}`).join('\n⭐ ') + `\n\n`;
@@ -139,7 +139,7 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
 
   const results = uniqueHandles.filter(h => h.includes(query)).slice(0, 10);
 
-  let text = `🔎 Results for: \`${query}\`\n\nSelected: ${topTraders.length}/3\n\n`;
+  let text = `🔎 Results for: \`${query}\`\n\nSelected: ${topTraders.length}/20\n\n`;
   if (results.length === 0) text += `No matches found.\n`;
 
   const buttons: any[][] = [];
@@ -251,8 +251,8 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   bot.action(/^tt:add:(.+)$/, async (ctx) => {
     const handle = ctx.match[1];
     const topTraders = await signalSourceModeService.getTopTraders();
-    if (topTraders.length >= 15) {
-      await ctx.answerCbQuery('⚠️ Maximum 15 Top Traders allowed.', { show_alert: true });
+    if (topTraders.length >= 20) {
+      await ctx.answerCbQuery('⚠️ Maximum 20 Top Traders allowed.', { show_alert: true });
       return;
     }
     if (!topTraders.includes(handle)) {
