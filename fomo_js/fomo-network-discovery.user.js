@@ -46,19 +46,19 @@
             const clone = response.clone();
             
             clone.text().then(text => {
+                let isJson = false;
+                let data = null;
                 try {
-                    // Only care about JSON responses
-                    const data = JSON.parse(text);
-                    
-                    // Filter out obvious noise (static assets, purely UI things)
-                    // If it contains anything that looks like a trade, user, or event, send it
-                    const jsonStr = JSON.stringify(data).toLowerCase();
-                    if (jsonStr.includes('trade') || jsonStr.includes('buy') || jsonStr.includes('sell') || jsonStr.includes('amount') || jsonStr.includes('wallet')) {
-                        console.log(`[FOMO_DISCOVERY] Captured fetch to ${url}`);
-                        sendToLocal(url, `FETCH_${method}`, data, {});
-                    }
+                    data = JSON.parse(text);
+                    isJson = true;
+                    console.log(`[FOMO_DISCOVERY] FETCH JSON ${method} ${url} ->`, data);
                 } catch (e) {
-                    // Not JSON, ignore
+                    console.log(`[FOMO_DISCOVERY] FETCH TEXT ${method} ${url} ->`, text.substring(0, 300) + '...');
+                }
+                
+                const searchStr = isJson ? JSON.stringify(data).toLowerCase() : text.toLowerCase();
+                if (searchStr.includes('trade') || searchStr.includes('buy') || searchStr.includes('sell') || searchStr.includes('amount') || searchStr.includes('wallet')) {
+                    sendToLocal(url, `FETCH_${method}`, isJson ? data : { rawText: text }, {});
                 }
             }).catch(e => {});
             
@@ -66,6 +66,37 @@
         } catch (error) {
             throw error;
         }
+    };
+
+    // --- INTERCEPT XHR ---
+    const originalXhrOpen = window.XMLHttpRequest.prototype.open;
+    const originalXhrSend = window.XMLHttpRequest.prototype.send;
+    window.XMLHttpRequest.prototype.open = function(method, url, async, user, password) {
+        this._url = url;
+        this._method = method;
+        return originalXhrOpen.apply(this, arguments);
+    };
+    window.XMLHttpRequest.prototype.send = function(data) {
+        this.addEventListener('load', function() {
+            try {
+                const text = this.responseText;
+                let isJson = false;
+                let responseData = null;
+                try {
+                    responseData = JSON.parse(text);
+                    isJson = true;
+                    console.log(`[FOMO_DISCOVERY] XHR JSON ${this._method} ${this._url} ->`, responseData);
+                } catch (e) {
+                    console.log(`[FOMO_DISCOVERY] XHR TEXT ${this._method} ${this._url} ->`, text.substring(0, 300) + '...');
+                }
+                
+                const searchStr = isJson ? JSON.stringify(responseData).toLowerCase() : text.toLowerCase();
+                if (searchStr.includes('trade') || searchStr.includes('buy') || searchStr.includes('sell') || searchStr.includes('amount') || searchStr.includes('wallet')) {
+                    sendToLocal(this._url, `XHR_${this._method}`, isJson ? responseData : { rawText: text }, {});
+                }
+            } catch (e) {}
+        });
+        return originalXhrSend.apply(this, arguments);
     };
 
     // --- INTERCEPT WEBSOCKET ---
@@ -76,11 +107,10 @@
         ws.addEventListener('message', function(event) {
             try {
                 const data = JSON.parse(event.data);
-                const jsonStr = JSON.stringify(data).toLowerCase();
+                console.log(`[FOMO_DISCOVERY] WS MESSAGE from ${url} ->`, data);
                 
-                // Filter out ping/pong noise
+                const jsonStr = JSON.stringify(data).toLowerCase();
                 if (jsonStr.includes('trade') || jsonStr.includes('buy') || jsonStr.includes('sell') || jsonStr.includes('wallet') || jsonStr.includes('amount')) {
-                    console.log(`[FOMO_DISCOVERY] Captured WS message from ${url}`);
                     sendToLocal(url, 'WEBSOCKET_RECEIVE', data, {});
                 }
             } catch (e) {
