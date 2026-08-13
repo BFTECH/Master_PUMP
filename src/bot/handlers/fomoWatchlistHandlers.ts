@@ -83,7 +83,7 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
   const topTraders = await signalSourceModeService.getTopTraders();
   const IdentityCorrelation = require('../../models/IdentityCorrelation').default;
   const verifiedCorrelations = await IdentityCorrelation.find({ status: 'VERIFIED' }).lean();
-  const uniqueHandles = Array.from(new Set(verifiedCorrelations.map((c: any) => c.fomoHandle.toLowerCase()))).sort();
+  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedCorrelations.map((c: any) => c.fomoHandle.toLowerCase()))).sort();
 
   const ITEMS_PER_PAGE = 10;
   const totalPages = Math.max(1, Math.ceil(uniqueHandles.length / ITEMS_PER_PAGE));
@@ -139,7 +139,7 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
   const topTraders = await signalSourceModeService.getTopTraders();
   const IdentityCorrelation = require('../../models/IdentityCorrelation').default;
   const verifiedCorrelations = await IdentityCorrelation.find({ status: 'VERIFIED' }).lean();
-  const uniqueHandles = Array.from(new Set(verifiedCorrelations.map((c: any) => c.fomoHandle.toLowerCase()))).sort();
+  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedCorrelations.map((c: any) => c.fomoHandle.toLowerCase()))).sort();
 
   const results = uniqueHandles.filter(h => h.includes(query)).slice(0, 10);
 
