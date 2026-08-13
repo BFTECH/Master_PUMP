@@ -9,6 +9,17 @@ export class SolanaTradeAttributionEngine {
     private isRunning = false;
     private timer: NodeJS.Timeout | null = null;
     private axiosInstance = axios.create({ timeout: 10000 });
+    private lastGtRequestTime = 0;
+
+    // Helper to strictly enforce 2.5s between GT requests (max 24 req/min)
+    private async gtDelay() {
+        const now = Date.now();
+        const timeSinceLast = now - this.lastGtRequestTime;
+        if (timeSinceLast < 2500) {
+            await new Promise(r => setTimeout(r, 2500 - timeSinceLast));
+        }
+        this.lastGtRequestTime = Date.now();
+    }
 
     public start() {
         if (this.isRunning) return;
@@ -37,8 +48,6 @@ export class SolanaTradeAttributionEngine {
 
             for (const event of pendingEvents as any[]) {
                 await this.processEvent(event);
-                // Sleep 1.5 seconds between events to avoid GeckoTerminal burst limits (30/min max)
-                await new Promise(r => setTimeout(r, 1500));
             }
         } catch (error: any) {
             logger.error(`[AttributionEngine] Error in processing loop: ${error.message}`);
@@ -169,6 +178,7 @@ export class SolanaTradeAttributionEngine {
 
     private async getGeckoTerminalPool(tokenAddress: string): Promise<string | null> {
         try {
+            await this.gtDelay();
             const url = `https://api.geckoterminal.com/api/v2/networks/solana/tokens/${tokenAddress}/pools?page=1`;
             const res = await this.axiosInstance.get(url);
             if (res.data && res.data.data && res.data.data.length > 0) {
@@ -187,6 +197,7 @@ export class SolanaTradeAttributionEngine {
 
     private async getGeckoTerminalTrades(poolAddress: string): Promise<any[]> {
         try {
+            await this.gtDelay();
             const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${poolAddress}/trades?page=1`;
             const res = await this.axiosInstance.get(url);
             if (res.data && res.data.data) {
