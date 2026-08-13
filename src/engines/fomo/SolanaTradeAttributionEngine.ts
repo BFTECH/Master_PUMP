@@ -205,8 +205,7 @@ export class SolanaTradeAttributionEngine {
             const tx: any = await ProviderManager.executeWithRotation(async (provider) => {
                 let conn;
                 if (provider === 'helius') conn = RpcProvider.getHeliusConnection();
-                else if (provider === 'alchemy') conn = RpcProvider.getAlchemyConnection();
-                else conn = RpcProvider.getValidationCloudConnection();
+                else conn = RpcProvider.getActiveConnection();
 
                 return await conn.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0 });
             }, { maxRetries: 3, initialDelayMs: 300 });
