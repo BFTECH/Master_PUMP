@@ -5,6 +5,9 @@ import { signalSourceModeService } from '../fomo/SignalSourceModeService';
 import { fomoAlertService } from '../fomo/FomoAlertService';
 import { OnChainValidator } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
+import { FomoConvergenceIntelligence } from '../fomo/FomoConvergenceIntelligence';
+import { fomoCalibration } from '../fomo/FomoCalibration';
+import { FomoConvergenceState } from '../../models/FomoConvergenceState';
 
 // Mock legacy interface to keep SignalEngine and OnChainValidator compiling
 export interface OpportunitySnapshot {
@@ -30,6 +33,14 @@ export interface BuyerInfo {
   timestamp: Date;
   solSpent: number;
   marketCap: number;
+  qualityScore?: number;
+  walletConfidence?: number;
+  smartWalletReputation?: string;
+  fomoVerified?: boolean;
+  winRate?: number;
+  roi7d?: number;
+  roi30d?: number;
+  dataQuality: 'PROFILED' | 'UNPROFILED';
 }
 
 export interface ConvergenceBufferItem {
@@ -45,13 +56,42 @@ export interface ConvergenceBufferItem {
 
 export class ConvergenceDetectorService {
   private buffer = new Map<string, ConvergenceBufferItem>();
+  private persistTimers = new Map<string, NodeJS.Timeout>();
   
   // 5 minutes aggregation window
   private readonly CONVERGENCE_WINDOW_MS = 5 * 60 * 1000; 
   private cleanupTimer: NodeJS.Timeout | null = null;
 
-  public initialize() {
+  public async initialize() {
     if (!this.cleanupTimer) {
+      // Restore state from MongoDB
+      try {
+        const now = new Date();
+        const storedStates = await FomoConvergenceState.find({ expiresAt: { $gt: now } }).lean();
+        let restoredCount = 0;
+        for (const state of storedStates) {
+          const uniqueBuyersMap = new Map<string, BuyerInfo>();
+          (state.uniqueBuyers || []).forEach((b: any) => {
+             uniqueBuyersMap.set(b.wallet, b as BuyerInfo);
+          });
+          
+          this.buffer.set(state.mint, {
+             mint: state.mint,
+             tokenSymbol: state.tokenSymbol,
+             firstBuyAt: state.firstBuyAt.getTime(),
+             lastBuyAt: state.lastBuyAt.getTime(),
+             uniqueBuyers: uniqueBuyersMap,
+             marketCapAtTrigger: state.marketCapAtTrigger,
+             signaled: state.signaled,
+             messageId: state.messageId
+          });
+          restoredCount++;
+        }
+        logger.info(`[CONVERGENCE] Restored ${restoredCount} active convergences from DB`);
+      } catch (err: any) {
+        logger.error(`[CONVERGENCE] Error restoring state from DB: ${err.message}`);
+      }
+
       // Cleanup stale convergences every minute
       this.cleanupTimer = setInterval(() => this.cleanupBuffer(), 60 * 1000);
     }
@@ -103,16 +143,62 @@ export class ConvergenceDetectorService {
         fomoRank: event.fomoRank,
         timestamp: event.timestamp || new Date(),
         solSpent: event.baseAmount || 0,
-        marketCap: event.marketCap || 0
+        marketCap: event.marketCap || 0,
+        qualityScore: event.qualityScore,
+        walletConfidence: event.walletConfidence,
+        smartWalletReputation: event.smartWalletReputation,
+        fomoVerified: event.fomoVerified,
+        winRate: event.winRate,
+        roi7d: event.roi7d,
+        roi30d: event.roi30d,
+        dataQuality: event.qualityScore !== undefined ? 'PROFILED' : 'UNPROFILED'
       });
       item.lastBuyAt = now;
       item.marketCapAtTrigger = event.marketCap || item.marketCapAtTrigger;
       
       this.buffer.set(event.tokenMint, item);
       
+      this.debouncedPersist(item);
+      
       // Process it
       await this.processConvergence(item, event);
     }
+  }
+
+  private debouncedPersist(item: ConvergenceBufferItem) {
+    const existingTimer = this.persistTimers.get(item.mint);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+    
+    const timer = setTimeout(async () => {
+      this.persistTimers.delete(item.mint);
+      try {
+        const expiresAt = new Date(item.firstBuyAt + 30 * 60 * 1000); // 30 mins TTL
+        const uniqueBuyersArray = Array.from(item.uniqueBuyers.values());
+        
+        await FomoConvergenceState.updateOne(
+          { mint: item.mint },
+          {
+            $set: {
+              tokenSymbol: item.tokenSymbol,
+              firstBuyAt: new Date(item.firstBuyAt),
+              lastBuyAt: new Date(item.lastBuyAt),
+              uniqueBuyers: uniqueBuyersArray,
+              marketCapAtTrigger: item.marketCapAtTrigger,
+              signaled: item.signaled,
+              messageId: item.messageId,
+              expiresAt
+            }
+          },
+          { upsert: true }
+        );
+      } catch (err: any) {
+        logger.error(`[CONVERGENCE] Error persisting state for ${item.mint}: ${err.message}`);
+      }
+    }, 1000); // 1 second debounce
+    
+    this.persistTimers.set(item.mint, timer);
   }
 
   private async processConvergence(item: ConvergenceBufferItem, latestEvent: FomoBuyEvent) {
@@ -122,16 +208,18 @@ export class ConvergenceDetectorService {
       const isSafe = await this.evaluateCriticalSafety(item.mint);
       if (!isSafe) {
         logger.info(`[CRITICAL_SAFETY_GATE] Dropped ${item.mint} (Malicious/Honeypot or High Risk)`);
-        this.buffer.delete(item.mint); // Drop from convergence entirely
+        this.dropConvergence(item.mint); // Drop from convergence entirely
         return;
       }
       CacheManager.analysisLockCache.set(`safety_${item.mint}`, true);
     }
 
     // 3. PROBABILISTIC SCORING (Quality)
-    // We compute a score for display purposes, but it does NOT hard-reject the FOMO buy.
-    // (Actual scoring could be extracted from AlphaScoreEngine, here we keep it simple)
-    const qualityScore = this.computeFomoQuality(item);
+    const rawQualityScore = FomoConvergenceIntelligence.calculateConviction(item);
+    
+    // 3.5 HISTORICAL CALIBRATION
+    const calibratedProb = fomoCalibration.calibrate(rawQualityScore);
+    const displayScore = rawQualityScore; // Can use calibratedProb later in UI
     
     // 4. SIGNAL CLASSIFIER
     const topTraders = await signalSourceModeService.getTopTraders();
@@ -147,10 +235,14 @@ export class ConvergenceDetectorService {
 
     // Send or Update Telegram Alert
     try {
-      const messageId = await fomoAlertService.sendOrUpdateCanonicalAlert(item, signalType, latestEvent, qualityScore);
+      const messageId = await fomoAlertService.sendOrUpdateCanonicalAlert(item, signalType, latestEvent, {
+        rawScore: rawQualityScore,
+        calibratedProb: calibratedProb
+      });
       if (messageId && !item.messageId) {
         item.messageId = messageId;
         item.signaled = true;
+        this.debouncedPersist(item);
       }
     } catch (err: any) {
       logger.error(`[CONVERGENCE] Error sending alert for ${item.mint}: ${err.message}`);
@@ -179,11 +271,19 @@ export class ConvergenceDetectorService {
     }
   }
 
-  private computeFomoQuality(item: ConvergenceBufferItem): number {
-    // Example: basic scoring logic based on convergence strength
-    let score = 50;
-    score += (item.uniqueBuyers.size * 10);
-    return Math.min(score, 99);
+
+
+  private dropConvergence(mint: string) {
+    this.buffer.delete(mint);
+    const existingTimer = this.persistTimers.get(mint);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.persistTimers.delete(mint);
+    }
+    // Delete from durable state (fire and forget)
+    FomoConvergenceState.deleteOne({ mint }).catch(err => 
+      logger.error(`[CONVERGENCE] Error deleting state for ${mint}: ${err.message}`)
+    );
   }
 
   private cleanupBuffer() {
@@ -191,7 +291,7 @@ export class ConvergenceDetectorService {
     for (const [mint, item] of this.buffer.entries()) {
       // Keep in buffer for up to 30 mins to allow late updates or to avoid quick resets
       if (now - item.firstBuyAt > 30 * 60 * 1000) {
-        this.buffer.delete(mint);
+        this.dropConvergence(mint);
       }
     }
   }
