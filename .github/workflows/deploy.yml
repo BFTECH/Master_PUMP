@@ -54,7 +54,7 @@ jobs:
             CHAT_ID="${PULSE_ALERT_CHAT_ID:-$LOG_GROUP_ID}"
 
             # Detener procesos PM2 primero para liberar RAM antes de npm install
-            for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers pulse-crons tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done
+            for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers pulse-crons pulse-fomo fomo-resolver-api tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done
 
             if npm install --omit=dev --no-audit --no-fund && \
                pm2 start ecosystem.config.js --env production; then
