@@ -15,6 +15,13 @@ export interface IFomoTradeEvent extends Document {
   
   provider: string; // e.g. DFLOW, RELAY
   createdAt: Date; // Timestamp from Fomo (when trade happened)
+
+  // ── Chain context ─────────────────────────────────────────────────────────
+  // FOMO trades span multiple chains (Solana=1399811149, BNB=56, Monad=143,
+  // Base=8453, Robinhood=4663, Ethereum=1). The feed signal source only emits
+  // Solana-native swaps, so we persist the network ids of both legs.
+  inNetworkId?: number;
+  outNetworkId?: number;
   
   // Correlation tracking
   processed: boolean;
@@ -70,6 +77,9 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
   
   provider: { type: String },
   createdAt: { type: Date, required: true },
+
+  inNetworkId: { type: Number },
+  outNetworkId: { type: Number },
   
   processed: { type: Boolean, default: false },
   correlationStatus: { 

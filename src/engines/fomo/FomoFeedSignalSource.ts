@@ -114,6 +114,15 @@ class FomoFeedSignalSource extends EventEmitter {
    * a known active handle. Returns true if a signal was emitted.
    */
   private async processEvent(ev: any): Promise<boolean> {
+    // FOMO's swap feed is multi-chain; only emit signals for Solana-native
+    // swaps. (Solana network id = 1399811149, see fomo_js/chains-9f2hf8KG.js
+    // `E`.) Cross-chain swaps (e.g. Solana USDC → Robinhood token) carry an EVM
+    // token address that analyzeLegs would otherwise misclassify as a Solana mint.
+    const SOLANA_NETWORK_ID = 1399811149;
+    const inNetwork = Number(ev.inNetworkId ?? ev.rawSwap?.inNetworkId);
+    const outNetwork = Number(ev.outNetworkId ?? ev.rawSwap?.outNetworkId);
+    if (inNetwork !== SOLANA_NETWORK_ID || outNetwork !== SOLANA_NETWORK_ID) return false;
+
     const legs = analyzeLegs({
       inTokenAddress: ev.inTokenAddress,
       outTokenAddress: ev.outTokenAddress,

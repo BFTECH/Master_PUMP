@@ -159,7 +159,10 @@ async function fetchSwaps(page, token, handle) {
     const H = {
       Authorization: 'Bearer ' + token,
       'Content-Type': 'application/json',
-      'X-Supported-Chains': JSON.stringify(['solana']),
+      // FOMO expects numeric chain IDs joined by commas (see chains-9f2hf8KG.js
+      // `Wt()` = [56,143,4663,8453,1399811149].join(',')); "solana" is not a
+      // valid value and made /swaps return an empty list for every handle.
+      'X-Supported-Chains': '56,143,4663,8453,1399811149',
     };
     const u = await fetch(`${api}/v2/users/userHandle/${handle}`, { headers: H });
     if (u.status !== 200) return { error: 'userHandle status ' + u.status };

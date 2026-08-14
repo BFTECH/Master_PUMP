@@ -243,6 +243,8 @@ async function main() {
                               outHumanAmount: swap.outHumanAmount,
                               provider: swap.provider,
                               createdAt: new Date(swap.createdAt),
+                              inNetworkId: swap.inNetworkId,
+                              outNetworkId: swap.outNetworkId,
                               rawSwap: swap,
                           },
                           { upsert: true, new: true }
