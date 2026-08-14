@@ -260,7 +260,6 @@ class FomoWatchlistService {
   // ─── STATS ────────────────────────────────────────────────────────────────
 
   async getStats(): Promise<WatchlistStats> {
-    const IdentityCorrelation = require('../../models/IdentityCorrelation').default;
     const FomoTradeEvent = require('../../models/FomoTradeEvent').default;
 
     const total = await FomoTradeEvent.countDocuments();
@@ -268,8 +267,16 @@ class FomoWatchlistService {
     const disabled = await FomoTradeEvent.countDocuments({ correlationStatus: 'IGNORED' });
     const unresolved = await FomoTradeEvent.countDocuments({ correlationStatus: 'UNMATCHED' });
 
-    const wallets = await IdentityCorrelation.countDocuments({ status: 'VERIFIED' });
-    const handles = await IdentityCorrelation.countDocuments({ status: 'VERIFIED' });
+    // Authority-verified identities (FomoIdentity = AUTHORITY). The on-chain
+    // IdentityCorrelation collection is EVIDENCE and must not drive these stats.
+    const FomoIdentity = require('../../models/FomoIdentity').default;
+    const authorityQuery = {
+      verified: true,
+      isActive: true,
+      verificationSource: { $in: ['fomoscan_extension', 'fomoscan_api'] },
+    };
+    const handles = await FomoIdentity.countDocuments(authorityQuery);
+    const wallets = (await FomoIdentity.distinct('wallet', authorityQuery)).length;
 
     return { total, active, unresolved, disabled, wallets, handles };
   }

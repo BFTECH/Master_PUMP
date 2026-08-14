@@ -4,6 +4,11 @@ import { signalSourceModeService } from '../../engines/fomo/SignalSourceModeServ
 import { fomoAlertService } from '../../engines/fomo/FomoAlertService';
 import { FomoWalletIndex } from '../../engines/fomo/FomoWalletIndex';
 
+// Only handles verified by an INDEPENDENT AUTHORITY source are shown in the bot.
+// 'unknown' (no source) and 'manual' are NOT independent authority verification,
+// so they are excluded from Top Traders / search / stats.
+const AUTHORITY_VERIFICATION_SOURCES = ['fomoscan_extension', 'fomoscan_api'];
+
 // ─── Scraper health + live monitoring helpers ────────────────────────────────
 async function getScraperHealthLine(): Promise<string> {
   try {
@@ -115,7 +120,11 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
   // G0: Top Traders must consume the AUTHORITY source (FomoIdentity verified + active),
   // never the on-chain evidence collection (IdentityCorrelation).
   const FomoIdentity = require('../../models/FomoIdentity').default;
-  const verifiedIdentities = await FomoIdentity.find({ verified: true, isActive: true }).lean();
+  const verifiedIdentities = await FomoIdentity.find({
+    verified: true,
+    isActive: true,
+    verificationSource: { $in: AUTHORITY_VERIFICATION_SOURCES },
+  }).lean();
   const uniqueHandles: string[] = Array.from(new Set<string>(verifiedIdentities.map((c: any) => c.handle.toLowerCase()))).sort();
 
   const ITEMS_PER_PAGE = 10;
@@ -172,7 +181,11 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
   const topTraders = await signalSourceModeService.getTopTraders();
   // G0: search must also list the AUTHORITY source (FomoIdentity verified + active).
   const FomoIdentity = require('../../models/FomoIdentity').default;
-  const verifiedIdentities = await FomoIdentity.find({ verified: true, isActive: true }).lean();
+  const verifiedIdentities = await FomoIdentity.find({
+    verified: true,
+    isActive: true,
+    verificationSource: { $in: AUTHORITY_VERIFICATION_SOURCES },
+  }).lean();
   const uniqueHandles: string[] = Array.from(new Set<string>(verifiedIdentities.map((c: any) => c.handle.toLowerCase()))).sort();
 
   const results = uniqueHandles.filter(h => h.includes(query)).slice(0, 10);
