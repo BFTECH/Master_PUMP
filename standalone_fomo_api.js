@@ -271,6 +271,31 @@ async function main() {
       return;
     }
 
+    // POST /api/fomo/scraper-heartbeat — scraper health heartbeat. The
+    // ScraperHealthCron reads this to detect a crashed/stuck scraper or an
+    // expired Privy session.
+    if (req.method === 'POST' && url.startsWith('/api/fomo/scraper-heartbeat')) {
+      let body = '';
+      req.on('data', chunk => body += chunk.toString());
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body);
+          await mongoose.connection.db.collection('fomo_scraper_health').updateOne(
+            { _id: 'scraper' },
+            { $set: { ...payload, updatedAt: new Date() } },
+            { upsert: true }
+          );
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'ok' }));
+        } catch (e) {
+          console.error('[STANDALONE] /scraper-heartbeat parse error:', e.message);
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+        }
+      });
+      return;
+    }
+
     // POST /api/fomo/authorize-event — captures relay swap authorization
     // (/swaps/v2/authorize with relaySwapId + signatureChainId). Fires only when
     // a user EXECUTES a swap via the FOMO UI. Stored for forensic recovery of

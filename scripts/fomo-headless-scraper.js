@@ -1,0 +1,350 @@
+/**
+ * fomo-headless-scraper.js — Headless swap ingestion for fomo.family
+ * =====================================================================
+ * Authenticates as the user's fomo.family session (Privy) inside a headless
+ * Puppeteer browser, then polls each trader handle's swap feed via the internal
+ * API (`prod-api.fomo.family`) and forwards swaps to the local ingestion API
+ * (127.0.0.1:3005/api/fomo/trade-event), which persists FomoTradeEvent +
+ * the GeckoTerminal gtSnapshot.
+ *
+ *   node scripts/fomo-headless-scraper.js            # crawl handles from file
+ *   node scripts/fomo-headless-scraper.js --once     # single pass, then exit
+ *
+ * ── AUTHENTICATION (cookies + Privy localStorage) ────────────────────────────
+ * Two files are required (both exported from a logged-in browser):
+ *   fomo_scraper_cookies.json        — cookies (privy-token, privy-session, …)
+ *   fomo_scraper_localstorage.json   — Privy localStorage (privy:refresh_token, …)
+ *
+ * Export localStorage with:
+ *   copy(JSON.stringify(Object.fromEntries(Object.entries(localStorage)
+ *     .filter(([k]) => k.startsWith('privy')))))
+ *
+ * ── WARNING ──────────────────────────────────────────────────────────────────
+ * Scraping fomo.family's internal API headlessly carries a real risk of IP /
+ * account ban (see FOMO_DEEP_TECHNICAL_AUDIT.md). Use a dedicated account and
+ * a conservative crawl interval.
+ */
+
+const puppeteer = require('puppeteer');
+const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
+
+const FOMO_HOME = process.env.FOMO_HOME || 'https://fomo.family';
+const FOMO_API = process.env.FOMO_API || 'https://prod-api.fomo.family';
+const LOCAL_API = process.env.FOMO_LOCAL_API || 'http://127.0.0.1:3005';
+const PROFILE_DIR = process.env.FOMO_SCRAPER_PROFILE || path.join(__dirname, '..', '.fomo-scraper-profile');
+const HANDLES_FILE = process.env.FOMO_SCRAPER_HANDLES_FILE || path.join(__dirname, '..', 'fomo_scraper_handles.txt');
+const COOKIES_FILE = process.env.FOMO_SCRAPER_COOKIES || path.join(__dirname, '..', 'fomo_scraper_cookies.json');
+const LOCALSTORAGE_FILE = process.env.FOMO_SCRAPER_LOCALSTORAGE || path.join(__dirname, '..', 'fomo_scraper_localstorage.json');
+const CRAWL_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_INTERVAL_MS || '45000', 10); // 45s between passes
+const HANDLE_DELAY_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_DELAY_MS || '500', 10); // 0.5s between handles (rate limit)
+const BOOTSTRAP_MS = parseInt(process.env.FOMO_SCRAPER_BOOTSTRAP_MS || '20000', 10);     // initial Privy auth bootstrap
+const ONCE = process.argv.includes('--once');
+
+const REAL_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ─── Handle list ─────────────────────────────────────────────────────────────
+function loadHandles() {
+  const env = (process.env.FOMO_SCRAPER_HANDLES || '')
+    .split(',').map((h) => h.trim().replace(/^@+/, '').toLowerCase()).filter(Boolean);
+  if (env.length > 0) return env; // env overrides the file
+
+  try {
+    if (fs.existsSync(HANDLES_FILE)) {
+      return Array.from(new Set(fs.readFileSync(HANDLES_FILE, 'utf-8').split(/\r?\n/)
+        .map((h) => h.trim().replace(/^@+/, '').toLowerCase()).filter(Boolean)));
+    }
+  } catch (e) { /* ignore */ }
+  return [];
+}
+
+// ─── Cookies ─────────────────────────────────────────────────────────────────
+function mapSameSite(s) {
+  const m = { no_restriction: 'None', none: 'None', lax: 'Lax', strict: 'Strict' };
+  return m[String(s || '').toLowerCase()] || undefined;
+}
+
+function loadCookies() {
+  try {
+    if (!fs.existsSync(COOKIES_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(COOKIES_FILE, 'utf-8'));
+    const arr = Array.isArray(parsed) ? parsed : (parsed.cookies || []);
+    return arr
+      .filter((c) => c && c.name && c.value !== undefined && (c.domain || c.url))
+      .map((c) => ({
+        name: c.name,
+        value: String(c.value),
+        domain: c.domain,
+        url: c.url,
+        path: c.path || '/',
+        expires: c.expires || c.expirationDate || -1,
+        httpOnly: !!c.httpOnly,
+        secure: !!c.secure,
+        sameSite: mapSameSite(c.sameSite),
+      }));
+  } catch (e) {
+    console.error('[SCRAPER] failed to parse cookies file:', e.message);
+    return [];
+  }
+}
+
+// ─── Privy localStorage state (REQUIRED — cookies alone are not enough) ─────
+function loadLocalStorage() {
+  try {
+    if (!fs.existsSync(LOCALSTORAGE_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(LOCALSTORAGE_FILE, 'utf-8'));
+    const out = {};
+    for (const [k, v] of Object.entries(parsed || {})) out[k] = String(v);
+    return out;
+  } catch (e) {
+    console.error('[SCRAPER] failed to parse localStorage file:', e.message);
+    return {};
+  }
+}
+
+// ─── Stealth ────────────────────────────────────────────────────────────────
+// CORS is bypassed at the browser level with --disable-web-security (see the
+// launch args), and the Origin header Privy requires is re-added manually.
+async function setupPage(page) {
+  await page.setUserAgent(REAL_UA);
+  await page.setExtraHTTPHeaders({ Origin: 'https://fomo.family' });
+  await page.evaluateOnNewDocument(() => {
+    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+    Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+    if (!window.chrome) window.chrome = {};
+    if (!window.chrome.runtime) window.chrome.runtime = {};
+  });
+}
+
+// ─── Token helpers ───────────────────────────────────────────────────────────
+async function readToken(page) {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem('privy:token');
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch { return raw; }
+  });
+}
+
+function decodeExp(token) {
+  if (!token) return null;
+  try {
+    const p = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf-8'));
+    return p.exp || null;
+  } catch (e) { return null; }
+}
+
+// Privy refreshes the access token lazily after bootstrap; wait until it's
+// fresh (exp > now + 60s) before making authenticated calls.
+async function waitForFreshToken(page, timeoutMs = 90000) {
+  const start = Date.now();
+  let last = null;
+  while (Date.now() - start < timeoutMs) {
+    const t = await readToken(page);
+    last = t;
+    const exp = decodeExp(t);
+    if (exp && exp > Date.now() / 1000 + 60) return t;
+    await sleep(5000);
+  }
+  return last;
+}
+
+// Fetch the swaps for one handle directly from the fomo API (runs in page ctx
+// so the browser TLS fingerprint passes Cloudflare).
+async function fetchSwaps(page, token, handle) {
+  return page.evaluate(async ({ api, token, handle }) => {
+    const H = {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      'X-Supported-Chains': JSON.stringify(['solana']),
+    };
+    const u = await fetch(`${api}/v2/users/userHandle/${handle}`, { headers: H });
+    if (u.status !== 200) return { error: 'userHandle status ' + u.status };
+    const ud = await u.json();
+    const id = ud?.responseObject?.id;
+    if (!id) return { error: 'no userId for ' + handle };
+    const s = await fetch(`${api}/v2/users/${id}/swaps`, { headers: H });
+    if (s.status !== 200) return { error: 'swaps status ' + s.status };
+    const sd = await s.json();
+    return { id, data: sd };
+  }, { api: FOMO_API, token, handle });
+}
+
+// ─── Scraper health heartbeat (consumed by ScraperHealthCron) ───────────────
+async function sendHeartbeat(info) {
+  try {
+    await axios.post(`${LOCAL_API}/api/fomo/scraper-heartbeat`, info, { timeout: 5000 });
+  } catch (e) {
+    console.error(`[SCRAPER] heartbeat failed: ${e.message}`);
+  }
+}
+
+// ─── Forward swaps to the local ingestion API ───────────────────────────────
+const seenSwapIds = new Set();
+async function forwardSwaps(handle, data) {
+  const swaps = data?.responseObject?.swaps;
+  if (!Array.isArray(swaps) || swaps.length === 0) return 0;
+  const toSend = [];
+  for (const s of swaps) {
+    if (!s.id || seenSwapIds.has(s.id)) continue;
+    seenSwapIds.add(s.id);
+    toSend.push(s);
+    if (seenSwapIds.size > 100000) seenSwapIds.clear();
+  }
+  if (toSend.length === 0) return 0;
+
+  try {
+    await axios.post(`${LOCAL_API}/api/fomo/trade-event`,
+      { fomoHandle: handle, data: { ...data, responseObject: { swaps: toSend } } },
+      { timeout: 10000 });
+    console.log(`[SCRAPER] → @${handle} ${toSend.length} swaps forwarded`);
+  } catch (e) {
+    console.error(`[SCRAPER] forward failed for @${handle}: ${e.message}`);
+  }
+  return toSend.length;
+}
+
+// ─── Crawl mode (direct API) ────────────────────────────────────────────────
+async function crawlMode(browser) {
+  const handles = loadHandles();
+  console.log(`[SCRAPER] crawl handles (${handles.length}): ${handles.slice(0, 10).join(', ')}${handles.length > 10 ? ' …' : ''}`);
+
+  const page = await browser.newPage();
+  await setupPage(page);
+
+  const ls = loadLocalStorage();
+  if (Object.keys(ls).length > 0) {
+    await page.evaluateOnNewDocument((entries) => {
+      try {
+        const dead = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (/CROSS_TAB|LOCK/i.test(k)) dead.push(k);
+        }
+        dead.forEach((k) => localStorage.removeItem(k));
+      } catch (e) {}
+      for (const [k, v] of Object.entries(entries)) {
+        try { localStorage.setItem(k, String(v)); } catch (e) {}
+      }
+    }, ls);
+    console.log(`[SCRAPER] injecting ${Object.keys(ls).length} localStorage keys (privy session)`);
+  } else {
+    console.warn('[SCRAPER] WARNING: no localStorage injected — Privy will not authenticate.');
+  }
+
+  const cookies = loadCookies();
+  if (cookies.length > 0) {
+    await page.setCookie(...cookies);
+    console.log(`[SCRAPER] loaded ${cookies.length} session cookies`);
+  } else {
+    console.warn('[SCRAPER] WARNING: no cookies loaded.');
+  }
+
+  // Load fomo.family once so Privy boots and refreshes the access token.
+  await page.goto(FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
+  console.log(`[SCRAPER] waiting ${BOOTSTRAP_MS}ms for Privy auth bootstrap…`);
+  await sleep(BOOTSTRAP_MS);
+
+  // Wait for a fresh token (the Privy SDK refreshes it after bootstrap).
+  const token0 = await waitForFreshToken(page);
+  const exp0 = decodeExp(token0);
+  console.log(`[SCRAPER] token ready (exp ${exp0 ? new Date(exp0 * 1000).toISOString() : 'unknown'})`);
+
+  // Drop the heavy SPA — it crashes after ~45s in headless. We only need the
+  // token + --disable-web-security + the Origin header for the API calls.
+  await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+
+  // Re-bootstrap on fomo.family to get a fresh token (needed only when the
+  // token is about to expire; it lasts ~2h).
+  async function reBootstrap() {
+    await page.goto(FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
+    await sleep(BOOTSTRAP_MS);
+    const t = await waitForFreshToken(page);
+    await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+    return t;
+  }
+
+  let token = token0;
+  let pass = 0;
+  let totalForwarded = 0;
+
+  // Initial heartbeat so ScraperHealthCron knows we're alive during the slow first pass.
+  await sendHeartbeat({
+    lastPassAt: Date.now(),
+    tokenExp: decodeExp(token0),
+    handlesCount: handles.length,
+    found: 0,
+    totalForwarded: 0,
+    pass: 0,
+  });
+
+  while (true) {
+    pass++;
+    const exp = decodeExp(token);
+    if (!exp || exp <= Date.now() / 1000 + 300) {
+      console.log('[SCRAPER] token stale — re-bootstrapping…');
+      token = await reBootstrap();
+      const e2 = decodeExp(token);
+      console.log(`[SCRAPER] token refreshed (exp ${e2 ? new Date(e2 * 1000).toISOString() : 'unknown'})`);
+    }
+
+    let found = 0;
+    for (const handle of handles) {
+      let res;
+      try {
+        res = await fetchSwaps(page, token, handle);
+      } catch (e) {
+        console.error(`[SCRAPER] @${handle} fetch error: ${e.message}`);
+        res = null;
+      }
+      if (res && res.data) {
+        const n = await forwardSwaps(handle, res.data);
+        found += n;
+        totalForwarded += n;
+      }
+      await sleep(HANDLE_DELAY_MS);
+    }
+
+    console.log(`[SCRAPER] pass #${pass} done — ${found} new swaps (total ${totalForwarded})`);
+
+    // Heartbeat after every pass → ScraperHealthCron can detect crash/stale session.
+    await sendHeartbeat({
+      lastPassAt: Date.now(),
+      tokenExp: decodeExp(token),
+      handlesCount: handles.length,
+      found,
+      totalForwarded,
+      pass,
+    });
+
+    if (ONCE) break;
+    await sleep(CRAWL_INTERVAL_MS);
+  }
+
+  console.log('[SCRAPER] pass complete.');
+}
+
+// ─── Main ────────────────────────────────────────────────────────────────────
+async function main() {
+  const browser = await puppeteer.launch({
+    headless: 'new',
+    userDataDir: PROFILE_DIR,
+    args: [
+      '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+      '--disable-blink-features=AutomationControlled',
+      '--disable-web-security',
+    ],
+    defaultViewport: { width: 1920, height: 1080 },
+  });
+
+  await crawlMode(browser);
+  await browser.close();
+}
+
+main().catch((e) => {
+  console.error('[SCRAPER] fatal:', e.message);
+  process.exit(1);
+});

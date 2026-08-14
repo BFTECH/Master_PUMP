@@ -4,6 +4,33 @@ import { signalSourceModeService } from '../../engines/fomo/SignalSourceModeServ
 import { fomoAlertService } from '../../engines/fomo/FomoAlertService';
 import { FomoWalletIndex } from '../../engines/fomo/FomoWalletIndex';
 
+// ─── Scraper health + live monitoring helpers ────────────────────────────────
+async function getScraperHealthLine(): Promise<string> {
+  try {
+    const mongoose = require('mongoose');
+    const doc = await mongoose.connection.db.collection('fomo_scraper_health').findOne({ _id: 'scraper' });
+    if (!doc || !doc.lastPassAt) return `🤖 Scraper: ⚠️ sin heartbeat`;
+    const ageMin = Math.round((Date.now() - doc.lastPassAt) / 60000);
+    if (doc.tokenExp && doc.tokenExp * 1000 < Date.now()) return `🤖 Scraper: 🔴 sesión caducada`;
+    if (ageMin > 10) return `🤖 Scraper: 🔴 sin pasada hace ${ageMin}m`;
+    return `🤖 Scraper: 🟢 activo (hace ${ageMin}m · ${doc.handlesCount ?? '?'} handles)`;
+  } catch {
+    return `🤖 Scraper: ⚠️ desconocido`;
+  }
+}
+
+async function getRecentFeedBuys(): Promise<number> {
+  try {
+    const FomoBuyRecord = require('../../models/FomoBuyRecord').default;
+    return await FomoBuyRecord.countDocuments({
+      source: 'fomo_feed_signal',
+      detectedAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) },
+    });
+  } catch {
+    return 0;
+  }
+}
+
 export async function buildDashboardMenu(): Promise<{ text: string; keyboard: any }> {
   const stats = await fomoWatchlistService.getStats();
   const topTraders = await signalSourceModeService.getTopTraders();
@@ -29,13 +56,17 @@ export async function buildDashboardMenu(): Promise<{ text: string; keyboard: an
 export async function renderStatus(ctx: Context, isEdit: boolean = true) {
   const stats = await fomoWatchlistService.getStats();
   const topTraders = await signalSourceModeService.getTopTraders();
+  const scraperLine = await getScraperHealthLine();
+  const recentFeedBuys = await getRecentFeedBuys();
   const { buildDetailedRpcHealthPanel } = require('../pulseBot');
   let text = await buildDetailedRpcHealthPanel();
 
   const fomoStatus = `*FOMO SYSTEM*\n` +
     `👛 Wallets: ${stats.wallets}\n` +
     `👤 Handles: ${stats.handles}\n` +
-    `👑 Top Traders: ${topTraders.length}/20\n\n`;
+    `👑 Top Traders: ${topTraders.length}/20\n` +
+    `🔥 Feed BUYs (24h): ${recentFeedBuys}\n` +
+    `${scraperLine}\n\n`;
 
   text = text.replace('🩺 *SALUD DETALLADA DE RPCs*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *SALUD DETALLADA DE RPCs*`);
 

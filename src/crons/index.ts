@@ -19,6 +19,7 @@ import { dailyWinnersCron } from '../workers/DailyWinnersCron';
 import { bondingCurveTrackerCron } from '../workers/BondingCurveTrackerCron';
 import { smartWalletPerformanceTrackerCron } from '../engines/smartMoney/SmartWalletPerformanceTracker';
 import { dailyGuideCron } from '../workers/DailyGuideCron';
+import { scraperHealthCron } from '../workers/ScraperHealthCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -49,6 +50,9 @@ async function startCrons() {
 
   // Start Daily Signal Guide cron (once per day at 12:00 UTC)
   dailyGuideCron.start();
+
+  // Start FOMO scraper health cron (alerts if the headless scraper goes down or loses session)
+  scraperHealthCron.start();
 
   logger.info('Pulse CRONS initialized. All report & tracking crons active.');
 
