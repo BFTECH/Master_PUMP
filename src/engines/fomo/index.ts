@@ -19,8 +19,10 @@ import { fomoFeedSignalSource } from './FomoFeedSignalSource';
 import { fomoAlertService } from './FomoAlertService';
 import { ConvergenceDetector } from '../smartMoney/ConvergenceDetector';
 import FomoBuyRecord from '../../models/FomoBuyRecord';
+import FomoSignalRoi from '../../models/FomoSignalRoi';
 import { FomoBuyEvent } from './types';
 import { SolanaTradeAttributionEngine } from './SolanaTradeAttributionEngine';
+import { fetchTokenInfo } from './FomoMarketCap';
 
 const solanaAttributionEngine = new SolanaTradeAttributionEngine();
 
@@ -53,8 +55,41 @@ async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
   } catch (err: any) {
     // Duplicate signature (code 11000) is expected and harmless
     // — polling can see the same tx in consecutive cycles
-    if (err.code === 11000) return;
-    throw err;
+    if (err.code !== 11000) throw err;
+  }
+
+  // Fire-and-forget: snapshot the token's initial market cap so the daily
+  // "ganadores del día" report can compute ROI since the signal (HTTP, no RPC).
+  snapshotInitialRoi(event.tokenMint).catch(() => {});
+}
+
+/**
+ * Captures the token's market cap the FIRST time it is signaled, keyed by mint
+ * in FomoSignalRoi. Later the FomoRoiTrackerCron re-checks the current MC and
+ * computes ROI since signal.
+ */
+async function snapshotInitialRoi(mint: string): Promise<void> {
+  try {
+    const existing = await FomoSignalRoi.findOne({ mint }).lean();
+    if (existing && existing.initialMarketCap > 0) return; // already captured
+
+    const info = await fetchTokenInfo(mint);
+    if (info.marketCap > 0) {
+      await FomoSignalRoi.updateOne(
+        { mint },
+        {
+          $set: { symbol: info.symbol, updatedAt: new Date() },
+          $setOnInsert: {
+            initialMarketCap: info.marketCap,
+            latestMarketCap: info.marketCap,
+            firstSeenAt: new Date(),
+          },
+        },
+        { upsert: true }
+      );
+    }
+  } catch (e: any) {
+    logger.debug(`[FOMO_ROI] snapshot failed for ${mint}: ${e.message}`);
   }
 }
 

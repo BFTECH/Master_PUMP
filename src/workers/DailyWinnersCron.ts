@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { Telegram } from 'telegraf';
 import FomoBuyRecord from '../models/FomoBuyRecord';
+import FomoSignalRoi from '../models/FomoSignalRoi';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
@@ -48,10 +49,7 @@ export class DailyWinnersCron {
 
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    // The signals actually given to Telegram are the FOMO feed BUY signals
-    // (source='fomo_feed_signal'). Base the daily report on THOSE — not the
-    // legacy safe_early alert pipeline — so the "ganadores del día" are
-    // coherent with the signals the bot emits.
+    // The signals actually given to Telegram are the FOMO feed BUY signals.
     const buys = await FomoBuyRecord.find({
       source: 'fomo_feed_signal',
       detectedAt: { $gte: oneDayAgo },
@@ -78,11 +76,40 @@ export class DailyWinnersCron {
       }
     }
 
-    const tokens = Array.from(byToken.values());
-    tokens.sort((a, b) => b.inflow - a.inflow);
+    // Join token-level ROI tracking (FomoSignalRoi) so the report reflects the
+    // actual outcome of each signal, coherent with the bot's signals.
+    const mints = Array.from(byToken.keys());
+    const roiDocs = await FomoSignalRoi.find({ mint: { $in: mints } }).lean();
+    const roiMap = new Map((roiDocs as any[]).map((r) => [r.mint, r]));
+
+    const tokens = Array.from(byToken.values()).map((t) => {
+      const roi = roiMap.get(t.mint);
+      return {
+        mint: t.mint,
+        inflow: t.inflow,
+        buyers: t.buyers.size,
+        symbol: roi?.symbol || undefined,
+        maxRoi: typeof roi?.maxRoi === 'number' ? roi.maxRoi : null,
+        latestRoi: typeof roi?.latestRoi === 'number' ? roi.latestRoi : null,
+      };
+    });
+
+    // Sort: tokens with ROI first (by max ROI desc), then the rest by inflow.
+    tokens.sort((a, b) => {
+      const aHas = a.maxRoi !== null;
+      const bHas = b.maxRoi !== null;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      if (aHas && bHas) return (b.maxRoi as number) - (a.maxRoi as number);
+      return b.inflow - a.inflow;
+    });
+
+    const winners = tokens.filter((t) => (t.maxRoi ?? 0) > 0);
+    const withRoi = tokens.filter((t) => t.maxRoi !== null);
+    const unknown = tokens.filter((t) => t.maxRoi === null);
 
     const shortMint = (m: string) => (m.length > 12 ? `${m.slice(0, 6)}…${m.slice(-4)}` : m);
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const roiStr = (v: number | null) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(0)}%`);
 
     const dateStr = new Date().toLocaleDateString('es-ES', {
       day: '2-digit', month: 'short', year: 'numeric'
@@ -93,12 +120,31 @@ export class DailyWinnersCron {
     if (tokens.length === 0) {
       msg += `Sin señales FOMO en las últimas 24h.\n`;
     } else {
-      msg += `🔥 <b>Top señales FOMO (por inflow):</b>\n`;
-      tokens.slice(0, 10).forEach((t, i) => {
-        msg += `${i + 1}. <code>${shortMint(t.mint)}</code> — ${t.inflow.toFixed(1)} SOL · ${t.buyers.size} comprador(es)\n`;
-      });
+      if (winners.length > 0) {
+        msg += `📈 <b>Ganadores (ROI máx):</b>\n`;
+        winners.slice(0, 10).forEach((t, i) => {
+          const name = t.symbol ? `$${esc(t.symbol)}` : `<code>${shortMint(t.mint)}</code>`;
+          msg += `${i + 1}. ${name} — ${roiStr(t.maxRoi)} máx · ${roiStr(t.latestRoi)} actual · ${t.buyers} 👥\n`;
+        });
+      }
 
-      const topHandles = Array.from(handleFlow.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
+      const losers = withRoi.filter((t) => (t.maxRoi ?? 0) <= 0);
+      if (losers.length > 0) {
+        msg += `\n📉 <b>Perdedores:</b>\n`;
+        losers.slice(0, 5).forEach((t, i) => {
+          const name = t.symbol ? `$${esc(t.symbol)}` : `<code>${shortMint(t.mint)}</code>`;
+          msg += `${i + 1}. ${name} — ${roiStr(t.maxRoi)} máx · ${t.buyers} 👥\n`;
+        });
+      }
+
+      if (unknown.length > 0) {
+        msg += `\n❓ <b>Sin ROI (por inflow):</b>\n`;
+        unknown.slice(0, 5).forEach((t, i) => {
+          msg += `${i + 1}. <code>${shortMint(t.mint)}</code> — ${t.inflow.toFixed(1)} SOL · ${t.buyers} 👥\n`;
+        });
+      }
+
+      const topHandles = Array.from(handleFlow.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
       if (topHandles.length > 0) {
         msg += `\n👑 <b>Top compradores (por SOL):</b>\n`;
         for (const [h, sol] of topHandles) {
@@ -110,6 +156,7 @@ export class DailyWinnersCron {
     msg += `\n📊 <b>STATS DEL DÍA:</b>\n`;
     msg += `• Señales: ${buys.length}\n`;
     msg += `• Tokens: ${tokens.length}\n`;
+    msg += `• Ganadores: ${winners.length} (${withRoi.length > 0 ? Math.round((winners.length / withRoi.length) * 100) : 0}% win rate)\n`;
     msg += `• Compradores únicos: ${handleFlow.size}\n`;
     msg += `• Inflow total: ${totalInflow.toFixed(1)} SOL\n`;
     msg += `\n🤖 <i>Master PUMP Bot</i>`;
