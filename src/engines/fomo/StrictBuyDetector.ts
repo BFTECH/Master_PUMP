@@ -37,7 +37,7 @@ export interface BuyDetectionResult {
 
 // ─── Known swap/AMM programs ────────────────────────────────────────────────
 
-const SWAP_PROGRAMS = new Set([
+export const SWAP_PROGRAMS = new Set([
   '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P',  // PumpFun
   'JUP6LkbZbjS1jKKwapdH5gNgVG6nUvVfNLnEmyEs8sn',  // Jupiter v6
   'JUP2jzNBg6eFquBPNTV7Th1RAAgBhudYJc7sTixx1oh',  // Jupiter (old)
@@ -52,7 +52,7 @@ const SWAP_PROGRAMS = new Set([
 ]);
 
 // Token programs (transfers, mints — not swaps)
-const TOKEN_PROGRAMS = new Set([
+export const TOKEN_PROGRAMS = new Set([
   'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',   // SPL Token
   'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',  // Token-2022
   'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL', // Associated Token

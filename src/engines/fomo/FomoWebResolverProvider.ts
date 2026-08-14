@@ -55,13 +55,16 @@ export class FomoWebResolverProviderService implements FomoIdentityResolverProvi
         };
       }
 
-      // 2. Check direct evidence in FomoTraderRanking
+      // 2. Check direct evidence in FomoTraderRanking.
+      //    The field is `solanaWallet` (NOT `wallet`) and must be explicitly `verified`.
       const ranking = await FomoTraderRanking.findOne({
         handle,
-      }).lean();
+        verified: true,
+        solanaWallet: { $exists: true, $ne: null },
+      }).sort({ observedAt: -1 }).lean();
 
-      if (ranking && (ranking as any).wallet && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test((ranking as any).wallet)) {
-        const wallet = (ranking as any).wallet;
+      if (ranking && ranking.solanaWallet && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(ranking.solanaWallet)) {
+        const wallet = ranking.solanaWallet;
         logger.info(`[FOMO_WEB_PROVIDER] Verified match from ranking for @${handle} → ${wallet}`);
         return {
           handle,

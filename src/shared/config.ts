@@ -73,6 +73,22 @@ export const config = {
   // FOMO wallet monitor: ms between wallet polls (getSignaturesForAddress round-robin).
   // Lowering this reduces RPC load on rate-limited endpoints (Alchemy/Helius).
   fomoPollIntervalMs: parseInt(process.env.FOMO_POLL_INTERVAL_MS || '500', 10),
+
+  // FOMO Identity Attribution V2 — the on-chain engine is EVIDENCE, never authority.
+  // FomoIdentity = AUTHORITY, IdentityCorrelation = EVIDENCE.
+  attributionV2Enabled: process.env.ATTRIBUTION_V2 !== 'false', // Default true
+  fomoAttribution: {
+    poolCandidates: parseInt(process.env.ATTRIBUTION_POOL_CANDIDATES || '4', 10), // K candidate pools
+    timeWindowMs: parseInt(process.env.ATTRIBUTION_TIME_WINDOW_MS || '90000', 10), // 90s
+    amountTolerance: parseFloat(process.env.ATTRIBUTION_AMOUNT_TOLERANCE || '0.05'), // 5% per leg
+    minMatchScore: parseFloat(process.env.ATTRIBUTION_MIN_MATCH_SCORE || '0.60'),
+    matchMargin: parseFloat(process.env.ATTRIBUTION_MATCH_MARGIN || '0.05'), // ambiguity margin
+    minCandidateScore: parseFloat(process.env.ATTRIBUTION_MIN_CANDIDATE_SCORE || '0.50'),
+    candidateMargin: parseFloat(process.env.ATTRIBUTION_CANDIDATE_MARGIN || '0.05'),
+    minEvents: parseInt(process.env.ATTRIBUTION_MIN_EVENTS || '3', 10), // distinct signatures
+    minTokens: parseInt(process.env.ATTRIBUTION_MIN_TOKENS || '2', 10), // distinct tokens
+    highConfidenceThreshold: parseFloat(process.env.ATTRIBUTION_HIGH_CONFIDENCE || '0.80'),
+  },
   // PumpDev Socket.IO v4 WebSocket — free, no API key required
   pumpDevWsUrl: process.env.PUMPDEV_WS_URL || 'wss://frontend-api.pump.fun/socket.io/?EIO=4&transport=websocket',
 

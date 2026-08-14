@@ -81,9 +81,11 @@ async function renderTokens(ctx: Context) {
 
 async function renderTopTraders(ctx: Context, page: number = 1) {
   const topTraders = await signalSourceModeService.getTopTraders();
-  const IdentityCorrelation = require('../../models/IdentityCorrelation').default;
-  const verifiedCorrelations = await IdentityCorrelation.find({ status: 'VERIFIED' }).lean();
-  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedCorrelations.map((c: any) => c.fomoHandle.toLowerCase()))).sort();
+  // G0: Top Traders must consume the AUTHORITY source (FomoIdentity verified + active),
+  // never the on-chain evidence collection (IdentityCorrelation).
+  const FomoIdentity = require('../../models/FomoIdentity').default;
+  const verifiedIdentities = await FomoIdentity.find({ verified: true, isActive: true }).lean();
+  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedIdentities.map((c: any) => c.handle.toLowerCase()))).sort();
 
   const ITEMS_PER_PAGE = 10;
   const totalPages = Math.max(1, Math.ceil(uniqueHandles.length / ITEMS_PER_PAGE));
@@ -137,9 +139,10 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
 
 async function renderSearchResults(ctx: Context, query: string, isEdit: boolean = false) {
   const topTraders = await signalSourceModeService.getTopTraders();
-  const IdentityCorrelation = require('../../models/IdentityCorrelation').default;
-  const verifiedCorrelations = await IdentityCorrelation.find({ status: 'VERIFIED' }).lean();
-  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedCorrelations.map((c: any) => c.fomoHandle.toLowerCase()))).sort();
+  // G0: search must also list the AUTHORITY source (FomoIdentity verified + active).
+  const FomoIdentity = require('../../models/FomoIdentity').default;
+  const verifiedIdentities = await FomoIdentity.find({ verified: true, isActive: true }).lean();
+  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedIdentities.map((c: any) => c.handle.toLowerCase()))).sort();
 
   const results = uniqueHandles.filter(h => h.includes(query)).slice(0, 10);
 

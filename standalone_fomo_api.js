@@ -117,6 +117,21 @@ async function main() {
           const payload = JSON.parse(body);
           const { fomoHandle, data } = payload;
           const FomoTradeEvent = require('./dist/models/FomoTradeEvent').default;
+
+          // G0.1: Reject events without a real identity handle. Never persist
+          // 'unknown' / '@unknown' / null / empty / malformed handles.
+          const isValidHandle = (h) =>
+            typeof h === 'string' &&
+            h.trim().length > 0 &&
+            !/^@?unknown$/i.test(h.trim()) &&
+            /^@?[a-zA-Z0-9_.-]{1,32}$/.test(h.trim());
+
+          if (!isValidHandle(fomoHandle)) {
+            console.warn(`[STANDALONE] /trade-event rejected: invalid fomoHandle=${JSON.stringify(fomoHandle)}`);
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid fomoHandle' }));
+            return;
+          }
           
           if (data && data.responseObject && Array.isArray(data.responseObject.swaps)) {
               for (const swap of data.responseObject.swaps) {

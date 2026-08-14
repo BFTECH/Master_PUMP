@@ -18,7 +18,13 @@ export interface IFomoTradeEvent extends Document {
   
   // Correlation tracking
   processed: boolean;
-  correlationStatus: 'PENDING' | 'IGNORED' | 'UNMATCHED' | 'RESOLVED' | 'NO_CANDIDATES' | 'CANDIDATE_FOUND' | 'CONFLICT';
+  correlationStatus: 'PENDING' | 'IGNORED' | 'UNMATCHED' | 'TRADE_MATCHED' | 'RESOLVED' | 'NO_CANDIDATES' | 'CANDIDATE_FOUND' | 'CONFLICT';
+
+  // ── V2 attribution evidence (populated by the composite matcher) ──────────
+  matchedSignature?: string;   // Solana tx signature selected by the composite matcher
+  matchedPool?: string;        // GeckoTerminal pool selected
+  matchScore?: number;         // composite match score 0..1
+  direction?: 'BUY' | 'SELL' | 'UNKNOWN'; // resolved swap direction
 }
 
 const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
@@ -39,9 +45,14 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
   processed: { type: Boolean, default: false },
   correlationStatus: { 
     type: String, 
-    enum: ['PENDING', 'IGNORED', 'UNMATCHED', 'RESOLVED', 'NO_CANDIDATES', 'CANDIDATE_FOUND', 'CONFLICT'], 
+    enum: ['PENDING', 'IGNORED', 'UNMATCHED', 'TRADE_MATCHED', 'RESOLVED', 'NO_CANDIDATES', 'CANDIDATE_FOUND', 'CONFLICT'], 
     default: 'PENDING' 
-  }
+  },
+
+  matchedSignature: { type: String },
+  matchedPool: { type: String },
+  matchScore: { type: Number },
+  direction: { type: String, enum: ['BUY', 'SELL', 'UNKNOWN'] }
 });
 
 // Indexes for fast lookup

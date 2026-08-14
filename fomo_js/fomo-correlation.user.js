@@ -40,14 +40,15 @@
 
             const data = JSON.parse(text);
             if (data && data.success && data.responseObject && data.responseObject.swaps) {
-                // Extract fomoHandle from URL if possible, otherwise use window location
-                let fomoHandle = 'unknown';
-                
-                // Usually we are on /profile/{handle}
+                // Resolve the handle STRICTLY from the profile URL. If we are not
+                // on a /profile/{handle} page we have NO identity for these swaps,
+                // so we discard them — never send a placeholder like 'unknown'.
                 const match = window.location.pathname.match(/\/profile\/([^\/]+)/);
-                if (match) {
-                    fomoHandle = match[1];
+                if (!match || !match[1]) {
+                    console.log('[FOMO_CORRELATION] Skipping swaps: no /profile/{handle} context.');
+                    return;
                 }
+                const fomoHandle = match[1];
 
                 console.log(`[FOMO_CORRELATION] Captured ${data.responseObject.swaps.length} swaps for ${fomoHandle}`);
                 sendToLocal(fomoHandle, data);
