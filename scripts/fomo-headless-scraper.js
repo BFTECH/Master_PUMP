@@ -169,10 +169,13 @@ async function fetchSwaps(page, token, handle) {
     const ud = await u.json();
     const id = ud?.responseObject?.id;
     if (!id) return { error: 'no userId for ' + handle };
+    // FOMO's authoritative wallet for this handle (the user's connected/identity
+    // wallet). Resolved even when the handle has no recent swaps.
+    const address = ud?.responseObject?.address || null;
     const s = await fetch(`${api}/v2/users/${id}/swaps`, { headers: H });
     if (s.status !== 200) return { error: 'swaps status ' + s.status };
     const sd = await s.json();
-    return { id, data: sd };
+    return { id, address, data: sd };
   }, { api: FOMO_API, token, handle });
 }
 
@@ -208,6 +211,34 @@ async function forwardSwaps(handle, data) {
     console.error(`[SCRAPER] forward failed for @${handle}: ${e.message}`);
   }
   return toSend.length;
+}
+
+// ─── Resolve handle → address into FomoIdentity (authority source) ────────────
+// The address comes from FOMO's own authenticated API
+// (prod-api.fomo.family/v2/users/userHandle/{handle} → responseObject.address),
+// the same field the browser extension reads. Sent once per address change.
+const seenAddresses = new Map();
+async function forwardIdentity(handle, address) {
+  if (!address) return;
+  if (seenAddresses.get(handle) === address) return;
+  try {
+    await axios.post(`${LOCAL_API}/api/fomo/identity-resolve`,
+      {
+        handle,
+        address,
+        source: 'SCRAPER_DIRECT_API',
+        evidence: {
+          endpoint: 'prod-api.fomo.family/v2/users/userHandle/{handle}',
+          field: 'responseObject.address',
+          observedAt: new Date().toISOString(),
+        },
+      },
+      { timeout: 8000 });
+    seenAddresses.set(handle, address); // mark only on success → failures retry next pass
+    console.log(`[SCRAPER] ✅ resolved @${handle} → ${address.slice(0, 8)}…`);
+  } catch (e) {
+    console.error(`[SCRAPER] resolve failed for @${handle}: ${e.message}`);
+  }
 }
 
 // ─── Crawl mode (direct API) ────────────────────────────────────────────────
@@ -303,10 +334,13 @@ async function crawlMode(browser) {
         console.error(`[SCRAPER] @${handle} fetch error: ${e.message}`);
         res = null;
       }
-      if (res && res.data) {
-        const n = await forwardSwaps(handle, res.data);
-        found += n;
-        totalForwarded += n;
+      if (res) {
+        if (res.address) await forwardIdentity(handle, res.address);
+        if (res.data) {
+          const n = await forwardSwaps(handle, res.data);
+          found += n;
+          totalForwarded += n;
+        }
       }
       await sleep(HANDLE_DELAY_MS);
     }

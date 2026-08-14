@@ -197,6 +197,92 @@ async function main() {
       return;
     }
 
+    // POST /api/fomo/identity-resolve — scraper resolves handle → address.
+    // The address comes from FOMO's own authenticated API
+    // (prod-api.fomo.family/v2/users/userHandle/{handle} → responseObject.address),
+    // the same field the browser extension reads. Unlike the BrowserExtension
+    // path above, this does NOT require the legacy FomoWatchlist state — the
+    // scraper is an authenticated client reading FOMO's authoritative data, so
+    // every crawled handle can be resolved directly.
+    if (req.method === 'POST' && url.startsWith('/api/fomo/identity-resolve')) {
+      let body = '';
+      req.on('data', chunk => body += chunk.toString());
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body);
+          const handle = String(payload.handle || '').trim().toLowerCase().replace(/^@+/, '');
+          const address = String(payload.address || '').trim();
+
+          if (!/^[a-zA-Z0-9_.-]{1,32}$/.test(handle)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, reason: 'INVALID_HANDLE_FORMAT' }));
+            return;
+          }
+          if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, reason: 'INVALID_WALLET_FORMAT' }));
+            return;
+          }
+
+          const FomoIdentity = require('./dist/models/FomoIdentity').default;
+
+          // 1. Deactivate any OTHER active wallet for this handle. Must run
+          //    BEFORE the upsert below — the partial unique index on
+          //    { handle } where isActive=true would otherwise reject it.
+          const prevActive = await FomoIdentity.findOneAndUpdate(
+            { handle, isActive: true, wallet: { $ne: address } },
+            { $set: { isActive: false, deactivatedAt: new Date(), lastUpdated: new Date() } },
+            { new: true }
+          );
+
+          // 2. Upsert the active identity. NOTE: we do NOT use setActiveWallet
+          //    here — it mixes $setOnInsert.previousWallets with $addToSet on the
+          //    same path, which MongoDB rejects on wallet rotation.
+          const identity = await FomoIdentity.findOneAndUpdate(
+            { handle, wallet: address },
+            {
+              $set: {
+                isActive: true,
+                verified: true,
+                verificationSource: 'fomoscan_extension', // same field the extension reads
+                source: 'fomoscan',
+                asOf: payload.evidence?.observedAt ? new Date(payload.evidence.observedAt) : new Date(),
+                lastVerifiedAt: new Date(),
+                lastUpdated: new Date(),
+              },
+              $setOnInsert: {
+                handle,
+                wallet: address,
+                firstSeenAt: new Date(),
+                discoveredAt: new Date(),
+                tiers: ['VERIFIED'],
+                previousWallets: [],
+                previousHandles: [],
+              },
+            },
+            { upsert: true, new: true }
+          );
+
+          // 3. Record the wallet rotation on the new identity's history.
+          if (prevActive && prevActive.wallet) {
+            await FomoIdentity.updateOne(
+              { _id: identity._id },
+              { $addToSet: { previousWallets: prevActive.wallet } }
+            );
+          }
+
+          console.log(`[STANDALONE] ✅ identity-resolve @${handle} → ${address.substring(0, 12)}...`);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, handle, wallet: address }));
+        } catch (e) {
+          console.error('[STANDALONE] /identity-resolve error:', e.message);
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+        }
+      });
+      return;
+    }
+
     // POST /api/fomo/trade-event — receives swaps payload
     if (req.method === 'POST' && url.startsWith('/api/fomo/trade-event')) {
       let body = '';
