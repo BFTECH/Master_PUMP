@@ -13,6 +13,7 @@ dotenv.config();
 
 import { connectDB } from '../../utils/db';
 import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
 import { fomoFeedSignalSource } from './FomoFeedSignalSource';
 import { fomoAlertService } from './FomoAlertService';
@@ -86,10 +87,12 @@ async function main() {
   ConvergenceDetector.initialize();
   logger.info('[FOMO] ConvergenceDetector initialized for pipeline feed');
 
-  // Wire monitor → convergence + event ledger
-  fomoWalletMonitor.on('buy', (event) => {
-    routeBuyEvent(event);
-  });
+  // Wire monitor → convergence + event ledger (evidence path; disabled by default in prod).
+  if (config.fomoWalletMonitorEnabled) {
+    fomoWalletMonitor.on('buy', (event) => {
+      routeBuyEvent(event);
+    });
+  }
 
   // Wire feed signal source → convergence + event ledger (SAME pipeline).
   // This is the authoritative realtime path: the swap feed is keyed by handle
@@ -98,8 +101,12 @@ async function main() {
     routeBuyEvent(event);
   });
 
-  // Start the monitor (on-chain evidence) and the feed signal source (realtime signal).
-  await fomoWalletMonitor.start();
+  // Start the on-chain monitor (evidence) and the feed signal source (realtime signal).
+  if (config.fomoWalletMonitorEnabled) {
+    await fomoWalletMonitor.start();
+  } else {
+    logger.info('[FOMO] FomoWalletMonitor DISABLED (FOMO_WALLET_MONITOR=false). Signals come from the swap feed only.');
+  }
   await fomoFeedSignalSource.start();
 
   // Start the identity correlation engine
@@ -114,7 +121,7 @@ async function main() {
 const shutdown = (signal: string) => {
   logger.info(`[FOMO] ${signal} received. Shutting down...`);
   solanaAttributionEngine.stop();
-  fomoWalletMonitor.stop();
+  if (config.fomoWalletMonitorEnabled) fomoWalletMonitor.stop();
   fomoFeedSignalSource.stop();
   process.exit(0);
 };
