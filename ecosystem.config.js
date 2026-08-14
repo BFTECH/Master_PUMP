@@ -154,6 +154,10 @@ module.exports = {
         FOMO_POLL_INTERVAL_MS: process.env.FOMO_POLL_INTERVAL_MS || '500',
         FOMO_WALLET_MONITOR: 'false',
         FEED_SIGNAL: 'true',
+        // On-chain attribution engine (GeckoTerminal + getParsedTransaction) is
+        // no longer needed — handles are resolved directly from the FOMO API by
+        // the scraper. Disabled to stop its RPC consumption.
+        ATTRIBUTION_V2: 'false',
       },
     },
     {
