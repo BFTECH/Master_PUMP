@@ -43,3 +43,13 @@ scratch/
 check_*.js
 query_db.js
 find_*.js
+
+# Sesión de fomo.family (credenciales sensibles — NUNCA commitear)
+fomo_scraper_cookies.json
+fomo_scraper_localstorage.json
+.fomo-scraper-profile/
+fomo_forensic_raw.json
+Cookies
+Cookies-journal
+Cookies-wal
+Cookies-shm

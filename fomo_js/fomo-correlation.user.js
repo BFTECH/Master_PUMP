@@ -58,12 +58,51 @@
         }
     }
 
+    // Captures relay-swap EXECUTION authorizations (/swaps/v2/authorize and
+    // /swaps/usdc). These carry `relaySwapId`, which is the only link between a
+    // FOMO swap and the relay → on-chain executor (the swap FEED hides the tx
+    // signature). Forwarded to the local API for forensic storage.
+    function captureAuthorize(url, body) {
+        try {
+            if (!url || (!url.includes('/swaps/v2/authorize') && !url.includes('/swaps/usdc'))) return;
+            let parsed = body;
+            if (typeof body === 'string') { try { parsed = JSON.parse(body); } catch (e) { parsed = null; } }
+            if (!parsed || typeof parsed !== 'object') return;
+
+            const match = window.location.pathname.match(/\/profile\/([^\/]+)/);
+            const handle = match ? match[1] : null;
+            const payload = {
+                type: 'authorize',
+                endpoint: url.includes('/usdc') ? '/swaps/usdc' : '/swaps/v2/authorize',
+                handle,
+                relaySwapId: parsed.relaySwapId || parsed.relayId || null,
+                signatureChainId: parsed.signatureChainId || null,
+                provider: parsed.provider || null,
+                capturedAt: new Date().toISOString(),
+            };
+            if (!payload.relaySwapId) return;
+
+            GM_xmlhttpRequest({
+                method: 'POST',
+                url: 'http://localhost:3005/api/fomo/authorize-event',
+                headers: { 'Content-Type': 'application/json' },
+                data: JSON.stringify(payload),
+                onload: function() {},
+                onerror: function() {}
+            });
+            console.log('[FOMO_CORRELATION] authorize captured: relaySwapId=' + payload.relaySwapId);
+        } catch (e) {}
+    }
+
     // --- INTERCEPT FETCH ---
     const originalFetch = window.fetch;
     window.fetch = async function(...args) {
         const url = typeof args[0] === 'string' ? args[0] : args[0]?.url;
         
         try {
+            // Capture relay authorization request bodies (POST /swaps/v2/authorize).
+            captureAuthorize(url, args[1]?.body);
+
             const response = await originalFetch.apply(this, args);
             const clone = response.clone();
             
@@ -85,6 +124,7 @@
         return originalXhrOpen.apply(this, arguments);
     };
     window.XMLHttpRequest.prototype.send = function(data) {
+        captureAuthorize(this._url, data);
         this.addEventListener('load', function() {
             processResponse(this._url, this.responseText);
         });

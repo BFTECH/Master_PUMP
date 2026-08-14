@@ -10,6 +10,95 @@
 require('dotenv').config({ path: '/var/www/master_pump/.env' });
 const mongoose = require('mongoose');
 const http = require('http');
+const axios = require('axios');
+
+// ─── GeckoTerminal snapshot capture (V2 backtest) ────────────────────────────
+// Captures the recent /pools + /trades for a token AT INGESTION TIME, before
+// they scroll off page 1, so the attribution backtest can be re-run offline.
+// Rate-limited (2.5s per request) and deduplicated per token (60s cache).
+const GT_BASE = 'https://api.geckoterminal.com/api/v2/networks/solana';
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+let gtQueue = Promise.resolve();
+const tokenSnapCache = new Map(); // token → { at, snapshot }
+
+function gtDelay() {
+  gtQueue = gtQueue.then(() => new Promise((r) => setTimeout(r, 2500)));
+  return gtQueue;
+}
+
+function tradedToken(swap) {
+  const a = swap.inTokenAddress;
+  const b = swap.outTokenAddress;
+  if (a === SOL_MINT || a === USDC_MINT) return (b === SOL_MINT || b === USDC_MINT) ? null : b;
+  if (b === SOL_MINT || b === USDC_MINT) return a;
+  return a; // token<->token: use the input leg as the traded token
+}
+
+async function captureTokenSnapshot(token) {
+  const cached = tokenSnapCache.get(token);
+  if (cached && Date.now() - cached.at < 60000) return cached.snapshot;
+
+  await gtDelay();
+  let pools = [];
+  try {
+    const p = await axios.get(`${GT_BASE}/tokens/${token}/pools?page=1`, { timeout: 10000 });
+    pools = (p.data?.data || [])
+      .slice(0, 4)
+      .map((x) => x.attributes?.address || (x.id || '').replace('solana_', ''))
+      .filter(Boolean);
+  } catch (e) { pools = []; }
+
+  const trades = [];
+  for (const pool of pools.slice(0, 2)) {
+    await gtDelay();
+    try {
+      const t = await axios.get(`${GT_BASE}/pools/${pool}/trades?page=1`, { timeout: 10000 });
+      for (const x of (t.data?.data || [])) {
+        if (!x.attributes?.tx_hash) continue;
+        trades.push({
+          txHash: x.attributes.tx_hash,
+          pool,
+          fromToken: x.attributes.from_token_address,
+          toToken: x.attributes.to_token_address,
+          fromAmount: Number(x.attributes.from_token_amount) || 0,
+          toAmount: Number(x.attributes.to_token_amount) || 0,
+          blockTimestamp: new Date(x.attributes.block_timestamp).getTime(),
+        });
+      }
+    } catch (e) { /* keep going */ }
+  }
+
+  const snapshot = { pools, trades, capturedAt: new Date() };
+  tokenSnapCache.set(token, { at: Date.now(), snapshot });
+  return snapshot;
+}
+
+async function captureSnapshotsForSwaps(FomoTradeEvent, swaps) {
+  const byToken = new Map(); // token → [fomoId]
+  for (const s of swaps) {
+    const t = tradedToken(s);
+    if (!t) continue;
+    if (!byToken.has(t)) byToken.set(t, []);
+    byToken.get(t).push(s.id);
+  }
+
+  for (const [token, ids] of byToken) {
+    try {
+      const snapshot = await captureTokenSnapshot(token);
+      if (snapshot.trades.length > 0 || snapshot.pools.length > 0) {
+        await FomoTradeEvent.updateMany(
+          { fomoId: { $in: ids } },
+          { $set: { gtSnapshot: snapshot } }
+        );
+        console.log(`[STANDALONE] 📸 GT snapshot for ${token.slice(0, 8)}: ${snapshot.pools.length} pools / ${snapshot.trades.length} trades (${ids.length} events)`);
+      }
+    } catch (e) {
+      console.error(`[STANDALONE] snapshot capture error for ${token}:`, e.message);
+    }
+  }
+}
 
 async function main() {
   await mongoose.connect(process.env.MONGO_URI);
@@ -133,8 +222,12 @@ async function main() {
             return;
           }
           
-          if (data && data.responseObject && Array.isArray(data.responseObject.swaps)) {
-              for (const swap of data.responseObject.swaps) {
+          const swaps = (data && data.responseObject && Array.isArray(data.responseObject.swaps))
+            ? data.responseObject.swaps
+            : [];
+
+          if (swaps.length > 0) {
+              for (const swap of swaps) {
                   try {
                       await FomoTradeEvent.findOneAndUpdate(
                           { fomoId: swap.id },
@@ -150,6 +243,7 @@ async function main() {
                               outHumanAmount: swap.outHumanAmount,
                               provider: swap.provider,
                               createdAt: new Date(swap.createdAt),
+                              rawSwap: swap,
                           },
                           { upsert: true, new: true }
                       );
@@ -157,12 +251,46 @@ async function main() {
                       console.error(`Error saving trade event ${swap.id}:`, err);
                   }
               }
-              console.log(`[STANDALONE] 🎯 Ingested ${data.responseObject.swaps.length} trade events for @${fomoHandle}`);
+              console.log(`[STANDALONE] 🎯 Ingested ${swaps.length} trade events for @${fomoHandle}`);
           }
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ status: 'ok' }));
+
+          // Fire-and-forget: capture GeckoTerminal snapshots for the backtest.
+          // Runs in the background (rate-limited) so it never delays the response.
+          if (swaps.length > 0) {
+              captureSnapshotsForSwaps(FomoTradeEvent, swaps)
+                .catch((e) => console.error('[STANDALONE] snapshot capture failed:', e.message));
+          }
         } catch (e) {
           console.error('[STANDALONE] /trade-event parse error:', e.message);
+          res.writeHead(400);
+          res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+        }
+      });
+      return;
+    }
+
+    // POST /api/fomo/authorize-event — captures relay swap authorization
+    // (/swaps/v2/authorize with relaySwapId + signatureChainId). Fires only when
+    // a user EXECUTES a swap via the FOMO UI. Stored for forensic recovery of
+    // the relay→on-chain executor link (the feed hides the tx signature).
+    if (req.method === 'POST' && url.startsWith('/api/fomo/authorize-event')) {
+      let body = '';
+      req.on('data', chunk => body += chunk.toString());
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body);
+          const doc = {
+            ...payload,
+            capturedAt: new Date(),
+          };
+          await mongoose.connection.db.collection('fomo_authorize_events').insertOne(doc);
+          console.log(`[STANDALONE] 🔐 authorize-event captured: relaySwapId=${(payload.relaySwapId || '').slice(0, 24)} handle=@${payload.handle}`);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'ok' }));
+        } catch (e) {
+          console.error('[STANDALONE] /authorize-event parse error:', e.message);
           res.writeHead(400);
           res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
         }

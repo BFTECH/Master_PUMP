@@ -25,6 +25,35 @@ export interface IFomoTradeEvent extends Document {
   matchedPool?: string;        // GeckoTerminal pool selected
   matchScore?: number;         // composite match score 0..1
   direction?: 'BUY' | 'SELL' | 'UNKNOWN'; // resolved swap direction
+
+  // ── Feed-based realtime signal (handle → trade, NO wallet required) ───────
+  // Set by FomoFeedSignalSource once it emits this event as a BUY/SELL signal
+  // into the convergence pipeline. Independent of the on-chain attribution
+  // status above (the feed is the authoritative realtime activity source).
+  feedSignaledAt?: Date;
+
+  // ── Full raw swap payload (forensic) ──────────────────────────────────────
+  // The complete /v2/users/{id}/swaps responseObject.swaps[i] object as
+  // received from fomo.family, preserved verbatim for offline forensic work
+  // (the live feed only retains recent swaps).
+  rawSwap?: Record<string, any>;
+
+  // ── GeckoTerminal snapshot captured at INGESTION time ───────────────────
+  // Preserves the recent /pools + /trades data before it scrolls off page 1,
+  // so the attribution backtest can be re-run offline (no rate limits).
+  gtSnapshot?: {
+    pools: string[];
+    trades: Array<{
+      txHash: string;
+      pool: string;
+      fromToken: string;
+      toToken: string;
+      fromAmount: number;
+      toAmount: number;
+      blockTimestamp: number;
+    }>;
+    capturedAt: Date;
+  };
 }
 
 const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
@@ -52,7 +81,24 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
   matchedSignature: { type: String },
   matchedPool: { type: String },
   matchScore: { type: Number },
-  direction: { type: String, enum: ['BUY', 'SELL', 'UNKNOWN'] }
+  direction: { type: String, enum: ['BUY', 'SELL', 'UNKNOWN'] },
+
+  feedSignaledAt: { type: Date },
+  rawSwap: { type: Schema.Types.Mixed },
+
+  gtSnapshot: {
+    pools: [{ type: String }],
+    trades: [{
+      txHash: { type: String },
+      pool: { type: String },
+      fromToken: { type: String },
+      toToken: { type: String },
+      fromAmount: { type: Number },
+      toAmount: { type: Number },
+      blockTimestamp: { type: Number },
+    }],
+    capturedAt: { type: Date },
+  }
 });
 
 // Indexes for fast lookup

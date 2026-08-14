@@ -14,6 +14,7 @@ dotenv.config();
 import { connectDB } from '../../utils/db';
 import { logger } from '../../shared/logger';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
+import { fomoFeedSignalSource } from './FomoFeedSignalSource';
 import { fomoAlertService } from './FomoAlertService';
 import { ConvergenceDetector } from '../smartMoney/ConvergenceDetector';
 import FomoBuyRecord from '../../models/FomoBuyRecord';
@@ -46,7 +47,7 @@ async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
       liquidity: event.liquidity || undefined,
       detectedAt: event.timestamp || new Date(),
       detectionLatencyMs: event.detectionLatencyMs,
-      source: 'fomo_wallet_monitor',
+      source: event.source || 'fomo_wallet_monitor',
     });
   } catch (err: any) {
     // Duplicate signature (code 11000) is expected and harmless
@@ -54,6 +55,19 @@ async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
     if (err.code === 11000) return;
     throw err;
   }
+}
+
+// Single routing path for any BUY event (wallet monitor OR feed signal).
+function routeBuyEvent(event: FomoBuyEvent): void {
+  // Path 1: main Convergence pipeline (Telegram alerts + aggregation)
+  ConvergenceDetector.registerFomoBuy(event).catch((err: any) => {
+    logger.debug(`[FOMO→CONVERGENCE] registerFomoBuy error (${event.wallet}→${event.tokenMint}): ${err.message}`);
+  });
+
+  // Path 2: BuyEvent ledger (observability only)
+  persistBuyEvent(event).catch((err: any) => {
+    logger.debug(`[FOMO→LEDGER] Persist error: ${err.message}`);
+  });
 }
 
 async function main() {
@@ -74,21 +88,19 @@ async function main() {
 
   // Wire monitor → convergence + event ledger
   fomoWalletMonitor.on('buy', (event) => {
-    // Path 1: Feed main Convergence pipeline (NEW — This handles all Telegram alerts and aggregation)
-    // Fire-and-forget: don't block the monitor, don't crash on error
-    ConvergenceDetector.registerFomoBuy(event).catch((err: any) => {
-      logger.debug(`[FOMO→CONVERGENCE] registerFomoBuy error (${event.wallet}→${event.tokenMint}): ${err.message}`);
-    });
-
-    // Path 3: BuyEvent Ledger (NEW — observability, no behavior change)
-    // Fire-and-forget: pure persistence, never blocks alerts or convergence
-    persistBuyEvent(event).catch((err: any) => {
-      logger.debug(`[FOMO→LEDGER] Persist error: ${err.message}`);
-    });
+    routeBuyEvent(event);
   });
 
-  // Start the monitor
+  // Wire feed signal source → convergence + event ledger (SAME pipeline).
+  // This is the authoritative realtime path: the swap feed is keyed by handle
+  // and does NOT depend on the (dormant) identity wallet being active on-chain.
+  fomoFeedSignalSource.on('buy', (event) => {
+    routeBuyEvent(event);
+  });
+
+  // Start the monitor (on-chain evidence) and the feed signal source (realtime signal).
   await fomoWalletMonitor.start();
+  await fomoFeedSignalSource.start();
 
   // Start the identity correlation engine
   solanaAttributionEngine.start();
@@ -103,6 +115,7 @@ const shutdown = (signal: string) => {
   logger.info(`[FOMO] ${signal} received. Shutting down...`);
   solanaAttributionEngine.stop();
   fomoWalletMonitor.stop();
+  fomoFeedSignalSource.stop();
   process.exit(0);
 };
 

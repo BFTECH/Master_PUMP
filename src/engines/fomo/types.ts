@@ -79,4 +79,7 @@ export interface FomoBuyEvent {
 
   // Latency metrics
   detectionLatencyMs?: number;
+
+  // Source of the signal (e.g. 'fomo_wallet_monitor' | 'fomo_feed_signal')
+  source?: string;
 }

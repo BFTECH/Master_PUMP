@@ -1,0 +1,155 @@
+/**
+ * FomoFeedSignalSource — realtime signal source keyed by HANDLE, not wallet.
+ * ============================================================================
+ * Reads the FOMO swap feed (FomoTradeEvent, ingested from /v2/users/{id}/swaps)
+ * and emits BUY signals into the existing ConvergenceDetector pipeline.
+ *
+ * Why: the on-chain wallet monitor (FomoWalletMonitor) watches
+ * `FomoIdentity.wallet`, which is the user's CONNECTED/identity wallet — mostly
+ * dormant on-chain (see the forensic audit). The actual swaps execute through
+ * FOMO's relay, so the FEED is the only realtime record of a handle's activity.
+ *
+ * It emits the same 'buy' event shape as FomoWalletMonitor, so it plugs into
+ * `ConvergenceDetector.registerFomoBuy` and the BuyEvent ledger unchanged.
+ *
+ * Direction is derived from the swap legs (SOL/USDC/USDT quote) via the shared
+ * `analyzeLegs` — no GeckoTerminal, no RPC, no on-chain matching required.
+ */
+import { EventEmitter } from 'events';
+import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
+import FomoTradeEvent from '../../models/FomoTradeEvent';
+import FomoIdentity, { FomoTier } from '../../models/FomoIdentity';
+import { analyzeLegs } from './attributionCore';
+import { FomoBuyEvent } from './types';
+
+interface IdentityMeta {
+  wallet: string;
+  tiers: FomoTier[];
+  verified: boolean;
+}
+
+class FomoFeedSignalSource extends EventEmitter {
+  private isRunning = false;
+  private timer: NodeJS.Timeout | null = null;
+  private watermarkMs = 0; // never backfill events older than this (time-sensitive)
+  private lastIdentityRefresh = 0;
+  private identityByHandle = new Map<string, IdentityMeta>();
+
+  public async start(): Promise<void> {
+    if (this.isRunning) return;
+    if (!config.feedSignalEnabled) {
+      logger.warn('[FEED_SIGNAL] disabled (FEED_SIGNAL=false). No feed-based signals will be emitted.');
+      return;
+    }
+    this.isRunning = true;
+    // Only process events from the last window on boot — the historical backlog
+    // is NOT replayed as "new" signals (that would spam the convergence buffer).
+    this.watermarkMs = Date.now() - config.feedSignalWindowMs;
+    await this.refreshIdentities();
+    logger.info('[FEED_SIGNAL] started (handle→trade signal source, no wallet required)');
+    this.loop();
+  }
+
+  public stop(): void {
+    this.isRunning = false;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    logger.info('[FEED_SIGNAL] stopped');
+  }
+
+  private async refreshIdentities(): Promise<void> {
+    try {
+      const identities = await FomoIdentity.find({ isActive: true }).lean();
+      this.identityByHandle.clear();
+      for (const i of identities as any[]) {
+        if (!i.handle || !i.wallet) continue;
+        this.identityByHandle.set(String(i.handle).toLowerCase().replace(/^@/, ''), {
+          wallet: i.wallet,
+          tiers: Array.isArray(i.tiers) ? i.tiers : [],
+          verified: !!i.verified,
+        });
+      }
+      this.lastIdentityRefresh = Date.now();
+    } catch (err: any) {
+      logger.error(`[FEED_SIGNAL] identity refresh error: ${err.message}`);
+    }
+  }
+
+  private async loop(): Promise<void> {
+    if (!this.isRunning) return;
+    try {
+      if (Date.now() - this.lastIdentityRefresh >= config.feedSignalIdentityRefreshMs) {
+        await this.refreshIdentities();
+      }
+
+      const events = await FomoTradeEvent.find({
+        feedSignaledAt: { $exists: false },
+        createdAt: { $gte: new Date(this.watermarkMs) },
+      }).sort({ createdAt: 1 }).limit(100).lean();
+
+      let emitted = 0;
+      for (const ev of events as any[]) {
+        const evTime = new Date(ev.createdAt).getTime();
+        if (evTime > this.watermarkMs) this.watermarkMs = evTime;
+
+        if (await this.processEvent(ev)) emitted++;
+
+        // Idempotent: mark as signaled regardless, so a bad event is never retried.
+        await FomoTradeEvent.updateOne(
+          { _id: ev._id },
+          { $set: { feedSignaledAt: new Date() } }
+        );
+      }
+      if (events.length > 0) {
+        logger.info(`[FEED_SIGNAL] processed ${events.length} events, emitted ${emitted} BUY signals`);
+      }
+    } catch (err: any) {
+      logger.error(`[FEED_SIGNAL] loop error: ${err.message}`);
+    }
+    this.timer = setTimeout(() => this.loop(), config.feedSignalPollIntervalMs);
+  }
+
+  /**
+   * Converts a FomoTradeEvent into a BUY signal if it is a quote→token buy from
+   * a known active handle. Returns true if a signal was emitted.
+   */
+  private async processEvent(ev: any): Promise<boolean> {
+    const legs = analyzeLegs({
+      inTokenAddress: ev.inTokenAddress,
+      outTokenAddress: ev.outTokenAddress,
+      inHumanAmount: Number(ev.inHumanAmount) || 0,
+      outHumanAmount: Number(ev.outHumanAmount) || 0,
+    });
+
+    // Only BUY signals feed the convergence pipeline (SELL/UNKNOWN are ignored).
+    if (!legs.valid || legs.direction !== 'BUY' || !legs.tokenAddress) return false;
+
+    const handle = String(ev.fomoHandle || '').toLowerCase().replace(/^@/, '');
+    const ident = this.identityByHandle.get(handle);
+    if (!ident) return false; // only known, active FOMO handles produce signals
+
+    const event: FomoBuyEvent = {
+      wallet: ident.wallet, // identity wallet is the gate/dedup key; the real id is `handle`
+      handle: ev.fomoHandle,
+      signature: `feed:${ev.fomoId}`, // no on-chain sig in the feed; synthetic + unique
+      slot: 0,
+      timestamp: new Date(ev.createdAt),
+      tokenMint: legs.tokenAddress,
+      baseAmount: legs.quoteAmount, // quote leg spent (SOL or USDC)
+      tokenAmount: legs.tokenAmount,
+      tiers: ident.tiers,
+      confidence: 'MEDIUM',
+      detectionReason: `FOMO_FEED_SIGNAL (${ev.provider || 'unknown'})`,
+      swapProgramDetected: false,
+      swapProgram: ev.provider || undefined,
+      fomoVerified: ident.verified,
+      source: 'fomo_feed_signal',
+    };
+
+    logger.info(`[FEED_SIGNAL] BUY @${ev.fomoHandle} → ${legs.tokenAddress.slice(0, 8)} (${legs.quoteAmount} quote)`);
+    this.emit('buy', event);
+    return true;
+  }
+}
+
+export const fomoFeedSignalSource = new FomoFeedSignalSource();

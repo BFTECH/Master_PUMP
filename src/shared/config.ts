@@ -77,6 +77,15 @@ export const config = {
   // FOMO Identity Attribution V2 — the on-chain engine is EVIDENCE, never authority.
   // FomoIdentity = AUTHORITY, IdentityCorrelation = EVIDENCE.
   attributionV2Enabled: process.env.ATTRIBUTION_V2 !== 'false', // Default true
+
+  // FOMO feed-based realtime signal (handle → trade, NO wallet required).
+  // The swap FEED is the authoritative realtime activity source: the on-chain
+  // wallet monitor watches FomoIdentity.wallet (the user's CONNECTED/identity
+  // wallet), which is mostly dormant on-chain — trades execute via FOMO's relay.
+  feedSignalEnabled: process.env.FEED_SIGNAL !== 'false', // Default true
+  feedSignalPollIntervalMs: parseInt(process.env.FEED_SIGNAL_POLL_MS || '10000', 10), // 10s
+  feedSignalWindowMs: parseInt(process.env.FEED_SIGNAL_WINDOW_MS || '300000', 10), // 5m lookback on boot
+  feedSignalIdentityRefreshMs: parseInt(process.env.FEED_SIGNAL_IDENTITY_REFRESH_MS || '60000', 10), // 60s
   fomoAttribution: {
     poolCandidates: parseInt(process.env.ATTRIBUTION_POOL_CANDIDATES || '4', 10), // K candidate pools
     timeWindowMs: parseInt(process.env.ATTRIBUTION_TIME_WINDOW_MS || '90000', 10), // 90s
