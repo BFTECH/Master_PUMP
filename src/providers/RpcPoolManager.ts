@@ -15,15 +15,19 @@ const PROVIDER_LIMITS: Record<string, { maxTokens: number; refillRate: number }>
   quicknode:       { maxTokens:  5, refillRate:  5 }, // QuickNode: Reduced to 5 req/s to avoid 429
 };
 
-// Fail-fast timeout fetch wrapper for Connection configuration
-const fetchWithTimeout = (url: string, options: any = {}) => {
+// Fail-fast timeout fetch wrapper factory for Connection configuration.
+// The fetch ceiling is the max across tiers so heavy analysis calls aren't cut
+// short; per-tier deadlines are enforced in executeWithTierFallback.
+const makeFetchWithTimeout = (timeoutMs: number) => (url: string, options: any = {}) => {
   const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), 6000); // 6s timeout limit
+  const id = setTimeout(() => controller.abort(), timeoutMs);
   return fetch(url, {
     ...options,
     signal: controller.signal
   }).finally(() => clearTimeout(id));
 };
+const RPC_FETCH_TIMEOUT_MS = Math.max(config.rpcTimeoutMs, config.rpcTimeoutAnalysisMs);
+const fetchWithTimeout = makeFetchWithTimeout(RPC_FETCH_TIMEOUT_MS);
 
 export interface RpcEndpoint {
   name: string;
@@ -46,6 +50,7 @@ export type RpcTier = 'critical' | 'analysis' | 'monitoring' | 'parsing' | 'heli
 class RpcPoolManagerService {
   private endpoints: RpcEndpoint[] = [];
   private readonly HISTORY_SIZE = 10;
+  private readonly QUARANTINE_COOLDOWN_MS = 60_000; // matches the quarantine cooldown reset interval
   private limiters: Record<string, TokenBucket> = {};
 
   constructor() {
@@ -56,7 +61,7 @@ class RpcPoolManagerService {
         if (!endpoint.isUp || endpoint.state !== 'HEALTHY') {
           // BUG-5 FIX: Ensure we respect the quarantine cooldown of at least 60 seconds
           const timeSinceTransition = Date.now() - (endpoint.lastStateTransition || 0);
-          if (timeSinceTransition >= 60000) {
+          if (timeSinceTransition >= this.QUARANTINE_COOLDOWN_MS) {
             logger.info(`[RpcPoolManager] 🔄 Circuit breaker reset/cooldown expired for ${endpoint.name}`);
             endpoint.isUp = true;
             endpoint.consecutiveFailures = 0;
@@ -69,7 +74,7 @@ class RpcPoolManagerService {
           }
         }
       }
-    }, 60000);
+    }, this.QUARANTINE_COOLDOWN_MS);
   }
 
   private initializePool() {
@@ -442,6 +447,45 @@ class RpcPoolManagerService {
   }
 
   /**
+   * Per-tier RPC deadline (ms). Heavy getParsedTransaction tiers (analysis/
+   * parsing) get more headroom than light balance/slot calls.
+   */
+  private tierTimeoutMs(tier: RpcTier): number {
+    return (tier === 'analysis' || tier === 'parsing')
+      ? config.rpcTimeoutAnalysisMs
+      : config.rpcTimeoutMs;
+  }
+
+  /** Races a task against its tier deadline; times out with an abortable error. */
+  private withTierTimeout<T>(promise: Promise<T>, tier: RpcTier): Promise<T> {
+    const timeoutMs = this.tierTimeoutMs(tier);
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`timeout of ${timeoutMs}ms exceeded — operation aborted (tier '${tier}')`));
+      }, timeoutMs);
+      promise.then(
+        (v) => { clearTimeout(timer); resolve(v); },
+        (e) => { clearTimeout(timer); reject(e); }
+      );
+    });
+  }
+
+  /**
+   * When every candidate endpoint is quarantined, wait out the cooldown once
+   * instead of hammering dead endpoints (the per-attempt retry storm that burned
+   * CPU and spammed quarantine logs). Bounded to the cooldown window.
+   */
+  private async backoffAllQuarantined(candidates: RpcEndpoint[]): Promise<void> {
+    const now = Date.now();
+    const earliestRelease = Math.min(
+      ...candidates.map(e => (e.lastStateTransition || now) + this.QUARANTINE_COOLDOWN_MS)
+    );
+    const waitMs = Math.max(1000, Math.min(earliestRelease - now, this.QUARANTINE_COOLDOWN_MS));
+    logger.warn(`[RpcPoolManager] all ${candidates.length} endpoints quarantined — backing off ${Math.round(waitMs / 1000)}s to avoid retry storm.`);
+    await new Promise(r => setTimeout(r, waitMs));
+  }
+
+  /**
    * Executes a task with tier-based routing and automatic cross-endpoint failover.
    */
   public async executeWithTierFallback<T>(
@@ -453,6 +497,12 @@ class RpcPoolManagerService {
     const maxRetries = Math.min(candidates.length + 1, 5); // At most try all endpoints + 1
     let lastError: any = null;
     const triedEndpoints = new Set<string>();
+
+    // Global backoff: if every candidate is already quarantined, wait out the
+    // cooldown once instead of hammering dead endpoints (retry storm).
+    if (candidates.length > 0 && candidates.every(e => e.state === 'QUARANTINED')) {
+      await this.backoffAllQuarantined(candidates);
+    }
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       let conn: Connection;
@@ -474,7 +524,7 @@ class RpcPoolManagerService {
         } else {
           await globalRpcBucket.acquire(1);
         }
-        const result = await task(conn);
+        const result = await this.withTierTimeout(task(conn), tier);
         await this.recordResult(conn, true, Date.now() - start, creditsCostEstimate);
         return result;
       } catch (error: any) {

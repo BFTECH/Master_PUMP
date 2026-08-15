@@ -35,6 +35,12 @@ export const config = {
   rpcMaxTokens: parseInt(process.env.RPC_MAX_TOKENS || '5', 10),
   rpcRefillRate: parseFloat(process.env.RPC_REFILL_RATE || '1.5'),
 
+  // RPC request timeouts (ms). The per-connection fetch wrapper aborts requests
+  // past the ceiling; heavy analysis/parsing tiers get a longer deadline than
+  // light balance/slot calls. Configurable via RPC_TIMEOUT_MS / RPC_TIMEOUT_ANALYSIS_MS.
+  rpcTimeoutMs: parseInt(process.env.RPC_TIMEOUT_MS || '10000', 10),
+  rpcTimeoutAnalysisMs: parseInt(process.env.RPC_TIMEOUT_ANALYSIS_MS || '20000', 10),
+
   // Telegram
   telegramToken: process.env.TELEGRAM_TOKEN || '',
   adminIds: (process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
