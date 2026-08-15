@@ -7,8 +7,8 @@ module.exports = {
     {
       name: 'pulse-ingestion',
       script: './dist/ingestion/index.js',
-      node_args: '--max-old-space-size=384',
-      max_memory_restart: '450M',
+      node_args: '--max-old-space-size=256',
+      max_memory_restart: '320M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
@@ -43,8 +43,8 @@ module.exports = {
     {
       name: 'pulse-workers',
       script: './dist/queue/index.js',
-      node_args: '--max-old-space-size=256 --expose-gc --optimize-for-size',
-      max_memory_restart: '512M',
+      node_args: '--max-old-space-size=128 --expose-gc --optimize-for-size',
+      max_memory_restart: '192M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
@@ -79,8 +79,8 @@ module.exports = {
     {
       name: 'pulse-crons',
       script: './dist/crons/index.js',
-      node_args: '--max-old-space-size=256',
-      max_memory_restart: '300M',
+      node_args: '--max-old-space-size=128',
+      max_memory_restart: '192M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
@@ -115,8 +115,8 @@ module.exports = {
     {
       name: 'pulse-fomo',
       script: './dist/engines/fomo/index.js',
-      node_args: '--max-old-space-size=256',
-      max_memory_restart: '350M',
+      node_args: '--max-old-space-size=128',
+      max_memory_restart: '192M',
       watch: false,
       // ── Controles de reinicio para evitar crash loops rápidos ──
       exp_backoff_restart_delay: 100, // Incremento exponencial de delay (100ms a 15s)
@@ -163,8 +163,8 @@ module.exports = {
     {
       name: 'pulse-bot',
       script: './dist/bot/pulseBot.js',
-      node_args: '--max-old-space-size=128',
-      max_memory_restart: '250M',
+      node_args: '--max-old-space-size=96',
+      max_memory_restart: '160M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
@@ -199,8 +199,8 @@ module.exports = {
     {
       name: 'fomo-resolver-api',
       script: './standalone_fomo_api.js',
-      node_args: '--max-old-space-size=128',
-      max_memory_restart: '200M',
+      node_args: '--max-old-space-size=96',
+      max_memory_restart: '160M',
       watch: false,
       env_production: {
         NODE_ENV: 'production',
