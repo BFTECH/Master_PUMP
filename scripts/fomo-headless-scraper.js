@@ -139,17 +139,17 @@ function decodeExp(token) {
 
 // Privy refreshes the access token lazily after bootstrap; wait until it's
 // fresh (exp > now + 60s) before making authenticated calls.
+// Returns null if no fresh token appears within timeoutMs — callers must not
+// treat a null (or stale) token as usable.
 async function waitForFreshToken(page, timeoutMs = 90000) {
   const start = Date.now();
-  let last = null;
   while (Date.now() - start < timeoutMs) {
     const t = await readToken(page);
-    last = t;
     const exp = decodeExp(t);
     if (exp && exp > Date.now() / 1000 + 60) return t;
     await sleep(5000);
   }
-  return last;
+  return null;
 }
 
 // Fetch the swaps for one handle directly from the fomo API (runs in page ctx
@@ -285,20 +285,26 @@ async function crawlMode(browser) {
   // Wait for a fresh token (the Privy SDK refreshes it after bootstrap).
   const token0 = await waitForFreshToken(page);
   const exp0 = decodeExp(token0);
-  console.log(`[SCRAPER] token ready (exp ${exp0 ? new Date(exp0 * 1000).toISOString() : 'unknown'})`);
+  if (token0 && exp0 && exp0 > Date.now() / 1000) {
+    console.log(`[SCRAPER] token ready (exp ${new Date(exp0 * 1000).toISOString()})`);
+  } else {
+    console.warn(`[SCRAPER] no fresh token at startup (exp ${exp0 ? new Date(exp0 * 1000).toISOString() : 'unknown'}) — will re-bootstrap on first pass.`);
+  }
 
   // Drop the heavy SPA — it crashes after ~45s in headless. We only need the
   // token + --disable-web-security + the Origin header for the API calls.
   await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
 
   // Re-bootstrap on fomo.family to get a fresh token (needed only when the
-  // token is about to expire; it lasts ~2h).
+  // token is about to expire; it lasts ~2h). Returns null when Privy fails to
+  // produce a fresh token (e.g. refresh_token expired) — the caller must skip
+  // the pass rather than crawl with a dead token.
   async function reBootstrap() {
     await page.goto(FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
     await sleep(BOOTSTRAP_MS);
     const t = await waitForFreshToken(page);
     await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
-    return t;
+    return t; // null → no fresh token (session likely expired)
   }
 
   let token = token0;
@@ -320,9 +326,26 @@ async function crawlMode(browser) {
     const exp = decodeExp(token);
     if (!exp || exp <= Date.now() / 1000 + 300) {
       console.log('[SCRAPER] token stale — re-bootstrapping…');
-      token = await reBootstrap();
-      const e2 = decodeExp(token);
-      console.log(`[SCRAPER] token refreshed (exp ${e2 ? new Date(e2 * 1000).toISOString() : 'unknown'})`);
+      const fresh = await reBootstrap();
+      const e2 = decodeExp(fresh);
+      if (!fresh || !e2 || e2 <= Date.now() / 1000) {
+        console.error(`[SCRAPER] token refresh FAILED (exp ${e2 ? new Date(e2 * 1000).toISOString() : 'unknown'}) — skipping pass #${pass}; Privy session likely expired (re-export cookies + localStorage).`);
+        // Keep the heartbeat alive but report the stale/absent token so
+        // ScraperHealthCron flags the expired session.
+        await sendHeartbeat({
+          lastPassAt: Date.now(),
+          tokenExp: decodeExp(token) ?? 1,
+          handlesCount: handles.length,
+          found: 0,
+          totalForwarded,
+          pass,
+        });
+        if (ONCE) break;
+        await sleep(CRAWL_INTERVAL_MS);
+        continue;
+      }
+      token = fresh;
+      console.log(`[SCRAPER] token refreshed (exp ${new Date(e2 * 1000).toISOString()})`);
     }
 
     let found = 0;
