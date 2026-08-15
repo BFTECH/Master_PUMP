@@ -41,7 +41,7 @@ bot.use(async (ctx, next) => {
 
   if (!isHardcodedAdmin) {
     if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
-      await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true });
+      await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true }).catch(() => {});
       return;
     }
     if (ctx.callbackQuery) {
@@ -74,7 +74,7 @@ bot.use(async (ctx, next) => {
 
   if (!isAuthorized) {
     if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
-      await ctx.answerCbQuery('⏳ Aún no has sido aprobado en el grupo o no te has unido.', { show_alert: true });
+      await ctx.answerCbQuery('⏳ Aún no has sido aprobado en el grupo o no te has unido.', { show_alert: true }).catch(() => {});
       return;
     }
     if (ctx.callbackQuery) {
@@ -351,6 +351,20 @@ bot.command('status', async (ctx) => {
 
 // ─── FOMO WATCHLIST HANDLERS ────────────────────────────────────────────────
 registerFomoWatchlistHandlers(bot);
+
+// ─── GLOBAL ERROR HANDLER ───────────────────────────────────────────────────
+// By default Telegraf re-throws handler errors, which rejects the polling loop
+// (`bot.launch().catch(...)`) and STOPS long-polling entirely — leaving the bot
+// alive but deaf. Override it so a stale callback query (e.g. "query is too
+// old") is logged instead of killing the poller.
+bot.catch((err, ctx) => {
+  const upd = (ctx.update || {}) as any;
+  const cq = upd?.callback_query;
+  console.error(
+    `[bot.catch] ${(err as any)?.message || err}`,
+    cq ? `(callback data=${cq.data})` : ''
+  );
+});
 
 // ─── LAUNCH ──────────────────────────────────────────────────────────────────
 bot.launch({ dropPendingUpdates: true })

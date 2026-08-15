@@ -66,10 +66,12 @@ export async function renderStatus(ctx: Context, isEdit: boolean = true) {
   const topTraders = await signalSourceModeService.getTopTraders();
   const scraperLine = await getScraperHealthLine();
   const recentFeedBuys = await getRecentFeedBuys();
+  const paused = await fomoSignalControlService.isPaused();
   const { buildDetailedRpcHealthPanel } = require('../pulseBot');
   let text = await buildDetailedRpcHealthPanel();
 
   const fomoStatus = `*FOMO SYSTEM*\n` +
+    `🔔 Señales: ${paused ? '🔴 PAUSADAS' : '🟢 ACTIVAS'}\n` +
     `👛 Wallets: ${stats.wallets}\n` +
     `👤 Handles: ${stats.handles}\n` +
     `👑 Top Traders: ${topTraders.length}/20\n` +
@@ -249,53 +251,54 @@ const searchStates = new Map<number, { active: boolean, expires: number }>();
 export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   // Navigation
   bot.action('nav:home', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     const { sendOrEditDashboard } = require('../pulseBot');
     await sendOrEditDashboard(ctx, true);
   });
 
   bot.action('nav:tokens', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     await renderTokens(ctx);
   });
 
   bot.action('nav:top', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     await renderTopTraders(ctx, 1);
   });
 
   bot.action('nav:status', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     await renderStatus(ctx, true);
   });
 
   bot.action('status:refresh', async (ctx) => {
-    await ctx.answerCbQuery('🔄 Refreshing...');
+    await ctx.answerCbQuery('🔄 Refreshing...').catch(() => {});
     await renderStatus(ctx, true);
   });
 
   bot.action('nav:settings', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     await renderSettings(ctx);
   });
 
   bot.action('signals:toggle', async (ctx) => {
     const paused = await fomoSignalControlService.isPaused();
     const username = ctx.from?.username || String(ctx.from!.id);
+    // Answer first so the callback query never expires, then persist.
+    await ctx.answerCbQuery(paused ? '▶️ Señales reanudadas' : '⏸ Señales pausadas', { show_alert: true }).catch(() => {});
     await fomoSignalControlService.setPaused(!paused, username);
-    await ctx.answerCbQuery(paused ? '▶️ Señales reanudadas' : '⏸ Señales pausadas', { show_alert: true });
     await renderSettings(ctx);
   });
 
   // Top Traders Navigation
   bot.action(/^tt:page:(\d+)$/, async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     const page = parseInt(ctx.match[1], 10);
     await renderTopTraders(ctx, page);
   });
 
   bot.action('tt:clear', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     const text = `🗑 <b>Clear all selected Top Traders?</b>`;
     const keyboard = Markup.inlineKeyboard([
       [Markup.button.callback('❌ Cancel', 'nav:top'), Markup.button.callback('✅ Confirm', 'tt:confirm_clear')]
@@ -306,12 +309,12 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   bot.action('tt:confirm_clear', async (ctx) => {
     const username = ctx.from?.username || String(ctx.from!.id);
     await signalSourceModeService.setTopTraders([], username);
-    await ctx.answerCbQuery('🗑 Selection cleared', { show_alert: true });
+    await ctx.answerCbQuery('🗑 Selection cleared', { show_alert: true }).catch(() => {});
     await renderTopTraders(ctx, 1);
   });
 
   bot.action('tt:search', async (ctx) => {
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
     const userId = ctx.from!.id;
     searchStates.set(userId, { active: true, expires: Date.now() + 60000 });
 
@@ -326,7 +329,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     const handle = ctx.match[1];
     const topTraders = await signalSourceModeService.getTopTraders();
     if (topTraders.length >= 20) {
-      await ctx.answerCbQuery('⚠️ Maximum 20 Top Traders allowed.', { show_alert: true });
+      await ctx.answerCbQuery('⚠️ Maximum 20 Top Traders allowed.', { show_alert: true }).catch(() => {});
       return;
     }
     if (!topTraders.includes(handle)) {
@@ -334,7 +337,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       const username = ctx.from?.username || String(ctx.from!.id);
       await signalSourceModeService.setTopTraders(newTraders, username);
     }
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
 
     const msgText = ctx.callbackQuery.message && 'text' in ctx.callbackQuery.message ? ctx.callbackQuery.message.text : '';
     if (msgText.includes('Results for:')) {
@@ -356,7 +359,7 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
       const username = ctx.from?.username || String(ctx.from!.id);
       await signalSourceModeService.setTopTraders(newTraders, username);
     }
-    await ctx.answerCbQuery();
+    await ctx.answerCbQuery().catch(() => {});
 
     const msgText = ctx.callbackQuery.message && 'text' in ctx.callbackQuery.message ? ctx.callbackQuery.message.text : '';
     if (msgText.includes('Results for:')) {
