@@ -313,33 +313,49 @@ async function main() {
             : [];
 
           if (swaps.length > 0) {
+              // Single bulkWrite (1 round-trip) instead of N sequential
+              // findOneAndUpdate upserts. The scraper forwards up to 100 swaps
+              // per POST; N round-trips could exceed the 10s axios timeout and
+              // drop swaps. ordered:false → one bad op doesn't block the rest.
+              const seen = new Set();
+              const ops = [];
               for (const swap of swaps) {
-                  try {
-                      await FomoTradeEvent.findOneAndUpdate(
-                          { fomoId: swap.id },
-                          {
-                              fomoId: swap.id,
-                              fomoHandle: fomoHandle,
-                              displayWallet: swap.address,
-                              inTokenAddress: swap.inTokenAddress,
-                              inAmount: swap.inAmount,
-                              inHumanAmount: swap.inHumanAmount,
-                              outTokenAddress: swap.outTokenAddress,
-                              outAmount: swap.outAmount,
-                              outHumanAmount: swap.outHumanAmount,
-                              provider: swap.provider,
-                              createdAt: new Date(swap.createdAt),
-                              inNetworkId: swap.inNetworkId,
-                              outNetworkId: swap.outNetworkId,
-                              rawSwap: swap,
+                  if (!swap || !swap.id || seen.has(swap.id)) continue;
+                  seen.add(swap.id);
+                  ops.push({
+                      updateOne: {
+                          filter: { fomoId: swap.id },
+                          update: {
+                              $set: {
+                                  fomoId: swap.id,
+                                  fomoHandle,
+                                  displayWallet: swap.address,
+                                  inTokenAddress: swap.inTokenAddress,
+                                  inAmount: swap.inAmount,
+                                  inHumanAmount: swap.inHumanAmount,
+                                  outTokenAddress: swap.outTokenAddress,
+                                  outAmount: swap.outAmount,
+                                  outHumanAmount: swap.outHumanAmount,
+                                  provider: swap.provider,
+                                  createdAt: new Date(swap.createdAt),
+                                  inNetworkId: swap.inNetworkId,
+                                  outNetworkId: swap.outNetworkId,
+                                  rawSwap: swap,
+                              },
                           },
-                          { upsert: true, new: true }
-                      );
+                          upsert: true,
+                      },
+                  });
+              }
+
+              if (ops.length > 0) {
+                  try {
+                      await FomoTradeEvent.bulkWrite(ops, { ordered: false });
                   } catch (err) {
-                      console.error(`Error saving trade event ${swap.id}:`, err);
+                      console.error(`[STANDALONE] bulkWrite error for @${fomoHandle}:`, err.message);
                   }
               }
-              console.log(`[STANDALONE] 🎯 Ingested ${swaps.length} trade events for @${fomoHandle}`);
+              console.log(`[STANDALONE] 🎯 Ingested ${ops.length} trade events for @${fomoHandle}`);
           }
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ status: 'ok' }));
