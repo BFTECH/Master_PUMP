@@ -206,11 +206,16 @@ async function part2(db: any, gtMap: Map<string, any>) {
     });
     if (!legs.valid || !legs.tokenAddress) continue;
 
-    const pools = await gtPools(legs.tokenAddress, cfg.poolCandidates);
-    if (pools.length === 0) { noTrade++; continue; }
-
-    const trades: TradeCandidate[] = [];
-    for (const p of pools) trades.push(...(await gtTrades(p)));
+    // Prefer the GeckoTerminal snapshot captured at ingestion (offline replay).
+    // Fall back to live GT only when no snapshot exists.
+    let trades: TradeCandidate[] = [];
+    if (ev.gtSnapshot && Array.isArray(ev.gtSnapshot.trades) && ev.gtSnapshot.trades.length > 0) {
+      trades = ev.gtSnapshot.trades as TradeCandidate[];
+    } else {
+      const pools = await gtPools(legs.tokenAddress, cfg.poolCandidates);
+      if (pools.length === 0) { noTrade++; continue; }
+      for (const p of pools) trades.push(...(await gtTrades(p)));
+    }
 
     const eventTimeMs = new Date(ev.createdAt).getTime();
     const m = matchTrade(legs, trades, eventTimeMs, cfg);
