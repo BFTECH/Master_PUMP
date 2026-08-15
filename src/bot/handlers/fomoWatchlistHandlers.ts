@@ -2,6 +2,7 @@ import { Context, Markup, Telegraf } from 'telegraf';
 import { fomoWatchlistService } from '../../engines/fomo/FomoWatchlistService';
 import { signalSourceModeService } from '../../engines/fomo/SignalSourceModeService';
 import { fomoAlertService } from '../../engines/fomo/FomoAlertService';
+import { fomoSignalControlService } from '../../engines/fomo/FomoSignalControlService';
 import { FomoWalletIndex } from '../../engines/fomo/FomoWalletIndex';
 
 // Only handles verified by an INDEPENDENT AUTHORITY source are shown in the bot.
@@ -39,12 +40,14 @@ async function getRecentFeedBuys(): Promise<number> {
 export async function buildDashboardMenu(): Promise<{ text: string; keyboard: any }> {
   const stats = await fomoWatchlistService.getStats();
   const topTraders = await signalSourceModeService.getTopTraders();
+  const paused = await fomoSignalControlService.isPaused();
   const time = new Date().toISOString().substring(11, 19) + ' UTC';
 
   const text = `🔥 *FOMO RADAR*\n\n` +
     `🟢 System: ONLINE\n` +
     `🟢 FOMO Source: ONLINE\n` +
-    `🟢 RPC: HEALTHY\n\n` +
+    `🟢 RPC: HEALTHY\n` +
+    `🔔 Signals: ${paused ? '🔴 PAUSED' : '🟢 ACTIVE'}\n\n` +
     `👛 FOMO Wallets: ${stats.wallets}\n` +
     `👤 FOMO Handles: ${stats.handles}\n` +
     `👑 Top Traders: ${topTraders.length}/20\n\n` +
@@ -221,6 +224,26 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
   }
 }
 
+async function renderSettings(ctx: Context) {
+  const paused = await fomoSignalControlService.isPaused();
+  const text = `⚙️ *SETTINGS*\n\n` +
+    `🔔 Señales: ${paused ? '🔴 PAUSADAS' : '🟢 ACTIVAS'}\n\n` +
+    (paused
+      ? `El envío de alertas a Telegram está pausado. Los eventos siguen registrándose en la BD (ledger + ROI).`
+      : `Las alertas se envían a Telegram en tiempo real al detectar un BUY.`);
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback(paused ? '▶️ Reanudar señales' : '⏸ Pausar señales', 'signals:toggle')],
+    [Markup.button.callback('🏠 Home', 'nav:home')]
+  ]);
+  try {
+    if (ctx.callbackQuery) {
+      await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
+    } else {
+      await ctx.reply(text, { parse_mode: 'Markdown', ...keyboard });
+    }
+  } catch (err: any) { }
+}
+
 const searchStates = new Map<number, { active: boolean, expires: number }>();
 
 export function registerFomoWatchlistHandlers(bot: Telegraf): void {
@@ -253,17 +276,15 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
   bot.action('nav:settings', async (ctx) => {
     await ctx.answerCbQuery();
-    const text = `⚙️ *SETTINGS*\n\nUser preferences configuration.`;
-    const keyboard = Markup.inlineKeyboard([
-      [Markup.button.callback('🔔 Notifications (Soon)', 'noop')],
-      [Markup.button.callback('📊 Signal Prefs (Soon)', 'noop')],
-      [Markup.button.callback('🏠 Home', 'nav:home')]
-    ]);
-    await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard }).catch(() => { });
+    await renderSettings(ctx);
   });
 
-  bot.action('noop', async (ctx) => {
-    await ctx.answerCbQuery('🚧 Coming soon', { show_alert: true });
+  bot.action('signals:toggle', async (ctx) => {
+    const paused = await fomoSignalControlService.isPaused();
+    const username = ctx.from?.username || String(ctx.from!.id);
+    await fomoSignalControlService.setPaused(!paused, username);
+    await ctx.answerCbQuery(paused ? '▶️ Señales reanudadas' : '⏸ Señales pausadas', { show_alert: true });
+    await renderSettings(ctx);
   });
 
   // Top Traders Navigation

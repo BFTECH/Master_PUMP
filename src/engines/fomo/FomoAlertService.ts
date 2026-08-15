@@ -3,6 +3,7 @@ import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { FomoBuyEvent } from './types';
 import { ConvergenceBufferItem } from '../smartMoney/ConvergenceDetector';
+import { fomoSignalControlService } from './FomoSignalControlService';
 
 class FomoAlertService {
   private bot: Telegraf | null = null;
@@ -26,6 +27,14 @@ class FomoAlertService {
     latestEvent: FomoBuyEvent,
     intelligence: { rawScore: number, calibratedProb: number }
   ): Promise<number | undefined> {
+    // Global pause/resume switch (toggled from the Telegram bot). When paused,
+    // suppress Telegram delivery entirely — the ledger/ROI observability still
+    // records in the background, so no data is lost while muted.
+    if (await fomoSignalControlService.isPaused()) {
+      logger.info(`[FOMO_ALERT] signals PAUSED — suppressing alert for ${item.mint}`);
+      return undefined;
+    }
+
     const chatId = config.pulseAlertChatId;
     if (!chatId) {
       logger.warn('[FOMO_ALERT] No PULSE_ALERT_CHAT_ID configured.');
