@@ -46,6 +46,53 @@ const REAL_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ─── Page operation guard (Puppeteer "detached Frame" protection) ───────────
+// Privy's SPA detaches iframes while we poll localStorage, and the async fetch
+// inside fetchSwaps keeps an evaluate "in flight". If a navigation (page.goto)
+// runs during either, Puppeteer throws "Attempted to use detached Frame" and
+// kills the whole process. Serialize every page op through one lock so a goto
+// never races an evaluate, and retry transient frame detaches.
+let pageLock = Promise.resolve();
+function withPageLock(fn) {
+  const run = pageLock.then(fn);
+  pageLock = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+function isDetachedFrame(e) {
+  return /detached frame|execution context was destroyed|cannot find context/i.test(String(e && e.message));
+}
+
+async function safeEvaluate(page, fn, ...args) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await withPageLock(() => page.evaluate(fn, ...args));
+    } catch (e) {
+      if (isDetachedFrame(e) && attempt < 2) {
+        console.warn(`[SCRAPER] evaluate hit detached frame — retrying (${attempt + 1}/2)…`);
+        await sleep(1000);
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+async function safeGoto(page, url, opts) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await withPageLock(() => page.goto(url, opts));
+    } catch (e) {
+      if (isDetachedFrame(e) && attempt < 2) {
+        console.warn(`[SCRAPER] goto hit detached frame — retrying (${attempt + 1}/2)…`);
+        await sleep(1000);
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
 // ─── Handle list ─────────────────────────────────────────────────────────────
 function loadHandles() {
   const env = (process.env.FOMO_SCRAPER_HANDLES || '')
@@ -122,7 +169,7 @@ async function setupPage(page) {
 
 // ─── Token helpers ───────────────────────────────────────────────────────────
 async function readToken(page) {
-  return page.evaluate(() => {
+  return safeEvaluate(page, () => {
     const raw = localStorage.getItem('privy:token');
     if (!raw) return null;
     try { return JSON.parse(raw); } catch { return raw; }
@@ -155,7 +202,7 @@ async function waitForFreshToken(page, timeoutMs = 90000) {
 // Fetch the swaps for one handle directly from the fomo API (runs in page ctx
 // so the browser TLS fingerprint passes Cloudflare).
 async function fetchSwaps(page, token, handle) {
-  return page.evaluate(async ({ api, token, handle }) => {
+  return safeEvaluate(page, async ({ api, token, handle }) => {
     const H = {
       Authorization: 'Bearer ' + token,
       'Content-Type': 'application/json',
@@ -278,7 +325,7 @@ async function crawlMode(browser) {
   }
 
   // Load fomo.family once so Privy boots and refreshes the access token.
-  await page.goto(FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
+  await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
   console.log(`[SCRAPER] waiting ${BOOTSTRAP_MS}ms for Privy auth bootstrap…`);
   await sleep(BOOTSTRAP_MS);
 
@@ -293,17 +340,17 @@ async function crawlMode(browser) {
 
   // Drop the heavy SPA — it crashes after ~45s in headless. We only need the
   // token + --disable-web-security + the Origin header for the API calls.
-  await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+  await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
 
   // Re-bootstrap on fomo.family to get a fresh token (needed only when the
   // token is about to expire; it lasts ~2h). Returns null when Privy fails to
   // produce a fresh token (e.g. refresh_token expired) — the caller must skip
   // the pass rather than crawl with a dead token.
   async function reBootstrap() {
-    await page.goto(FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
+    await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
     await sleep(BOOTSTRAP_MS);
     const t = await waitForFreshToken(page);
-    await page.goto('about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+    await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
     return t; // null → no fresh token (session likely expired)
   }
 
