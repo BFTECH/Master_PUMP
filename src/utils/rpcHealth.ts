@@ -54,15 +54,24 @@ export function getHeliusRpcStatus(): RpcStatus { return heliusRpcStatus; }
 export function getGetblockRpcStatus(): RpcStatus { return getblockRpcStatus; }
 export function getValidationCloudRpcStatus(): RpcStatus { return validationCloudRpcStatus; }
 
-// ─── 429 COUNTER — SHARED VIA MONGODB ────────────────────────────────────────
-// Worker writes; Bot reads. Both see the same data.
-export async function registerRpcError(): Promise<void> {
-  const now = Date.now();
-  const cutoff = now - 60000; // keep only last 60s
+// ─── 429 COUNTER — SHARED VIA MONGODB (coalesced writes) ─────────────────────
+// Worker writes; Bot reads. A retry storm can produce thousands of RPC failures
+// in seconds — writing to the hot SystemHealth doc on EVERY failure saturated
+// Mongo. Buffer timestamps in memory and flush at most every 5s (and before a
+// read), appending the whole batch atomically.
+const ERROR_FLUSH_INTERVAL_MS = 5000;
+let errorBuffer: number[] = [];
+let lastFlushAt = 0;
+let flushing: Promise<void> | null = null;
+
+async function flushErrorBuffer(): Promise<void> {
+  const batch = errorBuffer;
+  errorBuffer = [];
+  if (batch.length === 0) return;
+  const cutoff = Date.now() - 60000; // keep only last 60s
   try {
-    // BUG-6 FIX: Single atomic operation using aggregation pipeline.
-    // Combines push + cleanup in one updateOne to prevent race conditions
-    // when multiple processes register 429s simultaneously.
+    // Single atomic operation using aggregation pipeline: prune old timestamps
+    // and append the batch in one updateOne (race-free across processes).
     await SystemHealth.updateOne(
       { key: 'main' },
       [
@@ -76,7 +85,7 @@ export async function registerRpcError(): Promise<void> {
                     cond: { $gte: ['$$this', cutoff] }
                   }
                 },
-                [now]
+                batch
               ]
             },
             updatedAt: new Date()
@@ -90,8 +99,21 @@ export async function registerRpcError(): Promise<void> {
   }
 }
 
+export function registerRpcError(): Promise<void> {
+  errorBuffer.push(Date.now());
+  const now = Date.now();
+  if (now - lastFlushAt >= ERROR_FLUSH_INTERVAL_MS) {
+    lastFlushAt = now;
+    if (!flushing) {
+      flushing = flushErrorBuffer().finally(() => { flushing = null; });
+    }
+  }
+  return Promise.resolve();
+}
+
 export async function getRpcErrorsLast60s(): Promise<number> {
   try {
+    await flushErrorBuffer(); // flush pending in-memory errors before reading
     const cutoff = Date.now() - 60000;
     const doc = await SystemHealth.findOne({ key: 'main' }).lean();
     if (!doc) return 0;
