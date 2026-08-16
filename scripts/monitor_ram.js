@@ -87,9 +87,24 @@ function main() {
     const p = prev[name];
     if (p && s.restarts > p.restarts) {
       alerts.push(`🔄 ${name}: +${s.restarts - p.restarts} restart(s) (total ${s.restarts}) — ${s.memMb}MB`);
+    } else if (p && s.restarts < p.restarts) {
+      // Counter went backwards: the process was deleted + recreated (deploy),
+      // which resets PM2's restart counter to 0. Report the reset explicitly so
+      // the group never reads "0 reinicios" when the process has restarted many
+      // times before (e.g. fomo-scraper: 34 → 0 tras recreación).
+      alerts.push(`🔄 ${name}: contador de reinicios RESETEADO por recreación (${p.restarts} → ${s.restarts}) — ${s.memMb}MB`);
+    } else if (!p) {
+      // New process in PM2 (first snapshot after creation).
+      alerts.push(`🆕 ${name}: nuevo en PM2 (r${s.restarts}) — ${s.memMb}MB`);
     }
     if (s.status !== 'online') {
       alerts.push(`⚠️ ${name}: estado ${s.status}`);
+    }
+  }
+  // Processes that were in the previous snapshot but no longer exist (deleted).
+  for (const name of Object.keys(prev)) {
+    if (!cur[name]) {
+      alerts.push(`🗑️ ${name}: eliminado de PM2`);
     }
   }
 
