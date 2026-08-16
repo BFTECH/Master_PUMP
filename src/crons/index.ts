@@ -20,6 +20,7 @@ import { bondingCurveTrackerCron } from '../workers/BondingCurveTrackerCron';
 import { smartWalletPerformanceTrackerCron } from '../engines/smartMoney/SmartWalletPerformanceTracker';
 import { dailyGuideCron } from '../workers/DailyGuideCron';
 import { scraperHealthCron } from '../workers/ScraperHealthCron';
+import { resolverApiHealthCron } from '../workers/ResolverApiHealthCron';
 import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
 
 async function startCrons() {
@@ -54,6 +55,9 @@ async function startCrons() {
 
   // Start FOMO scraper health cron (alerts if the headless scraper goes down or loses session)
   scraperHealthCron.start();
+
+  // Start fomo-resolver-api health cron (alerts on OOM restart bursts or heap near ceiling)
+  resolverApiHealthCron.start();
 
   // Start FOMO ROI tracker cron (updates ROI since signal for the daily winners report)
   fomoRoiTrackerCron.start();
