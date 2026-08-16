@@ -7,13 +7,13 @@
  * reachable:
  *
  *   GET https://api.dexscreener.com/latest/dex/tokens/{mint}
- *     → priceUsd + priceChange { m5, h1, h6, h24 }
+ *     → priceUsd + priceChange { m5, h1, h6, h24 } + volume { m5, h1, h6, h24 }
  *
  * The priceChange percentages are inverted to reconstruct up to 5 price points
- * (24h → 6h → 1h → 5m → now), then drawn as an area line chart with pure JS +
- * `pngjs` (no native canvas, ~tens of ms). This is a thumbnail, not a full
- * candlestick chart — the caption carries the numbers, the chart conveys the
- * shape of the move.
+ * (24h → 6h → 1h → 5m → now), then drawn as an area line chart + volume bars
+ * with pure JS + `pngjs` (no native canvas, ~tens of ms). Everything below is
+ * derived from ONE DexScreener response — improving the visuals adds ZERO
+ * network latency.
  */
 import { PNG } from 'pngjs';
 import { logger } from '../../shared/logger';
@@ -24,7 +24,9 @@ const W = 800;
 const H = 400;
 const PAD_TOP = 30;
 const PAD_SIDE = 12;
-const PAD_BOTTOM = 10;
+const PAD_BOTTOM = 16;   // timeframe labels
+const VOLUME_H = 46;     // volume bars panel
+const PRICE_GUTTER = 64; // right-side space for price labels
 
 // ── Colors (RGBA) ────────────────────────────────────────────────────────────
 const BG: [number, number, number, number] = [11, 14, 20, 255];      // #0b0e14
@@ -33,11 +35,16 @@ const GREEN: [number, number, number, number] = [34, 197, 94, 255];   // #22c55e
 const RED: [number, number, number, number] = [239, 68, 68, 255];     // #ef4444
 const AREA_GREEN: [number, number, number, number] = [17, 46, 32, 255];
 const AREA_RED: [number, number, number, number] = [46, 17, 24, 255];
+const VOL_GREEN: [number, number, number, number] = [34, 197, 94, 110];
+const VOL_RED: [number, number, number, number] = [239, 68, 68, 110];
 const TEXT: [number, number, number, number] = [156, 163, 175, 255];  // #9ca3af
+const TEXT_DIM: [number, number, number, number] = [100, 110, 128, 255];
 
 export interface PricePoint {
-  t: number;    // epoch ms
+  t: number;       // epoch ms
   price: number;
+  label?: string;  // timeframe label ("24H", "6H", "1H", "5M", "AHORA")
+  volume?: number; // USD volume for that window (historical points only)
 }
 
 function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
@@ -46,7 +53,7 @@ function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
   return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(id));
 }
 
-// ── Tiny 3×5 bitmap font (digits + a few symbols) ────────────────────────────
+// ── Tiny 3×5 bitmap font ─────────────────────────────────────────────────────
 const GLYPHS: Record<string, string[]> = {
   '0': ['###', '#.#', '#.#', '#.#', '###'],
   '1': ['.#.', '##.', '.#.', '.#.', '###'],
@@ -63,8 +70,13 @@ const GLYPHS: Record<string, string[]> = {
   '+': ['...', '.#.', '###', '.#.', '...'],
   '$': ['.#.', '###', '#..', '###', '.#.'],
   '%': ['#.#', '..#', '.#.', '#..', '#.#'],
-  'k': ['#..', '#.#', '##.', '#.#', '#.#'],
   'K': ['#.#', '#.#', '##.', '#.#', '#.#'],
+  'k': ['#..', '#.#', '##.', '#.#', '#.#'],
+  'A': ['.#.', '#.#', '###', '#.#', '#.#'],
+  'H': ['#.#', '#.#', '###', '#.#', '#.#'],
+  'O': ['###', '#.#', '#.#', '#.#', '###'],
+  'R': ['###', '#.#', '###', '#.#', '#.#'],
+  'M': ['#.#', '###', '#.#', '#.#', '#.#'],
 };
 
 function setPx(png: PNG, x: number, y: number, c: [number, number, number, number]): void {
@@ -74,6 +86,18 @@ function setPx(png: PNG, x: number, y: number, c: [number, number, number, numbe
   png.data[i + 1] = c[1];
   png.data[i + 2] = c[2];
   png.data[i + 3] = c[3];
+}
+
+/** Blend a semi-transparent color over the existing pixel (for gradient fill). */
+function blendPx(png: PNG, x: number, y: number, c: [number, number, number, number], alpha: number): void {
+  if (x < 0 || y < 0 || x >= png.width || y >= png.height) return;
+  const i = (y * png.width + x) << 2;
+  const a = alpha / 255;
+  png.data[i] = Math.round(png.data[i] * (1 - a) + c[0] * a);
+  png.data[i + 1] = Math.round(png.data[i + 1] * (1 - a) + c[1] * a);
+  png.data[i + 2] = Math.round(png.data[i + 2] * (1 - a) + c[2] * a);
+  // keep alpha opaque
+  png.data[i + 3] = 255;
 }
 
 function fillRect(png: PNG, x0: number, y0: number, x1: number, y1: number, c: [number, number, number, number]): void {
@@ -94,7 +118,7 @@ function drawText(png: PNG, x: number, y: number, str: string, c: [number, numbe
           }
         }
       }
-      cx += 4 * scale; // 3px glyph + 1px spacing
+      cx += 4 * scale;
     } else {
       cx += 3 * scale;
     }
@@ -115,8 +139,8 @@ function fmtPrice(p: number): string {
 }
 
 /**
- * Renders the reconstructed price points as an area line chart and returns a
- * PNG buffer. Pure JS (pngjs), ~tens of ms.
+ * Renders the reconstructed price points as an area line chart with volume
+ * bars, price/timeframe labels and a current-price line. Pure JS (pngjs).
  */
 export function renderSparkline(points: PricePoint[]): Buffer {
   const png = new PNG({ width: W, height: H });
@@ -126,19 +150,25 @@ export function renderSparkline(points: PricePoint[]): Buffer {
   const min = Math.min(...prices);
   const max = Math.max(...prices);
   const span = max - min || 1;
+
   const chartTop = PAD_TOP;
-  const chartBottom = H - 1 - PAD_BOTTOM;
+  const chartBottom = H - 1 - PAD_BOTTOM - VOLUME_H;
   const chartLeft = PAD_SIDE;
-  const chartRight = W - 1 - PAD_SIDE;
+  const chartRight = W - 1 - PAD_SIDE - PRICE_GUTTER;
   const chartW = chartRight - chartLeft;
   const chartH = chartBottom - chartTop;
 
   const yFor = (price: number) => Math.round(chartBottom - ((price - min) / span) * chartH);
 
-  // Horizontal grid (4 divisions)
+  // ── Grid + price labels (min / mid / max) ─────────────────────────────────
   for (let i = 0; i <= 4; i++) {
     const gy = Math.round(chartTop + (chartH * i) / 4);
     for (let x = chartLeft; x <= chartRight; x++) setPx(png, x, gy, GRID);
+    const price = max - (span * i) / 4;
+    if (i === 0 || i === 2 || i === 4) {
+      const label = fmtPrice(price);
+      drawText(png, chartRight + 8, gy - 5, label, i === 0 ? TEXT : TEXT_DIM, 2);
+    }
   }
 
   const n = points.length;
@@ -149,9 +179,8 @@ export function renderSparkline(points: PricePoint[]): Buffer {
   const lineColor = up ? GREEN : RED;
   const areaColor = up ? AREA_GREEN : AREA_RED;
 
-  // Area fill (interpolate the line at every integer x, fill down to bottom)
+  // ── Gradient area fill (opaque near the line, fading to the bottom) ───────
   for (let x = xs[0]; x <= xs[n - 1]; x++) {
-    // linear interpolate y across equally-spaced xs
     let yLine: number;
     if (n === 1) {
       yLine = ys[0];
@@ -162,10 +191,14 @@ export function renderSparkline(points: PricePoint[]): Buffer {
       const frac = seg - i;
       yLine = ys[i] + (ys[i + 1] - ys[i]) * frac;
     }
-    for (let y = Math.round(yLine); y <= chartBottom; y++) setPx(png, x, y, areaColor);
+    const yl = Math.round(yLine);
+    for (let y = yl; y <= chartBottom; y++) {
+      const t = (y - yl) / Math.max(chartBottom - yl, 1);
+      blendPx(png, x, y, areaColor, Math.round(120 * (1 - t)));
+    }
   }
 
-  // Line (2px) + points
+  // ── Line (2px) + points ────────────────────────────────────────────────────
   for (let i = 0; i < n - 1; i++) {
     const steps = Math.max(Math.abs(xs[i + 1] - xs[i]), Math.abs(ys[i + 1] - ys[i]), 1);
     for (let s = 0; s <= steps; s++) {
@@ -176,16 +209,47 @@ export function renderSparkline(points: PricePoint[]): Buffer {
   }
   for (let i = 0; i < n; i++) fillRect(png, xs[i] - 2, ys[i] - 2, xs[i] + 2, ys[i] + 2, lineColor);
 
-  // Labels: current price (top-left), full-window % change (top-right)
+  // ── Current price dashed line + tag ────────────────────────────────────────
+  const lastY = ys[n - 1];
+  for (let x = chartLeft; x <= chartRight; x += 7) {
+    for (let dx = 0; dx < 4 && x + dx <= chartRight; dx++) setPx(png, x + dx, lastY, lineColor);
+  }
   const nowLabel = fmtPrice(prices[n - 1]);
-  drawText(png, chartLeft, 6, nowLabel, TEXT, 2);
+  fillRect(png, chartRight + 4, lastY - 6, chartRight + 4 + textWidth(nowLabel, 2) + 3, lastY + 6, lineColor);
+  drawText(png, chartRight + 6, lastY - 5, nowLabel, [11, 14, 20, 255], 2);
 
+  // ── Volume bars ────────────────────────────────────────────────────────────
+  const vols = points.map((p) => p.volume || 0);
+  const maxVol = Math.max(...vols, 0);
+  const volTop = chartBottom + 6;
+  const volBottom = H - 1 - PAD_BOTTOM;
+  if (maxVol > 0) {
+    const barW = Math.max(3, Math.floor((chartW / Math.max(n, 1)) * 0.5));
+    points.forEach((p, i) => {
+      if (!p.volume || p.volume <= 0) return;
+      const bh = Math.max(2, Math.round((p.volume / maxVol) * (volBottom - volTop)));
+      const bx = xs[i] - Math.floor(barW / 2);
+      fillRect(png, bx, volBottom - bh, bx + barW, volBottom, up ? VOL_GREEN : VOL_RED);
+    });
+    // subtle volume baseline
+    for (let x = chartLeft; x <= chartRight; x++) setPx(png, x, volBottom, GRID);
+  }
+
+  // ── Top labels: current price (left), % change (right) ────────────────────
+  drawText(png, chartLeft, 6, nowLabel, lineColor, 2);
   if (n >= 2 && prices[0] > 0) {
     const pct = ((prices[n - 1] - prices[0]) / prices[0]) * 100;
     const label = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
-    const w = textWidth(label, 2);
-    drawText(png, chartRight - w, 6, label, up ? GREEN : RED, 2);
+    drawText(png, W - 1 - PAD_SIDE - textWidth(label, 2), 6, label, lineColor, 2);
   }
+
+  // ── Timeframe labels (bottom) ──────────────────────────────────────────────
+  points.forEach((p, i) => {
+    if (!p.label) return;
+    const w = textWidth(p.label, 2);
+    const lx = Math.max(chartLeft, Math.min(chartRight - w, xs[i] - Math.floor(w / 2)));
+    drawText(png, lx, H - 1 - PAD_BOTTOM + 2, p.label, i === n - 1 ? lineColor : TEXT_DIM, 2);
+  });
 
   return PNG.sync.write(png);
 }
@@ -196,9 +260,8 @@ interface DexData {
 }
 
 /**
- * Fetches the token's DexScreener data (most-liquid pair + price trajectory)
- * and reconstructs up to 5 points (24h → 6h → 1h → 5m → now) from priceChange
- * percentages. Returns empty points when the token has no usable history.
+ * Fetches the token's DexScreener data (most-liquid pair, price + volume) and
+ * reconstructs up to 5 price points (24h → 6h → 1h → 5m → now).
  */
 async function fetchDexData(mint: string): Promise<DexData> {
   try {
@@ -219,21 +282,30 @@ async function fetchDexData(mint: string): Promise<DexData> {
     if (!isFinite(now) || now <= 0) return { pairAddress, points: [] };
 
     const pc = pair?.priceChange || {};
+    const vol = pair?.volume || {};
     const nowMs = Date.now();
     const points: PricePoint[] = [];
-    const windows: Array<[string, number]> = [
-      ['h24', 24 * 3600 * 1000],
-      ['h6', 6 * 3600 * 1000],
-      ['h1', 3600 * 1000],
-      ['m5', 5 * 60 * 1000],
+    const windows: Array<[string, string, number]> = [
+      ['h24', '24H', 24 * 3600 * 1000],
+      ['h6', '6H', 6 * 3600 * 1000],
+      ['h1', '1H', 3600 * 1000],
+      ['m5', '5M', 5 * 60 * 1000],
     ];
-    for (const [key, offsetMs] of windows) {
+    for (const [key, label, offsetMs] of windows) {
       const pct = Number(pc[key]);
       if (pc[key] == null || !isFinite(pct)) continue;
       const price = now / (1 + pct / 100);
-      if (isFinite(price) && price > 0) points.push({ t: nowMs - offsetMs, price });
+      if (isFinite(price) && price > 0) {
+        const v = Number(vol[key]);
+        points.push({
+          t: nowMs - offsetMs,
+          price,
+          label,
+          volume: isFinite(v) && v > 0 ? v : undefined,
+        });
+      }
     }
-    points.push({ t: nowMs, price: now });
+    points.push({ t: nowMs, price: now, label: 'AHORA' });
     return { pairAddress, points };
   } catch (e: any) {
     logger.debug(`[FOMO_CHART] dex fetch failed for ${mint}: ${e.message}`);
@@ -265,7 +337,7 @@ class FomoChartService {
    */
   public async getChartThumbnail(mint: string): Promise<Buffer | null> {
     const dex = await this.getDexData(mint);
-    if (dex.points.length < 2) return null; // need at least two points for a shape
+    if (dex.points.length < 2) return null;
 
     const hit = this.cache.get(mint);
     if (hit && hit.buffer) return hit.buffer;
