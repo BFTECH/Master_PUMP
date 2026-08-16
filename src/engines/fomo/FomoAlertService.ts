@@ -4,10 +4,14 @@ import { config } from '../../shared/config';
 import { FomoBuyEvent } from './types';
 import { ConvergenceBufferItem } from '../smartMoney/ConvergenceDetector';
 import { fomoSignalControlService } from './FomoSignalControlService';
+import { fomoChartService } from './FomoChartService';
 
 class FomoAlertService {
   private bot: Telegraf | null = null;
   public recentSignals: Array<{ title: string, confidence: number, timestamp: number, buyers: string[] }> = [];
+  // messageId → whether it was sent as a chart photo or plain text (so updates
+  // use the matching edit method). Rebuilt lazily after a restart.
+  private mediaTypeByMessageId = new Map<number, 'photo' | 'text'>();
 
   public init(): void {
     if (!config.telegramToken) {
@@ -42,30 +46,65 @@ class FomoAlertService {
     }
 
     const message = this.formatCanonicalAlert(item, signalType, intelligence);
+    // Open the DexScreener chart DIRECTLY (pair page), not the token search page.
+    const dexUrl = await this.resolveDexUrl(item.mint);
     const keyboard = Markup.inlineKeyboard([
       [Markup.button.url('👻 COMPRAR', `https://phantom.app/ul/v1/swap/?buy=solana%3A101%2Faddress%3A${item.mint}`)],
-      [Markup.button.url('📊 DexScreener', `https://dexscreener.com/solana/${item.mint}`)],
+      [Markup.button.url('📊 DexScreener', dexUrl)],
     ]);
 
     try {
       if (this.bot) {
         if (item.messageId) {
-          // Update existing message
-          await this.bot.telegram.editMessageText(chatId, item.messageId, undefined, message, {
-            parse_mode: 'HTML',
-            link_preview_options: { is_disabled: false },
-            reply_markup: keyboard.reply_markup,
-          });
+          // Update existing message (keep the original chart snapshot).
+          const mediaType = this.mediaTypeByMessageId.get(item.messageId) || 'photo';
+          if (mediaType === 'photo') {
+            try {
+              await this.bot.telegram.editMessageCaption(chatId, item.messageId, undefined, message, {
+                parse_mode: 'HTML',
+                reply_markup: keyboard.reply_markup,
+              });
+            } catch (e: any) {
+              // The original was likely a text fallback (no photo) — retry as text.
+              this.mediaTypeByMessageId.set(item.messageId, 'text');
+              await this.bot.telegram.editMessageText(chatId, item.messageId, undefined, message, {
+                parse_mode: 'HTML',
+                link_preview_options: { is_disabled: false },
+                reply_markup: keyboard.reply_markup,
+              });
+            }
+          } else {
+            await this.bot.telegram.editMessageText(chatId, item.messageId, undefined, message, {
+              parse_mode: 'HTML',
+              link_preview_options: { is_disabled: false },
+              reply_markup: keyboard.reply_markup,
+            });
+          }
           logger.info(`[FOMO_ALERT] Updated Canonical Signal for ${item.mint}`);
         } else {
-          // Send new message
-          const sent = await this.bot.telegram.sendMessage(chatId, message, {
-            parse_mode: 'HTML',
-            link_preview_options: { is_disabled: false },
-            reply_markup: keyboard.reply_markup,
-          });
-          logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal for ${item.mint} (msgId: ${sent.message_id})`);
-          item.messageId = sent.message_id;
+          // New signal: send the chart thumbnail as a photo with the signal as
+          // caption (clicking the photo opens it full-screen in Telegram). If
+          // the thumbnail can't be generated in time, fall back to plain text.
+          const chartBuf = await this.generateChart(item.mint);
+          if (chartBuf) {
+            const sent = await this.bot.telegram.sendPhoto(chatId, { source: chartBuf }, {
+              caption: message,
+              parse_mode: 'HTML',
+              reply_markup: keyboard.reply_markup,
+            });
+            item.messageId = sent.message_id;
+            this.mediaTypeByMessageId.set(sent.message_id, 'photo');
+            logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (with chart) for ${item.mint} (msgId: ${sent.message_id})`);
+          } else {
+            const sent = await this.bot.telegram.sendMessage(chatId, message, {
+              parse_mode: 'HTML',
+              link_preview_options: { is_disabled: false },
+              reply_markup: keyboard.reply_markup,
+            });
+            item.messageId = sent.message_id;
+            this.mediaTypeByMessageId.set(sent.message_id, 'text');
+            logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (text fallback) for ${item.mint} (msgId: ${sent.message_id})`);
+          }
         }
 
         // --- Cache for UI Dashboard (Bounded: max 5) ---
@@ -95,6 +134,38 @@ class FomoAlertService {
     return undefined;
   }
 
+  /**
+   * Resolves the DexScreener embed URL (chart-only view, opens the chart
+   * directly on mobile too). Falls back to the token URL when the pair can't
+   * be resolved (e.g. brand-new token).
+   */
+  private async resolveDexUrl(mint: string): Promise<string> {
+    const embed = 'embed=1&theme=dark&info=0';
+    try {
+      const pair = await fomoChartService.getPairAddress(mint);
+      if (pair) return `https://dexscreener.com/solana/${pair}?${embed}`;
+    } catch (e: any) {
+      logger.debug(`[FOMO_ALERT] dex pair resolve failed for ${mint}: ${e.message}`);
+    }
+    return `https://dexscreener.com/solana/${mint}?${embed}`;
+  }
+
+  /**
+   * Generates the chart thumbnail with a hard time cap so a slow DexScreener
+   * call never stalls the signal. Returns null → caller falls back to text.
+   */
+  private async generateChart(mint: string): Promise<Buffer | null> {
+    try {
+      return await Promise.race([
+        fomoChartService.getChartThumbnail(mint),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+      ]);
+    } catch (e: any) {
+      logger.debug(`[FOMO_ALERT] chart generation failed for ${mint}: ${e.message}`);
+      return null;
+    }
+  }
+
   private formatCanonicalAlert(
     item: ConvergenceBufferItem,
     signalType: 'FOMO_TOP_TRADER' | 'FOMO_TOKEN',
@@ -120,6 +191,15 @@ class FomoAlertService {
 
     const totalSpent = buyers.reduce((sum, b) => sum + b.solSpent, 0);
 
+    // First Buy in Venezuela local time (America/Caracas, UTC-4, no DST).
+    const veTime = new Intl.DateTimeFormat('es-VE', {
+      timeZone: 'America/Caracas',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date(item.firstBuyAt));
+
     return `
 ${title}
 
@@ -133,7 +213,7 @@ Probability: ${(intelligence.calibratedProb * 100).toFixed(1)}%
 ${buyersList}
 
 💰 <b>Total Inflow:</b> ${totalSpent.toFixed(2)} SOL
-⏱ <b>First Buy:</b> ${new Date(item.firstBuyAt).toLocaleTimeString()}
+⏱ <b>First Buy 🇻🇪:</b> ${veTime}
 `.trim();
   }
 }

@@ -1,0 +1,287 @@
+/**
+ * FomoChartService — low-latency chart thumbnail for FOMO signals.
+ * =============================================================================
+ * Free OHLCV sources (GeckoTerminal, DexScreener candles, Birdeye, pump.fun)
+ * are rate-limited / Cloudflare-blocked from the VPS, so this renders a
+ * lightweight SPARKLINE from DexScreener's token endpoint, which is reliably
+ * reachable:
+ *
+ *   GET https://api.dexscreener.com/latest/dex/tokens/{mint}
+ *     → priceUsd + priceChange { m5, h1, h6, h24 }
+ *
+ * The priceChange percentages are inverted to reconstruct up to 5 price points
+ * (24h → 6h → 1h → 5m → now), then drawn as an area line chart with pure JS +
+ * `pngjs` (no native canvas, ~tens of ms). This is a thumbnail, not a full
+ * candlestick chart — the caption carries the numbers, the chart conveys the
+ * shape of the move.
+ */
+import { PNG } from 'pngjs';
+import { logger } from '../../shared/logger';
+
+const DEXSCREENER_TOKEN_API = 'https://api.dexscreener.com/latest/dex/tokens';
+
+const W = 800;
+const H = 400;
+const PAD_TOP = 30;
+const PAD_SIDE = 12;
+const PAD_BOTTOM = 10;
+
+// ── Colors (RGBA) ────────────────────────────────────────────────────────────
+const BG: [number, number, number, number] = [11, 14, 20, 255];      // #0b0e14
+const GRID: [number, number, number, number] = [26, 31, 46, 255];     // #1a1f2e
+const GREEN: [number, number, number, number] = [34, 197, 94, 255];   // #22c55e
+const RED: [number, number, number, number] = [239, 68, 68, 255];     // #ef4444
+const AREA_GREEN: [number, number, number, number] = [17, 46, 32, 255];
+const AREA_RED: [number, number, number, number] = [46, 17, 24, 255];
+const TEXT: [number, number, number, number] = [156, 163, 175, 255];  // #9ca3af
+
+export interface PricePoint {
+  t: number;    // epoch ms
+  price: number;
+}
+
+function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(id));
+}
+
+// ── Tiny 3×5 bitmap font (digits + a few symbols) ────────────────────────────
+const GLYPHS: Record<string, string[]> = {
+  '0': ['###', '#.#', '#.#', '#.#', '###'],
+  '1': ['.#.', '##.', '.#.', '.#.', '###'],
+  '2': ['###', '..#', '###', '#..', '###'],
+  '3': ['###', '..#', '###', '..#', '###'],
+  '4': ['#.#', '#.#', '###', '..#', '..#'],
+  '5': ['###', '#..', '###', '..#', '###'],
+  '6': ['###', '#..', '###', '#.#', '###'],
+  '7': ['###', '..#', '..#', '..#', '..#'],
+  '8': ['###', '#.#', '###', '#.#', '###'],
+  '9': ['###', '#.#', '###', '..#', '###'],
+  '.': ['...', '...', '...', '...', '.#.'],
+  '-': ['...', '...', '###', '...', '...'],
+  '+': ['...', '.#.', '###', '.#.', '...'],
+  '$': ['.#.', '###', '#..', '###', '.#.'],
+  '%': ['#.#', '..#', '.#.', '#..', '#.#'],
+  'k': ['#..', '#.#', '##.', '#.#', '#.#'],
+  'K': ['#.#', '#.#', '##.', '#.#', '#.#'],
+};
+
+function setPx(png: PNG, x: number, y: number, c: [number, number, number, number]): void {
+  if (x < 0 || y < 0 || x >= png.width || y >= png.height) return;
+  const i = (y * png.width + x) << 2;
+  png.data[i] = c[0];
+  png.data[i + 1] = c[1];
+  png.data[i + 2] = c[2];
+  png.data[i + 3] = c[3];
+}
+
+function fillRect(png: PNG, x0: number, y0: number, x1: number, y1: number, c: [number, number, number, number]): void {
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) setPx(png, x, y, c);
+  }
+}
+
+function drawText(png: PNG, x: number, y: number, str: string, c: [number, number, number, number], scale = 2): void {
+  let cx = x;
+  for (const ch of str) {
+    const glyph = GLYPHS[ch];
+    if (glyph) {
+      for (let gy = 0; gy < 5; gy++) {
+        for (let gx = 0; gx < 3; gx++) {
+          if (glyph[gy][gx] === '#') {
+            fillRect(png, cx + gx * scale, y + gy * scale, cx + gx * scale + scale - 1, y + gy * scale + scale - 1, c);
+          }
+        }
+      }
+      cx += 4 * scale; // 3px glyph + 1px spacing
+    } else {
+      cx += 3 * scale;
+    }
+  }
+}
+
+function textWidth(str: string, scale = 2): number {
+  let w = 0;
+  for (const ch of str) w += GLYPHS[ch] ? 4 * scale : 3 * scale;
+  return w;
+}
+
+function fmtPrice(p: number): string {
+  if (p >= 1000) return `$${(p / 1000).toFixed(1)}K`;
+  if (p >= 1) return `$${p.toFixed(2)}`;
+  if (p >= 0.01) return `$${p.toFixed(4)}`;
+  return `$${p.toPrecision(3)}`;
+}
+
+/**
+ * Renders the reconstructed price points as an area line chart and returns a
+ * PNG buffer. Pure JS (pngjs), ~tens of ms.
+ */
+export function renderSparkline(points: PricePoint[]): Buffer {
+  const png = new PNG({ width: W, height: H });
+  fillRect(png, 0, 0, W - 1, H - 1, BG);
+
+  const prices = points.map((p) => p.price);
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  const span = max - min || 1;
+  const chartTop = PAD_TOP;
+  const chartBottom = H - 1 - PAD_BOTTOM;
+  const chartLeft = PAD_SIDE;
+  const chartRight = W - 1 - PAD_SIDE;
+  const chartW = chartRight - chartLeft;
+  const chartH = chartBottom - chartTop;
+
+  const yFor = (price: number) => Math.round(chartBottom - ((price - min) / span) * chartH);
+
+  // Horizontal grid (4 divisions)
+  for (let i = 0; i <= 4; i++) {
+    const gy = Math.round(chartTop + (chartH * i) / 4);
+    for (let x = chartLeft; x <= chartRight; x++) setPx(png, x, gy, GRID);
+  }
+
+  const n = points.length;
+  const xs = points.map((_, i) => Math.round(chartLeft + (i / Math.max(n - 1, 1)) * chartW));
+  const ys = points.map((p) => yFor(p.price));
+
+  const up = prices[n - 1] >= prices[0];
+  const lineColor = up ? GREEN : RED;
+  const areaColor = up ? AREA_GREEN : AREA_RED;
+
+  // Area fill (interpolate the line at every integer x, fill down to bottom)
+  for (let x = xs[0]; x <= xs[n - 1]; x++) {
+    // linear interpolate y across equally-spaced xs
+    let yLine: number;
+    if (n === 1) {
+      yLine = ys[0];
+    } else {
+      const f = (x - xs[0]) / (xs[n - 1] - xs[0]);
+      const seg = f * (n - 1);
+      const i = Math.min(Math.floor(seg), n - 2);
+      const frac = seg - i;
+      yLine = ys[i] + (ys[i + 1] - ys[i]) * frac;
+    }
+    for (let y = Math.round(yLine); y <= chartBottom; y++) setPx(png, x, y, areaColor);
+  }
+
+  // Line (2px) + points
+  for (let i = 0; i < n - 1; i++) {
+    const steps = Math.max(Math.abs(xs[i + 1] - xs[i]), Math.abs(ys[i + 1] - ys[i]), 1);
+    for (let s = 0; s <= steps; s++) {
+      const x = Math.round(xs[i] + ((xs[i + 1] - xs[i]) * s) / steps);
+      const y = Math.round(ys[i] + ((ys[i + 1] - ys[i]) * s) / steps);
+      fillRect(png, x - 1, y - 1, x + 1, y + 1, lineColor);
+    }
+  }
+  for (let i = 0; i < n; i++) fillRect(png, xs[i] - 2, ys[i] - 2, xs[i] + 2, ys[i] + 2, lineColor);
+
+  // Labels: current price (top-left), full-window % change (top-right)
+  const nowLabel = fmtPrice(prices[n - 1]);
+  drawText(png, chartLeft, 6, nowLabel, TEXT, 2);
+
+  if (n >= 2 && prices[0] > 0) {
+    const pct = ((prices[n - 1] - prices[0]) / prices[0]) * 100;
+    const label = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+    const w = textWidth(label, 2);
+    drawText(png, chartRight - w, 6, label, up ? GREEN : RED, 2);
+  }
+
+  return PNG.sync.write(png);
+}
+
+interface DexData {
+  pairAddress: string | null;
+  points: PricePoint[];
+}
+
+/**
+ * Fetches the token's DexScreener data (most-liquid pair + price trajectory)
+ * and reconstructs up to 5 points (24h → 6h → 1h → 5m → now) from priceChange
+ * percentages. Returns empty points when the token has no usable history.
+ */
+async function fetchDexData(mint: string): Promise<DexData> {
+  try {
+    const res = await fetchWithTimeout(`${DEXSCREENER_TOKEN_API}/${mint}`, 5000);
+    if (!res.ok) return { pairAddress: null, points: [] };
+    const data: any = await res.json();
+    const pairs: any[] = data?.pairs || [];
+    if (pairs.length === 0) return { pairAddress: null, points: [] };
+
+    const pair = pairs.reduce((best: any, p: any) => {
+      const bestLiq = Number(best?.liquidity?.usd) || 0;
+      const pLiq = Number(p?.liquidity?.usd) || 0;
+      return pLiq > bestLiq ? p : best;
+    }, pairs[0]);
+
+    const pairAddress: string | null = pair?.pairAddress || null;
+    const now = Number(pair?.priceUsd);
+    if (!isFinite(now) || now <= 0) return { pairAddress, points: [] };
+
+    const pc = pair?.priceChange || {};
+    const nowMs = Date.now();
+    const points: PricePoint[] = [];
+    const windows: Array<[string, number]> = [
+      ['h24', 24 * 3600 * 1000],
+      ['h6', 6 * 3600 * 1000],
+      ['h1', 3600 * 1000],
+      ['m5', 5 * 60 * 1000],
+    ];
+    for (const [key, offsetMs] of windows) {
+      const pct = Number(pc[key]);
+      if (pc[key] == null || !isFinite(pct)) continue;
+      const price = now / (1 + pct / 100);
+      if (isFinite(price) && price > 0) points.push({ t: nowMs - offsetMs, price });
+    }
+    points.push({ t: nowMs, price: now });
+    return { pairAddress, points };
+  } catch (e: any) {
+    logger.debug(`[FOMO_CHART] dex fetch failed for ${mint}: ${e.message}`);
+    return { pairAddress: null, points: [] };
+  }
+}
+
+class FomoChartService {
+  private cache = new Map<string, { dex: DexData; buffer: Buffer | null; at: number }>();
+  private readonly TTL_MS = 5 * 60 * 1000;
+  private readonly MAX_CACHE = 50;
+
+  private async getDexData(mint: string): Promise<DexData> {
+    const hit = this.cache.get(mint);
+    if (hit && Date.now() - hit.at < this.TTL_MS) return hit.dex;
+
+    const dex = await fetchDexData(mint);
+    if (this.cache.size >= this.MAX_CACHE) {
+      const firstKey = this.cache.keys().next().value;
+      if (firstKey !== undefined) this.cache.delete(firstKey);
+    }
+    this.cache.set(mint, { dex, buffer: null, at: Date.now() });
+    return dex;
+  }
+
+  /**
+   * Returns a PNG thumbnail for the token, or null when no usable price data
+   * is available (caller should fall back to a text-only alert).
+   */
+  public async getChartThumbnail(mint: string): Promise<Buffer | null> {
+    const dex = await this.getDexData(mint);
+    if (dex.points.length < 2) return null; // need at least two points for a shape
+
+    const hit = this.cache.get(mint);
+    if (hit && hit.buffer) return hit.buffer;
+
+    const buffer = renderSparkline(dex.points);
+    if (hit) hit.buffer = buffer;
+    return buffer;
+  }
+
+  /**
+   * Returns the most-liquid pair address (used to open the DexScreener chart
+   * DIRECTLY via /solana/{pair}, skipping the token search/redirect page).
+   */
+  public async getPairAddress(mint: string): Promise<string | null> {
+    return (await this.getDexData(mint)).pairAddress;
+  }
+}
+
+export const fomoChartService = new FomoChartService();
