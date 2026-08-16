@@ -3,6 +3,7 @@ import { FomoBuyEvent } from '../fomo/types';
 import { signalSourceGate } from '../fomo/SignalSourceGate';
 import { signalSourceModeService } from '../fomo/SignalSourceModeService';
 import { fomoAlertService } from '../fomo/FomoAlertService';
+import { fetchTokenInfo } from '../fomo/FomoMarketCap';
 import { OnChainValidator } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
 import { FomoConvergenceIntelligence } from '../fomo/FomoConvergenceIntelligence';
@@ -132,6 +133,19 @@ export class ConvergenceDetectorService {
         marketCapAtTrigger: event.marketCap || item.marketCapAtTrigger,
         signaled: false
       };
+    }
+
+    // Feed signals carry no symbol/marketCap (the swap feed has only addresses +
+    // amounts). Enrich once per token so the alert shows $SYMBOL and a real MC
+    // instead of "$??"/"N/A". No-op once enriched (guard short-circuits).
+    if (!item.tokenSymbol || !item.marketCapAtTrigger) {
+      try {
+        const info = await fetchTokenInfo(item.mint);
+        if (!item.tokenSymbol && info.symbol) item.tokenSymbol = info.symbol;
+        if (!item.marketCapAtTrigger && info.marketCap > 0) item.marketCapAtTrigger = info.marketCap;
+      } catch (e: any) {
+        logger.debug(`[CONVERGENCE] token enrich failed for ${item.mint}: ${e.message}`);
+      }
     }
 
     // Update buffer with this buyer
