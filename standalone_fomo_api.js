@@ -23,6 +23,27 @@ const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 let gtQueue = Promise.resolve();
 const tokenSnapCache = new Map(); // token → { at, snapshot }
 
+// Bound the snapshot cache to avoid unbounded heap growth (OOM). The dedup
+// only needs ~60s freshness, but we keep a small 5-min buffer plus a hard cap.
+const SNAP_CACHE_TTL_MS = 5 * 60 * 1000;
+const SNAP_CACHE_MAX = 50;
+
+function pruneTokenSnapCache() {
+  const now = Date.now();
+  for (const [token, entry] of tokenSnapCache) {
+    if (now - entry.at > SNAP_CACHE_TTL_MS) tokenSnapCache.delete(token);
+  }
+  while (tokenSnapCache.size > SNAP_CACHE_MAX) {
+    let oldestToken = null;
+    let oldestAt = Infinity;
+    for (const [token, entry] of tokenSnapCache) {
+      if (entry.at < oldestAt) { oldestAt = entry.at; oldestToken = token; }
+    }
+    if (oldestToken === null) break;
+    tokenSnapCache.delete(oldestToken);
+  }
+}
+
 function gtDelay() {
   gtQueue = gtQueue.then(() => new Promise((r) => setTimeout(r, 2500)));
   return gtQueue;
@@ -37,6 +58,7 @@ function tradedToken(swap) {
 }
 
 async function captureTokenSnapshot(token) {
+  pruneTokenSnapCache();
   const cached = tokenSnapCache.get(token);
   if (cached && Date.now() - cached.at < 60000) return cached.snapshot;
 

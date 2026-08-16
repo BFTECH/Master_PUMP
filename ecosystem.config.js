@@ -127,7 +127,7 @@ module.exports = {
     {
       name: 'fomo-resolver-api',
       script: './standalone_fomo_api.js',
-      node_args: '--max-old-space-size=96',
+      node_args: '--max-old-space-size=128',
       max_memory_restart: '160M',
       watch: false,
       env_production: {
