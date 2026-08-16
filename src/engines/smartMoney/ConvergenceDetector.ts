@@ -142,6 +142,12 @@ export class ConvergenceDetectorService {
     }
 
     const now = Date.now();
+    // Real buy time (FOMO's `createdAt`, carried as event.timestamp). Guard
+    // against clock skew / future-dated timestamps; fall back to `now` so the
+    // window/TTL math never goes negative. This is what the alert shows as
+    // "First Buy" — the actual trade time, NOT the processing time.
+    const eventTs = event.timestamp ? event.timestamp.getTime() : now;
+    const realBuyMs = (eventTs > 0 && eventTs <= now) ? eventTs : now;
     let item = this.buffer.get(event.tokenMint);
 
     if (!item) {
@@ -149,8 +155,8 @@ export class ConvergenceDetectorService {
         mint: event.tokenMint,
         tokenSymbol: event.tokenSymbol,
         uniqueBuyers: new Map(),
-        firstBuyAt: now,
-        lastBuyAt: now,
+        firstBuyAt: realBuyMs,
+        lastBuyAt: realBuyMs,
         marketCapAtTrigger: event.marketCap || 0,
         signaled: false
       };
@@ -160,8 +166,8 @@ export class ConvergenceDetectorService {
         mint: event.tokenMint,
         tokenSymbol: event.tokenSymbol,
         uniqueBuyers: new Map(),
-        firstBuyAt: now,
-        lastBuyAt: now,
+        firstBuyAt: realBuyMs,
+        lastBuyAt: realBuyMs,
         marketCapAtTrigger: event.marketCap || item.marketCapAtTrigger,
         signaled: false
       };
@@ -209,7 +215,7 @@ export class ConvergenceDetectorService {
       if (buyerCount === 2) item.secondBuyerAt = buyerTs;
       else if (buyerCount === 3) item.thirdBuyerAt = buyerTs;
 
-      item.lastBuyAt = now;
+      item.lastBuyAt = realBuyMs;
       item.marketCapAtTrigger = event.marketCap || item.marketCapAtTrigger;
       
       this.buffer.set(event.tokenMint, item);

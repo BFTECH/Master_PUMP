@@ -145,6 +145,27 @@ async function main() {
       return;
     }
 
+    // GET /api/fomo/top-traders — curated Top Traders (single source of truth:
+    // SignalSourceModeConfig in Mongo). The scraper pulls this so priority
+    // passes always crawl these handles, independent of the 24h leaderboard.
+    if (req.method === 'GET' && url.startsWith('/api/fomo/top-traders')) {
+      try {
+        const doc = await mongoose.connection.db
+          .collection('signalsourcemodeconfigs')
+          .findOne({ key: 'signal_source_mode' });
+        const topTraders = (doc?.topTraders || [])
+          .map((h) => String(h).trim().toLowerCase().replace(/^@+/, ''))
+          .filter(Boolean);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ topTraders }));
+      } catch (e) {
+        console.error('[STANDALONE] /top-traders error:', e.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ topTraders: [] }));
+      }
+      return;
+    }
+
     // GET /api/fomo/identity-resolution-img?handle=X&wallet=Y — receives wallet via <img> tag GET to bypass CSP
     if (req.method === 'GET' && url.startsWith('/api/fomo/identity-resolution-img')) {
       try {

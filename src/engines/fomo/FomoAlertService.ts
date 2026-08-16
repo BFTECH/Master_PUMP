@@ -200,6 +200,14 @@ class FomoAlertService {
       hour12: false,
     }).format(new Date(item.firstBuyAt));
 
+    // Pipeline latency: how old the FIRST BUY already is when the signal goes
+    // out (FOMO feed + scraper crawl + feed poll). Shown honestly so the user
+    // can judge whether they're catching the entry or chasing the top.
+    const latencyMs = Math.max(0, Date.now() - item.firstBuyAt);
+    const latencyStr = latencyMs >= 60000
+      ? `hace ${Math.round(latencyMs / 60000)}m`
+      : `hace ${Math.round(latencyMs / 1000)}s`;
+
     return `
 ${title}
 
@@ -213,7 +221,7 @@ Confianza: ${(intelligence.calibratedProb * 100).toFixed(1)}%
 ${buyersList}
 
 💰 <b>Total Inflow:</b> ${totalSpent.toFixed(2)} SOL
-⏱ <b>First Buy 🇻🇪:</b> ${veTime}
+⏱ <b>First Buy 🇻🇪:</b> ${veTime} (${latencyStr})
 `.trim();
   }
 }

@@ -37,16 +37,18 @@ const PROFILE_DIR = process.env.FOMO_SCRAPER_PROFILE || path.join(__dirname, '..
 const HANDLES_FILE = process.env.FOMO_SCRAPER_HANDLES_FILE || path.join(__dirname, '..', 'fomo_scraper_handles.txt');
 const COOKIES_FILE = process.env.FOMO_SCRAPER_COOKIES || path.join(__dirname, '..', 'fomo_scraper_cookies.json');
 const LOCALSTORAGE_FILE = process.env.FOMO_SCRAPER_LOCALSTORAGE || path.join(__dirname, '..', 'fomo_scraper_localstorage.json');
-const CRAWL_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_INTERVAL_MS || '45000', 10); // 45s between passes
+const CRAWL_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_INTERVAL_MS || '45000', 10); // 45s after a full pass
+const PRIORITY_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_PRIORITY_INTERVAL_MS || '15000', 10); // 15s after a priority pass
 const HANDLE_DELAY_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_DELAY_MS || '500', 10); // 0.5s between handles (rate limit)
 
 // ─── Priority crawl (fast pass over top traders) ───────────────────────────
-// A full pass over 231 handles takes ~4-5 min, so a BUY near the end of the
-// list can be delayed that long. Fast passes crawl only the monitored handles
-// that rank in FOMO's 24h leaderboard (capped at PRIORITY_SIZE) in ~1 min,
-// while a full pass still runs every FULL_PASS_EVERY passes to catch
-// new/latent traders + refresh identities. If the leaderboard is unavailable,
-// we fall back to the in-memory recent-activity heuristic.
+// A full pass over 309 handles takes ~4-5 min, so a BUY near the end of the
+// list can be delayed that long. Fast passes crawl the curated Top Traders
+// first (pulled from Mongo via the local API), then the monitored handles that
+// rank in FOMO's 24h leaderboard (capped at PRIORITY_SIZE), while a full pass
+// still runs every FULL_PASS_EVERY passes to catch new/latent traders +
+// refresh identities. If the leaderboard is unavailable, we fall back to the
+// in-memory recent-activity heuristic.
 const PRIORITY_SIZE = parseInt(process.env.FOMO_SCRAPER_PRIORITY_SIZE || '80', 10);
 const FULL_PASS_EVERY = parseInt(process.env.FOMO_SCRAPER_FULL_PASS_EVERY || '5', 10);
 const ACTIVITY_WINDOW_MS = parseInt(process.env.FOMO_SCRAPER_ACTIVITY_WINDOW_MS || '900000', 10); // 15 min
@@ -136,15 +138,21 @@ function recordActivity(handle, n) {
 // in the 24h leaderboard (top-N, leaderboard order). Falls back to the
 // recent-activity heuristic when no leaderboard data is available, and to a
 // full crawl when nothing is active yet.
-function pickHandles(allHandles, pass, lbHandles) {
+function pickHandles(allHandles, pass, lbHandles, topTraders) {
   if (FULL_PASS_EVERY <= 1) return allHandles;
   if (pass === 1 || pass % FULL_PASS_EVERY === 0) return allHandles;
 
-  // Primary priority source: monitored handles ∩ 24h leaderboard, ordered by
-  // leaderboard rank.
-  if (Array.isArray(lbHandles) && lbHandles.length > 0) {
-    const monitored = new Set(allHandles);
-    const prio = lbHandles.filter((h) => monitored.has(h)).slice(0, PRIORITY_SIZE);
+  const monitored = new Set(allHandles);
+  const tt = Array.isArray(topTraders) ? topTraders : [];
+
+  // Priority = curated Top Traders first (single source of truth: Mongo),
+  // then monitored handles ranked in the 24h leaderboard.
+  if (tt.length > 0 || (Array.isArray(lbHandles) && lbHandles.length > 0)) {
+    const prio = [];
+    for (const h of [...tt, ...(Array.isArray(lbHandles) ? lbHandles : [])]) {
+      if (monitored.has(h) && !prio.includes(h)) prio.push(h);
+      if (prio.length >= PRIORITY_SIZE) break;
+    }
     if (prio.length > 0) return prio;
   }
 
@@ -300,6 +308,30 @@ async function fetchLeaderboard(page, token, limit) {
       .filter(Boolean);
     return { rows: handles };
   }, { api: FOMO_API, token, limit });
+}
+
+// ─── Curated Top Traders (priority crawl) ───────────────────────────────────
+// Pulls the user's curated Top Traders from the local resolver API (single
+// source of truth in Mongo). Cached for a short TTL so priority passes always
+// include them, regardless of their 24h leaderboard rank.
+let topTradersCache = [];
+let topTradersFetchedAt = 0;
+const TOP_TRADERS_TTL_MS = parseInt(process.env.FOMO_SCRAPER_TOP_TRADERS_TTL_MS || '60000', 10); // 60s
+
+async function fetchTopTraders() {
+  const now = Date.now();
+  if (now - topTradersFetchedAt < TOP_TRADERS_TTL_MS) return topTradersCache;
+  try {
+    const r = await axios.get(`${LOCAL_API}/api/fomo/top-traders`, { timeout: 5000 });
+    const arr = r.data?.topTraders;
+    if (Array.isArray(arr)) {
+      topTradersCache = arr.map((h) => String(h).toLowerCase().replace(/^@+/, '').trim()).filter(Boolean);
+    }
+  } catch (e) {
+    console.error(`[SCRAPER] top-traders fetch failed: ${e.message}`);
+  }
+  topTradersFetchedAt = now;
+  return topTradersCache;
 }
 
 // Returns the cached leaderboard (refreshing it if stale). Never throws — a
@@ -497,9 +529,10 @@ async function crawlMode(browser) {
     // every handle regardless, so no leaderboard lookup is needed).
     const isFullPass = FULL_PASS_EVERY <= 1 || pass === 1 || pass % FULL_PASS_EVERY === 0;
     const lbHandles = isFullPass ? leaderboardHandles : await refreshLeaderboard(page, token);
-    const crawlList = pickHandles(handles, pass, lbHandles);
+    const topTraders = isFullPass ? [] : await fetchTopTraders();
+    const crawlList = pickHandles(handles, pass, lbHandles, topTraders);
     if (crawlList.length !== handles.length) {
-      console.log(`[SCRAPER] pass #${pass} priority crawl (${crawlList.length}/${handles.length} leaderboard handles)`);
+      console.log(`[SCRAPER] pass #${pass} priority crawl (${crawlList.length}/${handles.length} priority handles)`);
     }
     for (const handle of crawlList) {
       let res;
@@ -534,7 +567,7 @@ async function crawlMode(browser) {
     });
 
     if (ONCE) break;
-    await sleep(CRAWL_INTERVAL_MS);
+    await sleep(isFullPass ? CRAWL_INTERVAL_MS : PRIORITY_INTERVAL_MS);
   }
 
   console.log('[SCRAPER] pass complete.');
