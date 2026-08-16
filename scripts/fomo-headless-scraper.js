@@ -476,11 +476,23 @@ async function crawlMode(browser) {
   // produce a fresh token (e.g. refresh_token expired) — the caller must skip
   // the pass rather than crawl with a dead token.
   async function reBootstrap() {
-    await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
-    await sleep(BOOTSTRAP_MS);
-    const t = await waitForFreshToken(page);
-    await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
-    return t; // null → no fresh token (session likely expired)
+    try {
+      await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
+      await sleep(BOOTSTRAP_MS);
+      const t = await waitForFreshToken(page);
+      await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+      return t; // null → no fresh token (session likely expired)
+    } catch (e) {
+      // A detached-frame/navigation failure here must NOT kill the scraper:
+      // recover the page and return null so the caller skips the pass (the
+      // caller already handles null as "token refresh failed — skipping").
+      console.error(`[SCRAPER] reBootstrap failed (${e.message}) — skipping pass`);
+      await sleep(2000);
+      try {
+        await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+      } catch (_) { /* page may be broken; next pass will retry navigation */ }
+      return null;
+    }
   }
 
   let token = token0;
