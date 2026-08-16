@@ -38,6 +38,7 @@ export interface BuyerInfo {
   walletConfidence?: number;
   smartWalletReputation?: string;
   fomoVerified?: boolean;
+  followers?: number;
   winRate?: number;
   roi7d?: number;
   roi30d?: number;
@@ -162,6 +163,7 @@ export class ConvergenceDetectorService {
         walletConfidence: event.walletConfidence,
         smartWalletReputation: event.smartWalletReputation,
         fomoVerified: event.fomoVerified,
+        followers: event.followers,
         winRate: event.winRate,
         roi7d: event.roi7d,
         roi30d: event.roi30d,

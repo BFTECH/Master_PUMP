@@ -27,6 +27,7 @@ interface IdentityMeta {
   wallet: string;
   tiers: FomoTier[];
   verified: boolean;
+  followers: number;
 }
 
 class FomoFeedSignalSource extends EventEmitter {
@@ -67,6 +68,7 @@ class FomoFeedSignalSource extends EventEmitter {
           wallet: i.wallet,
           tiers: Array.isArray(i.tiers) ? i.tiers : [],
           verified: !!i.verified,
+          followers: Number(i.followers) || 0,
         });
       }
       this.lastIdentityRefresh = Date.now();
@@ -147,6 +149,7 @@ class FomoFeedSignalSource extends EventEmitter {
       baseAmount: legs.quoteAmount, // quote leg spent (SOL or USDC)
       tokenAmount: legs.tokenAmount,
       tiers: ident.tiers,
+      followers: ident.followers,
       confidence: 'MEDIUM',
       detectionReason: `FOMO_FEED_SIGNAL (${ev.provider || 'unknown'})`,
       swapProgramDetected: false,

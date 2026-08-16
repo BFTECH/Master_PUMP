@@ -61,6 +61,7 @@ export interface FomoBuyEvent {
 
   tiers: FomoTier[];
   fomoRank?: number;
+  followers?: number; // fomo.family follower count (influence signal)
 
   // ── Detector context (for BuyEventStore observability) ────────────────
   confidence?: 'HIGH' | 'MEDIUM' | 'NONE';
