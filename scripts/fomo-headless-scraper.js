@@ -40,14 +40,17 @@ const LOCALSTORAGE_FILE = process.env.FOMO_SCRAPER_LOCALSTORAGE || path.join(__d
 const CRAWL_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_INTERVAL_MS || '45000', 10); // 45s between passes
 const HANDLE_DELAY_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_DELAY_MS || '500', 10); // 0.5s between handles (rate limit)
 
-// ─── Priority crawl (fast pass over active traders) ─────────────────────────
+// ─── Priority crawl (fast pass over top traders) ───────────────────────────
 // A full pass over 231 handles takes ~4-5 min, so a BUY near the end of the
-// list can be delayed that long. Fast passes crawl only the recently-active
-// handles (capped at PRIORITY_SIZE) in ~1 min, while a full pass still runs
-// every FULL_PASS_EVERY passes to catch new/latent traders + refresh identities.
-const PRIORITY_SIZE = parseInt(process.env.FOMO_SCRAPER_PRIORITY_SIZE || '50', 10);
+// list can be delayed that long. Fast passes crawl only the monitored handles
+// that rank in FOMO's 24h leaderboard (capped at PRIORITY_SIZE) in ~1 min,
+// while a full pass still runs every FULL_PASS_EVERY passes to catch
+// new/latent traders + refresh identities. If the leaderboard is unavailable,
+// we fall back to the in-memory recent-activity heuristic.
+const PRIORITY_SIZE = parseInt(process.env.FOMO_SCRAPER_PRIORITY_SIZE || '80', 10);
 const FULL_PASS_EVERY = parseInt(process.env.FOMO_SCRAPER_FULL_PASS_EVERY || '5', 10);
 const ACTIVITY_WINDOW_MS = parseInt(process.env.FOMO_SCRAPER_ACTIVITY_WINDOW_MS || '900000', 10); // 15 min
+const LEADERBOARD_TTL_MS = parseInt(process.env.FOMO_SCRAPER_LEADERBOARD_TTL_MS || '300000', 10); // 5 min
 const BOOTSTRAP_MS = parseInt(process.env.FOMO_SCRAPER_BOOTSTRAP_MS || '20000', 10);     // initial Privy auth bootstrap
 const ONCE = process.argv.includes('--once');
 
@@ -129,11 +132,23 @@ function recordActivity(handle, n) {
 }
 
 // Choose which handles to crawl this pass. Full crawl on the first pass and
-// every FULL_PASS_EVERY-th pass; otherwise only recently-active handles (top-N
-// by swap count). Falls back to a full crawl when nothing is active yet.
-function pickHandles(allHandles, pass) {
+// every FULL_PASS_EVERY-th pass; otherwise only the monitored handles ranked
+// in the 24h leaderboard (top-N, leaderboard order). Falls back to the
+// recent-activity heuristic when no leaderboard data is available, and to a
+// full crawl when nothing is active yet.
+function pickHandles(allHandles, pass, lbHandles) {
   if (FULL_PASS_EVERY <= 1) return allHandles;
   if (pass === 1 || pass % FULL_PASS_EVERY === 0) return allHandles;
+
+  // Primary priority source: monitored handles ∩ 24h leaderboard, ordered by
+  // leaderboard rank.
+  if (Array.isArray(lbHandles) && lbHandles.length > 0) {
+    const monitored = new Set(allHandles);
+    const prio = lbHandles.filter((h) => monitored.has(h)).slice(0, PRIORITY_SIZE);
+    if (prio.length > 0) return prio;
+  }
+
+  // Fallback: recently-active handles (top-N by swap count).
   const now = Date.now();
   const active = allHandles
     .map((h) => ({ h, a: handleActivity.get(h) }))
@@ -260,6 +275,52 @@ async function fetchSwaps(page, token, handle) {
     const sd = await s.json();
     return { id, address, data: sd };
   }, { api: FOMO_API, token, handle });
+}
+
+// ─── 24h leaderboard (priority crawl source) ───────────────────────────────
+// The leaderboard does not change every 45s pass, so it is fetched once per
+// LEADERBOARD_TTL_MS and cached. Runs in page ctx (same TLS fingerprint as
+// fetchSwaps) so Cloudflare lets the /v2/leaderboard/24h request through.
+let leaderboardHandles = []; // ordered top-N handles (lowercase, @-stripped)
+let leaderboardFetchedAt = 0;
+
+async function fetchLeaderboard(page, token, limit) {
+  return safeEvaluate(page, async ({ api, token, limit }) => {
+    const H = {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      'X-Supported-Chains': '56,143,4663,8453,1399811149',
+    };
+    const r = await fetch(`${api}/v2/leaderboard/24h?limit=${limit}`, { headers: H });
+    if (r.status !== 200) return { error: 'leaderboard status ' + r.status };
+    const d = await r.json();
+    const rows = d?.responseObject?.leaderboard || [];
+    const handles = rows
+      .map((x) => String(x.userHandle || x.handle || x.username || '').toLowerCase().replace(/^@+/, '').trim())
+      .filter(Boolean);
+    return { rows: handles };
+  }, { api: FOMO_API, token, limit });
+}
+
+// Returns the cached leaderboard (refreshing it if stale). Never throws — a
+// failed fetch leaves the previous cache intact and returns what we have (or
+// an empty array so pickHandles falls back to the activity heuristic).
+async function refreshLeaderboard(page, token) {
+  const now = Date.now();
+  if (leaderboardHandles.length > 0 && now - leaderboardFetchedAt < LEADERBOARD_TTL_MS) {
+    return leaderboardHandles;
+  }
+  try {
+    const r = await fetchLeaderboard(page, token, PRIORITY_SIZE);
+    if (r && !r.error && Array.isArray(r.rows) && r.rows.length > 0) {
+      leaderboardHandles = r.rows.slice(0, PRIORITY_SIZE);
+      leaderboardFetchedAt = now;
+      console.log(`[SCRAPER] 24h leaderboard top ${leaderboardHandles.length}: ${leaderboardHandles.slice(0, 10).join(', ')}${leaderboardHandles.length > 10 ? ' …' : ''}`);
+    }
+  } catch (e) {
+    console.error(`[SCRAPER] leaderboard fetch error: ${e.message}`);
+  }
+  return leaderboardHandles;
 }
 
 // ─── Scraper health heartbeat (consumed by ScraperHealthCron) ───────────────
@@ -432,9 +493,13 @@ async function crawlMode(browser) {
     }
 
     let found = 0;
-    const crawlList = pickHandles(handles, pass);
+    // Refresh the 24h leaderboard only for priority passes (full passes crawl
+    // every handle regardless, so no leaderboard lookup is needed).
+    const isFullPass = FULL_PASS_EVERY <= 1 || pass === 1 || pass % FULL_PASS_EVERY === 0;
+    const lbHandles = isFullPass ? leaderboardHandles : await refreshLeaderboard(page, token);
+    const crawlList = pickHandles(handles, pass, lbHandles);
     if (crawlList.length !== handles.length) {
-      console.log(`[SCRAPER] pass #${pass} priority crawl (${crawlList.length}/${handles.length} active handles)`);
+      console.log(`[SCRAPER] pass #${pass} priority crawl (${crawlList.length}/${handles.length} leaderboard handles)`);
     }
     for (const handle of crawlList) {
       let res;
