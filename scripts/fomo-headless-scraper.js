@@ -39,6 +39,15 @@ const COOKIES_FILE = process.env.FOMO_SCRAPER_COOKIES || path.join(__dirname, '.
 const LOCALSTORAGE_FILE = process.env.FOMO_SCRAPER_LOCALSTORAGE || path.join(__dirname, '..', 'fomo_scraper_localstorage.json');
 const CRAWL_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_INTERVAL_MS || '45000', 10); // 45s between passes
 const HANDLE_DELAY_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_DELAY_MS || '500', 10); // 0.5s between handles (rate limit)
+
+// ─── Priority crawl (fast pass over active traders) ─────────────────────────
+// A full pass over 231 handles takes ~4-5 min, so a BUY near the end of the
+// list can be delayed that long. Fast passes crawl only the recently-active
+// handles (capped at PRIORITY_SIZE) in ~1 min, while a full pass still runs
+// every FULL_PASS_EVERY passes to catch new/latent traders + refresh identities.
+const PRIORITY_SIZE = parseInt(process.env.FOMO_SCRAPER_PRIORITY_SIZE || '50', 10);
+const FULL_PASS_EVERY = parseInt(process.env.FOMO_SCRAPER_FULL_PASS_EVERY || '5', 10);
+const ACTIVITY_WINDOW_MS = parseInt(process.env.FOMO_SCRAPER_ACTIVITY_WINDOW_MS || '900000', 10); // 15 min
 const BOOTSTRAP_MS = parseInt(process.env.FOMO_SCRAPER_BOOTSTRAP_MS || '20000', 10);     // initial Privy auth bootstrap
 const ONCE = process.argv.includes('--once');
 
@@ -106,6 +115,33 @@ function loadHandles() {
     }
   } catch (e) { /* ignore */ }
   return [];
+}
+
+// ─── Activity tracking (feeds the priority crawl) ───────────────────────────
+const handleActivity = new Map(); // handle -> { count, lastAt }
+
+function recordActivity(handle, n) {
+  if (n <= 0) return;
+  const cur = handleActivity.get(handle) || { count: 0, lastAt: 0 };
+  cur.count += n;
+  cur.lastAt = Date.now();
+  handleActivity.set(handle, cur);
+}
+
+// Choose which handles to crawl this pass. Full crawl on the first pass and
+// every FULL_PASS_EVERY-th pass; otherwise only recently-active handles (top-N
+// by swap count). Falls back to a full crawl when nothing is active yet.
+function pickHandles(allHandles, pass) {
+  if (FULL_PASS_EVERY <= 1) return allHandles;
+  if (pass === 1 || pass % FULL_PASS_EVERY === 0) return allHandles;
+  const now = Date.now();
+  const active = allHandles
+    .map((h) => ({ h, a: handleActivity.get(h) }))
+    .filter((x) => x.a && now - x.a.lastAt < ACTIVITY_WINDOW_MS)
+    .sort((x, y) => y.a.count - x.a.count)
+    .slice(0, PRIORITY_SIZE)
+    .map((x) => x.h);
+  return active.length > 0 ? active : allHandles;
 }
 
 // ─── Cookies ─────────────────────────────────────────────────────────────────
@@ -396,7 +432,11 @@ async function crawlMode(browser) {
     }
 
     let found = 0;
-    for (const handle of handles) {
+    const crawlList = pickHandles(handles, pass);
+    if (crawlList.length !== handles.length) {
+      console.log(`[SCRAPER] pass #${pass} priority crawl (${crawlList.length}/${handles.length} active handles)`);
+    }
+    for (const handle of crawlList) {
       let res;
       try {
         res = await fetchSwaps(page, token, handle);
@@ -410,6 +450,7 @@ async function crawlMode(browser) {
           const n = await forwardSwaps(handle, res.data);
           found += n;
           totalForwarded += n;
+          recordActivity(handle, n);
         }
       }
       await sleep(HANDLE_DELAY_MS);
