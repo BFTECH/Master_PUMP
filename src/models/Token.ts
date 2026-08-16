@@ -8,7 +8,6 @@ export interface ITokenMetric {
   buyCount: number;
   sellCount: number;
   volume: number;
-  alphaScore?: number; // State memory for dAlpha/dt computation
   riskScore?: number;  // State memory for dR/dt computation
   sustainabilityScore?: number;
   exitPressure?: number;
@@ -49,7 +48,6 @@ export interface IToken extends Document {
   marketcap: number;
   liquidity: number;
   holders: number;
-  alphaScore: number;
   riskScore: number;
   buyVelocity: number;
   momentum: number;
@@ -87,8 +85,6 @@ export interface IToken extends Document {
   // ── V3: First-order temporal memory — enables slow-rug / acceleration detection
   /** dR/dt: relative risk velocity ((ΔR / (R_prev + 1)) / Δt_sec) */
   riskVelocity?: number;
-  /** dAlpha/dt: relative alpha velocity ((ΔAlpha / (Alpha_prev + 1)) / Δt_sec) */
-  alphaVelocity?: number;
 
   // ── V3.6.2: Regime Classification Metrics
   regimeConfidence?: number; // R (0.0 - 1.0)
@@ -152,7 +148,6 @@ const TokenMetricSchema = new Schema<ITokenMetric>({
   buyCount: { type: Number, default: 0 },
   sellCount: { type: Number, default: 0 },
   volume: { type: Number, default: 0 },
-  alphaScore: { type: Number },
   riskScore: { type: Number },
   sustainabilityScore: { type: Number },
   exitPressure: { type: Number },
@@ -167,7 +162,6 @@ const TokenSchema = new Schema<IToken>({
   marketcap: { type: Number, default: 0 },
   liquidity: { type: Number, default: 0 },
   holders: { type: Number, default: 0 },
-  alphaScore: { type: Number, default: 0, index: true },
   riskScore: { type: Number, default: 0, index: true },
   buyVelocity: { type: Number, default: 0 },
   momentum: { type: Number, default: 0 },
@@ -204,7 +198,6 @@ const TokenSchema = new Schema<IToken>({
   blockSnapshot: { type: Schema.Types.Mixed },
   // V3: First-order state memory
   riskVelocity: { type: Number, default: 0 },
-  alphaVelocity: { type: Number, default: 0 },
   // V3.6.2: Regime Classification Metrics
   regimeConfidence: { type: Number, default: 0 },
   marketScore: { type: Number, default: 0 },
@@ -263,9 +256,6 @@ TokenSchema.index({ status: 1, firstSeenAt: -1 });
 // Indexes for Top Movers menu
 TokenSchema.index({ buyVelocity: -1, momentum: -1 });
 TokenSchema.index({ status: 1, marketcap: -1 });
-
-// Covered index for alpha distribution query
-TokenSchema.index({ firstSeenAt: 1, alphaScore: 1 });
 
 // Index for heartbeat metric query (tokens analyzed / updated in the last 15m)
 TokenSchema.index({ lastUpdatedAt: -1 });

@@ -25,12 +25,6 @@ export class CacheManager {
     ttl: 1000 * 60 * 60, // 1 hour TTL
   });
 
-  // Cache for token scores (mint -> alpha score & risk score snapshot)
-  public static scoreCache = new LRUCache<string, any>({
-    max: 1000,
-    ttl: 1000 * 60 * 2, // 2 minutes TTL
-  });
-
   /**
    * In-memory analysis lock cache — prevents duplicate heavy-analysis for the
    * same token within a 60-second window (backed by Redis at ingestion layer,

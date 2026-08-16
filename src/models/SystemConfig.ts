@@ -14,10 +14,8 @@ export interface ISystemConfig extends Document {
     narrative: number;
     marketConditions: number;
   };
-  minAlphaScoreForAlert: number;
   maxRugProbForAlert: number;
   rugScoreKillThreshold: number;
-  emergencyAlphaThreshold: number;
   riskGamma: number;
   rugScoreHardKill: number;
   trackedWallets: string[];
@@ -57,10 +55,8 @@ const SystemConfigSchema = new Schema<ISystemConfig>({
     narrative: { type: Number, default: config.defaultWeights.narrative },
     marketConditions: { type: Number, default: config.defaultWeights.marketConditions },
   },
-  minAlphaScoreForAlert: { type: Number, default: config.defaultAlertSettings.minAlphaScoreForAlert },
   maxRugProbForAlert: { type: Number, default: config.defaultAlertSettings.maxRugProbForAlert },
   rugScoreKillThreshold: { type: Number, default: config.defaultAlertSettings.rugScoreKillThreshold },
-  emergencyAlphaThreshold: { type: Number, default: config.defaultAlertSettings.emergencyAlphaThreshold },
   riskGamma: { type: Number, default: config.defaultAlertSettings.riskGamma ?? 2.0 },
   rugScoreHardKill: { type: Number, default: config.defaultAlertSettings.rugScoreHardKill ?? 90 },
   trackedWallets: { type: [String], default: [] },

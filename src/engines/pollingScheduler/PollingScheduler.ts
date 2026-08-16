@@ -17,9 +17,9 @@ class PollingSchedulerService {
   private timerCreationOrder: string[] = []; // FIFO tracking for eviction
 
   /**
-   * Schedules or updates reanalysis interval for a token based on its alpha score.
+   * Schedules or updates reanalysis interval for a token based on its status.
    */
-  public scheduleReanalysis(mint: string, alphaScore: number, status?: string) {
+  public scheduleReanalysis(mint: string, status?: string) {
     // 0. Check eligibility:
     // If status is provided and is not eligible, cancel reanalysis.
     if (status && !['candidate', 'promising', 'high_conviction_candidate'].includes(status)) {
@@ -27,21 +27,12 @@ class PollingSchedulerService {
       return;
     }
 
-    // 1. Calculate adaptive interval based on status and alpha score
-    let intervalMs = 15 * 60 * 1000; // Default: 15 min (Alpha = 0)
+    // 1. Calculate adaptive interval based on status
+    let intervalMs = 15 * 60 * 1000; // Default: 15 min
     if (status === 'high_conviction_candidate') {
       intervalMs = 60 * 1000; // 1 min
     } else if (status === 'promising') {
       intervalMs = 5 * 60 * 1000; // 5 min
-    } else {
-      // candidate status or unknown status (first run/bootstrap)
-      if (alphaScore > 40) {
-        intervalMs = 60 * 1000; // 1 min
-      } else if (alphaScore >= 20) {
-        intervalMs = 5 * 60 * 1000; // 5 min
-      } else if (alphaScore > 0) {
-        intervalMs = 10 * 60 * 1000; // 10 min
-      }
     }
 
     // 2. Check if there's already a timer with the exact same interval
@@ -59,7 +50,7 @@ class PollingSchedulerService {
       this.enforceTimerLimit();
     }
 
-    logger.info(`[POLLING_SCHEDULER] Scheduling reanalysis for token ${mint} every ${intervalMs / 1000}s (Alpha: ${alphaScore}, Status: ${status || 'unknown'})`);
+    logger.info(`[POLLING_SCHEDULER] Scheduling reanalysis for token ${mint} every ${intervalMs / 1000}s (Status: ${status || 'unknown'})`);
     
     // 4. Create recurring timer
     const timer = setInterval(async () => {
@@ -132,8 +123,8 @@ class PollingSchedulerService {
   /**
    * Reschedules a token if the score changed enough to warrant a different polling interval.
    */
-  public reschedule(mint: string, newScore: number, status?: string) {
-    this.scheduleReanalysis(mint, newScore, status);
+  public reschedule(mint: string, status?: string) {
+    this.scheduleReanalysis(mint, status);
   }
 
   /**
@@ -141,7 +132,7 @@ class PollingSchedulerService {
    */
   private enforceTimerLimit() {
     while (this.activeTimers.size > MAX_ACTIVE_TIMERS) {
-      // Find the oldest candidate with alpha=0 (lowest priority)
+      // Find the oldest candidate with the lowest polling interval (lowest priority)
       let evictMint: string | null = null;
       for (const mint of this.timerCreationOrder) {
         if (this.activeTimers.has(mint) && (this.activeIntervals.get(mint) || 0) >= 10 * 60 * 1000) {

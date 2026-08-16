@@ -69,11 +69,11 @@ export class AlertFormatter {
         : 0;
       const holderStatus = token.holders > 25 ? 'Saludable / Distribuido' : 'Concentrado / Temprano';
 
-      // Status label based on Alpha Score or Alert Type
+      // Status label based on Alert Type
       let statusLabel = '👁️ RADAR (MONITOREAR DE CERCA)';
-      if (alert.alertType === 'high_conviction' || (alert.scoreSnapshot.alphaScore >= 55 && alert.alertType !== 'organic_momentum')) {
+      if (alert.alertType === 'high_conviction') {
         statusLabel = '🚀 ALTA CONVICCIÓN';
-      } else if (alert.alertType === 'early_alpha' || (alert.scoreSnapshot.alphaScore >= 48 && alert.alertType !== 'organic_momentum')) {
+      } else if (alert.alertType === 'early_alpha') {
         statusLabel = '🟢 SEÑAL TEMPRANA';
       } else if (alert.alertType === 'safe_early') {
         statusLabel = '🛡️ SOBREVIVIENTE (CRECIMIENTO ORGÁNICO SOSTENIDO)';

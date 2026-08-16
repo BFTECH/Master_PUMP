@@ -2,8 +2,8 @@
  * FOMO Smart Money Entry Monitor — Main Entry Point
  *
  * Decoupled layer that monitors verified FOMO trader wallets for BUY activity
- * and sends Telegram alerts. Does NOT modify AlphaScoreEngine, RiskEngine,
- * ConvergenceDetector, or the existing signal pipeline.
+ * and sends Telegram alerts. This is the only active signal pipeline (the
+ * legacy AlphaScoreEngine/RiskEngine were removed).
  *
  * Runs as a standalone PM2 process: pulse-fomo
  */

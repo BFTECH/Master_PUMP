@@ -23,7 +23,6 @@ export class TokenAnalyzer {
           marketcap: 0,
           liquidity: 0,
           holders: 1, // Creator is the first holder
-          alphaScore: 0,
           riskScore: 0,
           buyVelocity: 0,
           momentum: 0,

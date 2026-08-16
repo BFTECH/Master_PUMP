@@ -53,8 +53,7 @@ class HybridRequestManagerService {
    * 1. In-memory + Redis deduplication — skip tokens already queued.
    * 2. IMMEDIATELY upsert the token to MongoDB with the WebSocket event data
    *    so the bot menus always have tokens to display — no waiting for analysis.
-   * 3. Asynchronously run the heavy analysis pipeline (RiskEngine + AlphaScoring)
-   *    to enrich the token record over time.
+   * 3. Asynchronously run the heavy analysis pipeline (legacy — disabled in Phase 1).
    *
    * The old pre-filter (trade-reconstruction before saving) was the root cause of
    * empty listings: brand-new tokens have 0 indexed transactions and were silently
@@ -76,7 +75,6 @@ class HybridRequestManagerService {
           creator: event.creator || 'unknown',
           status: 'candidate',
           screeningCycles: 0,
-          alphaScore: 0,
           riskScore: 0,
           buyVelocity: 0,
           momentum: 0,
@@ -201,8 +199,8 @@ class HybridRequestManagerService {
     logger.debug(`[HYBRID_REQ_MANAGER] Semaphore acquired for ${mint}.`);
 
     try {
-      // 4. (FASE 1) RiskEngine and AlphaScoring are disabled.
-      // Will be replaced by Smart Money Convergence in FASE 2-5.
+      // 4. (FASE 1) Heavy analysis (legacy risk/alpha scoring) is disabled —
+      // replaced by the FOMO smart-money convergence pipeline.
       logger.debug(`[HYBRID_REQ_MANAGER] Heavy analysis disabled (Phase 1). Token ${mint} is canonical and saved.`);
     } finally {
       this.semaphore.release();

@@ -4,20 +4,44 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 
 ---
 
+## ⚠️ ARQUITECTURA ACTUAL: SOLO FOMO ESTÁ ACTIVO
+
+> **ÚNICO PROYECTO ACTIVO:** El sistema actual es **FOMO** (smart-money / copy-trading por feed). Todo lo demás es **legacy retirado**. No lo trates como activo.
+
+### Proyecto activo (FOMO)
+
+El pipeline de señales es:
+
+```
+fomo-scraper  →  fomo-resolver-api  →  FomoFeedSignalSource  →  ConvergenceDetector  →  FomoAlertService  →  Telegram
+```
+
+- **`pulse-fomo`** — motor principal de señales FOMO (`src/engines/fomo/`).
+- **`fomo-scraper`** — scraper headless que observa los swaps del feed (`scripts/fomo-headless-scraper.js`).
+- **`fomo-resolver-api`** — API standalone de resolución handle→wallet (`standalone_fomo_api.js`).
+- **`pulse-bot`** — bot de Telegram (menús, top traders, watchlist).
+- **`pulse-crons`** — cron jobs (ROI tracker, daily winners, observabilidad).
+
+### Proyectos RETIRADOS (NO activos — no los re-implementes)
+
+- **Alpha Scoring (motor ML V3.1):** `AlphaScoreEngine`, `ONNXInferenceEngine`, `TimeSeriesFeatureExtractor`, `OrderFlowImbalanceAnalyzer`, `ExecutionEngine`. El directorio `src/engines/alpha/` **fue eliminado**. El campo `alphaScore` fue eliminado del modelo `Token`. No existe cola `pulse-alpha-scoring` ni proceso que lo compute.
+- **`pulse-ingestion` / `pulse-workers`:** procesos legacy de la arquitectura anterior (BullMQ de análisis). **Ya no existen en PM2** — ver `ecosystem.config.js` (solo contiene los procesos FOMO).
+
+---
+
 ## ⚠️ 3 REGLAS GLOBALES INQUEBRANTABLES (LEER ANTES DE EMPEZAR)
 
 > **REGLA #1 — RPCs EN FREETIER:** Todos los endpoints RPC de Solana operan bajo planes **Free Tier** (Helius, Alchemy, Shyft/GetBlock, QuickNode, ValidationCloud). Cada uno tiene límites durísimos: 10 req/s en Helius, créditos diarios limitados en el resto. **NUNCA** introduzcas bucles de polling intensivos, consultas paralelas masivas, ni modifiques los valores de rate-limiting (`RPC_MAX_TOKENS`, `RPC_REFILL_RATE`) sin autorización explícita. Siempre usa `RpcPoolManager` y respeta las cuarentenas de 60s por 429. Esto aplica SOLO a las conexiones RPC — otros servicios (MongoDB, Redis, VPS) no están limitados por Free Tier.
 
-> **REGLA #2 — JAMÁS BUILD LOCAL:** El código TypeScript **NO se compila localmente**. No ejecutes `npm run build`, `tsc`, `npx tsc`, ni `npm install`. Todo el build ocurre remotamente via **GitHub Actions** (`.github/workflows/deploy.yml`). Escribe TypeScript correcto, haz commit, y empuja. El CI/CD se encarga del resto.
+> **REGLA #2 — JAMÁS BUILD LOCAL (no emitir `dist/`):** El código TypeScript **NO se compila a `dist/` localmente**. No ejecutes `npm run build` ni `tsc` (sin `--noEmit`). Todo el build ocurre remotamente vía **GitHub Actions** (`.github/workflows/deploy.yml`). Escribe TypeScript correcto, haz commit, y empuja. El CI/CD se encarga del resto. (Puedes ejecutar `npx tsc --noEmit` como *typecheck* — eso no emite archivos.)
 
-> **REGLA #3 — RAM LIMITADA (VPS DE BAJO PERFIL):** El VPS tiene memoria RAM **extremadamente limitada**. Los procesos PM2 están configurados con límites estrictos: `pulse-ingestion` (512MB heap, 700MB restart), `pulse-workers` (800MB heap, 1000MB restart), `pulse-bot` (128MB heap, 250MB restart). **NUNCA** introduzcas dependencias pesadas, cargues datasets grandes en memoria, ejecutes múltiples procesos hijo simultáneos, ni uses `--max-old-space-size` por encima de los valores actuales. Si necesitas procesar datos grandes, usa streams, cursores de MongoDB con `batchSize`, o procesamiento por lotes. Optimiza siempre para el perfil más bajo de RAM posible.
+> **REGLA #3 — RAM LIMITADA (VPS DE BAJO PERFIL):** El VPS tiene memoria RAM **extremadamente limitada**. Los procesos PM2 están configurados con límites estrictos (ver `ecosystem.config.js`): `pulse-fomo` (128MB heap, 192MB restart), `pulse-crons` (128MB heap, 192MB restart), `pulse-bot` (96MB heap, 160MB restart), `fomo-resolver-api` (96MB heap, 160MB restart). **NUNCA** introduzcas dependencias pesadas, cargues datasets grandes en memoria, ejecutes múltiples procesos hijo simultáneos, ni uses `--max-old-space-size` por encima de los valores actuales. Si necesitas procesar datos grandes, usa streams, cursores de MongoDB con `batchSize`, o procesamiento por lotes. Optimiza siempre para el perfil más bajo de RAM posible.
 
 ---
 
 ## 1. Core Architectural Constraints
 
 *   **Production Inference Isolation:** Production inference must run *exclusively* in NodeJS/TypeScript. Do not execute Python scripts in production, and do not introduce Python microservices for real-time inference.
-*   **Zero-Dependency Evaluator:** The ML inference engine in [ONNXInferenceEngine.ts](file:///root/workspace/master_pump/src/engines/alpha/ONNXInferenceEngine.ts) is implemented as a pure TypeScript tree evaluator that parses JSON tree files. Do not import native Node-gyp C++ packages (like `onnxruntime-node`) unless explicitly requested and validated by the dependency scanning pipeline, as they break cross-architecture CI/CD builds.
 *   **Append-Only Event Lake:** The raw events collection (`ImmutableEvent`) is designed as a write-heavy, read-only retrospective data lake. Never write updates or modify historical records in this collection.
 *   **Chronological Split Integrity:** When developing models or verification scripts, always split train/validation sets chronologically (temporal split) and apply a 2-hour embargo window between sets to completely prevent lookahead leakages.
 
@@ -32,7 +56,7 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 
 ## 3. Deployment Workflow (REGLA GLOBAL #2)
 
-*   **NO LOCAL BUILDS — USE GITHUB ACTIONS:** The TypeScript codebase compiles and builds exclusively via GitHub Actions (`.github/workflows/deploy.yml`). **NEVER** run `npm run build`, `tsc`, `npx tsc`, nor `npm install` locally. Write correct TypeScript, stage the files, commit, and push to `main`. The remote CI/CD pipeline handles compilation and PM2 restart automatically. All code generation, dependencies, or changes must be committed directly to trigger remote builds.
+*   **NO LOCAL BUILDS — USE GITHUB ACTIONS:** The TypeScript codebase compiles and builds exclusively via GitHub Actions (`.github/workflows/deploy.yml`). **NEVER** run `npm run build` or bare `tsc` (use `npx tsc --noEmit` only to typecheck). Write correct TypeScript, stage the files, commit, and push to `main`. The remote CI/CD pipeline handles compilation and PM2 restart automatically.
 
 ---
 
@@ -47,21 +71,23 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 *   **RPC Rate Limit Protections (DO NOT VIOLATE):**
     *   Never introduce intensive polling loops, heavy parallel queries, or multiple concurrent RPC requests without rate-limiting.
     *   Do NOT modify rate-limiting variables (`RPC_MAX_TOKENS`, `RPC_REFILL_RATE`) to higher values unless explicitly requested and backed by upgraded API plan keys.
-    *   Always use `RpcProvider` / `RpcPoolManager` built-in rate-limiting. Handle HTTP 429 errors gracefully with exponential backoff or provider fallback.
+    *   Always use `RpcPoolManager` built-in rate-limiting. Handle HTTP 429 errors gracefully with exponential backoff or provider fallback.
     *   Respect the 60-second quarantine cooldown in `RpcPoolManager` — never bypass it.
     *   The `MAX_CONCURRENT_HEAVY_ANALYSIS = 3` semaphore exists specifically to protect free-tier RPCs from saturation.
 
 ---
 
-## 5. Sniper Strategy & Engine Filters (DO NOT MODIFY)
+## 5. FOMO Signal Pipeline (ACTIVO — respeta su heurística)
 
-*   **Entropy & Liquidity Guards:** The `AlphaScoreEngine` (`AlphaScoreEngine.ts`) implements strict filters for the Sniper Strategy to prevent late entries and bundled rugs. 
-    *   **Entropy:** Token entropy MUST be > 1.0 (to avoid developer bundles). Do NOT normalize or alter the entropy math as it breaks this filter.
-    *   **Liquidity:** Liquidity MUST be exactly 0 (to catch tokens pre-indexing). Do NOT relax this to `> 0`.
-    *   **Age:** Token age MUST be <= 6 seconds.
-*   **Signal Throttler:** The daily limit in `SignalThrottler.ts` has been effectively removed (`MAX_HC = 9999`) to allow all perfect `alphaScore = 62` signals to emit. Do NOT re-introduce a low cap without user authorization, as it silences valid signals due to the rigorous sniper filters.
-*   **Concurrency:** `SignalThrottler.ts` uses an atomic spinlock in Redis (`attemptCommit`) to prevent race conditions during high-concurrency bursts. Do NOT separate the check and commit phases, and do NOT remove the Redis spinlock.
-*   **RPC Quarantines:** `RpcPoolManager.ts` enforces strict 60-second quarantines for endpoints hit with `429` (Rate Limits). Do NOT bypass this quarantine cooldown during the background reset loop.
+El pipeline FOMO es la única fuente de señales. Reglas clave que NO debes romper:
+
+*   **FIRST BUY per (trader, token):** solo el primer BUY observado de cada `(handle, tokenMint)` genera señal; recompras/DCA se ignoran (`FomoFirstBuy` con índice único).
+*   **Scoring informativo:** el score/Confianza se muestra pero **no** bloquea señales. La señal se dispara por convergencia de compradores verificados, no por umbral de score.
+*   **Safety gate (1 vez/token):** `deployerRisk != HIGH` y `bundledSupply <= 80%`.
+*   **Identidad:** `FomoIdentity` = AUTHORITY, `IdentityCorrelation` = EVIDENCE. La señal proviene del FOMO feed, no de copy-trading on-chain (`FomoWalletMonitor` desactivado por defecto).
+*   **Persistencia:** MongoDB + PM2 + arquitectura existente. No introducir Redis/Kafka/BullMQ nuevos.
+
+---
 
 ## 6. Development Workflow Rules
 
@@ -71,13 +97,14 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
 
 ## 7. RAM & Memory Constraints (REGLA GLOBAL #3)
 
-*   **VPS con RAM extremadamente limitada.** Los 3 procesos PM2 tienen límites estrictos que NO deben superarse:
+*   **VPS con RAM extremadamente limitada.** Los procesos PM2 tienen límites estrictos que NO deben superarse (ver `ecosystem.config.js`):
 
 | Proceso | Heap (--max-old-space-size) | Reinicio por memoria |
 |---|---|---|
-| `pulse-ingestion` | 512MB | 700MB |
-| `pulse-workers` | 800MB | 1000MB |
-| `pulse-bot` | 128MB | 250MB |
+| `pulse-fomo` | 128MB | 192MB |
+| `pulse-crons` | 128MB | 192MB |
+| `pulse-bot` | 96MB | 160MB |
+| `fomo-resolver-api` | 96MB | 160MB |
 
 *   **Reglas de memoria obligatorias para toda IA:**
     *   **NUNCA** aumentes `--max-old-space-size` ni `max_memory_restart` en `ecosystem.config.js`.
@@ -85,10 +112,9 @@ Welcome to Master PUMP! As a pair-programming AI agent, you must strictly follow
     *   **NUNCA** cargues colecciones enteras de MongoDB en memoria con `.find({}).lean()` sin `batchSize` o cursores.
     *   **NUNCA** ejecutes múltiples procesos hijo simultáneos (spawn, exec, fork) sin control de concurrencia.
     *   Para procesar grandes volúmenes de datos, usa **streams**, **cursores de MongoDB con `batchSize`**, o **procesamiento por lotes (chunked)**.
-    *   Usa `memMonitor.ts` para verificar el consumo y `process.memoryUsage()` antes de operaciones pesadas.
     *   Si una feature nueva requiere >100MB adicionales, consulta primero con el usuario.
 
-*   **El VPS ejecuta MongoDB + Redis + 3 procesos Node.js simultáneamente.** Cualquier fuga de memoria o pico puede causar OOM kill y tumbar todo el sistema. Optimiza siempre para el perfil más bajo posible.
+*   **El VPS ejecuta MongoDB + Redis + los procesos Node.js de FOMO simultáneamente.** Cualquier fuga de memoria o pico puede causar OOM kill y tumbar todo el sistema. Optimiza siempre para el perfil más bajo posible.
 
 ---
 

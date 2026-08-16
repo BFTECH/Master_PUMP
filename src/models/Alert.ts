@@ -15,7 +15,6 @@ export interface IAlert extends Document {
     | 'shadow_early_alpha'
     | 'organic_momentum';
   scoreSnapshot: {
-    alphaScore: number;
     riskScore: number;
     momentumScore?: number;
     buyVelocity: number;
@@ -66,7 +65,6 @@ const AlertSchema = new Schema<IAlert>({
     required: true
   },
   scoreSnapshot: {
-    alphaScore: { type: Number, required: true },
     riskScore: { type: Number, required: true },
     momentumScore: { type: Number, default: 0 },
     buyVelocity: { type: Number, required: true },

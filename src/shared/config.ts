@@ -11,10 +11,10 @@ export const TOKEN_ANALYSIS_COOLDOWN_MS = 60_000;
 /** Maximum concurrent heavy-analysis operations across all tokens. */
 export const MAX_CONCURRENT_HEAVY_ANALYSIS = 3;
 
-/** Score-based reanalysis intervals (ms). */
-export const POLLING_INTERVAL_HIGH   = 60_000;   // alpha > 85
-export const POLLING_INTERVAL_MEDIUM = 120_000;  // alpha 60-85
-export const POLLING_INTERVAL_LOW    = 300_000;  // alpha < 60
+/** Status-based reanalysis intervals (ms). */
+export const POLLING_INTERVAL_HIGH   = 60_000;   // high-conviction candidate
+export const POLLING_INTERVAL_MEDIUM = 120_000;  // promising
+export const POLLING_INTERVAL_LOW    = 300_000;  // candidate
 
 /** Candidate filter thresholds — tokens below these are discarded early. */
 export const CANDIDATE_MIN_BUY_COUNT  = 1;   // Lowered to 1 to increase token analysis flow
@@ -138,7 +138,7 @@ export const config = {
   smartWalletMaxBoost: parseInt(process.env.SMART_WALLET_MAX_BOOST || '25', 10), // Maximum score boost
   smartWalletDecayDays: parseInt(process.env.SMART_WALLET_DECAY_DAYS || '30', 10), // Half-life of recency decay
 
-  // Defaults for Alpha Score Engine (if not set in SystemConfig DB)
+  // Default scoring weights (legacy — retained for SystemConfig compatibility)
   defaultWeights: {
     walletQuality: 0.30,
     buyVelocity: 0.20,
@@ -151,10 +151,8 @@ export const config = {
 
   // Default Alert Thresholds
   defaultAlertSettings: {
-    minAlphaScoreForAlert: 71,
     maxRugProbForAlert: 35,
     rugScoreKillThreshold: 70,
-    emergencyAlphaThreshold: 86,
     riskGamma: 2.0,
     rugScoreHardKill: 90,
     // ── V3: Differentiated structural decay half-lives ──────────────────────

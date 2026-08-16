@@ -39,14 +39,6 @@ export class MetricsCollector {
     }
   }
 
-  public static incrementAlphaEvaluated() {
-    return this.incrementKey('pulse:metrics:alpha_evaluated');
-  }
-
-  public static incrementAlphaAboveThreshold() {
-    return this.incrementKey('pulse:metrics:alpha_above_threshold');
-  }
-
   public static incrementRugBlocked() {
     return this.incrementKey('pulse:metrics:rug_blocked');
   }
@@ -417,8 +409,6 @@ export class MetricsCollector {
     const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));
 
     // Funnel stats
-    const alphaEvaluated = await redis.get('pulse:metrics:alpha_evaluated').catch(() => '0');
-    const alphaAboveThreshold = await redis.get('pulse:metrics:alpha_above_threshold').catch(() => '0');
     const rugBlocked = await redis.get('pulse:metrics:rug_blocked').catch(() => '0');
     const gatingBlocked = await redis.get('pulse:metrics:gating_blocked').catch(() => '0');
     const hardKillBlocked = await redis.get('pulse:metrics:hard_kill_blocked').catch(() => '0');
@@ -560,8 +550,6 @@ export class MetricsCollector {
         nearMisses: nearMissesList
       },
       funnel: {
-        alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
-        alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),
         rugBlocked: parseInt(rugBlocked || '0', 10),
         gatingBlocked: parseInt(gatingBlocked || '0', 10),
         hardKillBlocked: parseInt(hardKillBlocked || '0', 10),
@@ -637,8 +625,6 @@ export class MetricsCollector {
     const errorsByModule = await redis.hgetall('pulse:metrics:errors').catch(() => ({}));
 
     // Funnel stats
-    const alphaEvaluated = await redis.get('pulse:metrics:alpha_evaluated').catch(() => '0');
-    const alphaAboveThreshold = await redis.get('pulse:metrics:alpha_above_threshold').catch(() => '0');
     const rugBlocked = await redis.get('pulse:metrics:rug_blocked').catch(() => '0');
     const gatingBlocked = await redis.get('pulse:metrics:gating_blocked').catch(() => '0');
     const hardKillBlocked = await redis.get('pulse:metrics:hard_kill_blocked').catch(() => '0');
@@ -788,8 +774,6 @@ export class MetricsCollector {
         prs
       },
       funnel: {
-        alphaEvaluated: parseInt(alphaEvaluated || '0', 10),
-        alphaAboveThreshold: parseInt(alphaAboveThreshold || '0', 10),
         rugBlocked: parseInt(rugBlocked || '0', 10),
         gatingBlocked: parseInt(gatingBlocked || '0', 10),
         hardKillBlocked: parseInt(hardKillBlocked || '0', 10),
@@ -802,98 +786,5 @@ export class MetricsCollector {
         highConvictionCandidatesCount
       }
     };
-  }
-
-  public static async getAlphaDistributionSnapshot(hours = 24, threshold = 71) {
-    try {
-      const Token = require('../models/Token').default;
-      const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
-      
-      const startAgg = Date.now();
-      const results = await Token.aggregate([
-        { $match: { firstSeenAt: { $gte: cutoff } } },
-        {
-          $group: {
-            _id: null,
-            totalEvaluated: { $sum: 1 },
-            countGte40: { $sum: { $cond: [ { $gte: ["$alphaScore", 40] }, 1, 0 ] } },
-            countGte48: { $sum: { $cond: [ { $gte: ["$alphaScore", 48] }, 1, 0 ] } },
-            countGte55: { $sum: { $cond: [ { $gte: ["$alphaScore", 55] }, 1, 0 ] } },
-            countGteThreshold: { $sum: { $cond: [ { $gte: ["$alphaScore", threshold] }, 1, 0 ] } },
-            significantScores: {
-              $push: {
-                $cond: [ { $gte: ["$alphaScore", 10] }, "$alphaScore", "$$REMOVE" ]
-              }
-            }
-          }
-        }
-      ]);
-      const aggDuration = Date.now() - startAgg;
-
-      if (!results || results.length === 0) {
-        logger.info(`[ALPHA_DISTRIBUTION] documentsMatched=0 | aggregationMs=${aggDuration} | scoresReturned=0`);
-        return {
-          totalEvaluated: 0,
-          significantCount: 0,
-          avg: 0,
-          median: 0,
-          p90: 0,
-          p95: 0,
-          max: 0,
-          countGte40: 0,
-          countGte48: 0,
-          countGte55: 0,
-          countGteThreshold: 0
-        };
-      }
-
-      const { totalEvaluated, countGte40, countGte48, countGte55, countGteThreshold, significantScores } = results[0];
-      
-      logger.info(`[ALPHA_DISTRIBUTION] documentsMatched=${totalEvaluated} | aggregationMs=${aggDuration} | scoresReturned=${significantScores ? significantScores.length : 0}`);
-
-      if (!significantScores || significantScores.length === 0) {
-        return {
-          totalEvaluated,
-          significantCount: 0,
-          avg: 0,
-          median: 0,
-          p90: 0,
-          p95: 0,
-          max: 0,
-          countGte40,
-          countGte48,
-          countGte55,
-          countGteThreshold
-        };
-      }
-
-      // Sort in memory to compute median and percentiles
-      const sorted = [...significantScores].sort((a: number, b: number) => a - b);
-      const count = sorted.length;
-      const sum = sorted.reduce((a: number, b: number) => a + b, 0);
-      const avg = Math.round(sum / count);
-      
-      const median = sorted[Math.floor(count * 0.5)];
-      const p90 = sorted[Math.floor(count * 0.9)] ?? sorted[count - 1];
-      const p95 = sorted[Math.floor(count * 0.95)] ?? sorted[count - 1];
-      const max = sorted[count - 1];
-
-      return {
-        totalEvaluated,
-        significantCount: count,
-        avg,
-        median,
-        p90,
-        p95,
-        max,
-        countGte40,
-        countGte48,
-        countGte55,
-        countGteThreshold
-      };
-    } catch (e: any) {
-      logger.error('[METRICS] Error getting alpha distribution snapshot:', e.message);
-      return null;
-    }
   }
 }

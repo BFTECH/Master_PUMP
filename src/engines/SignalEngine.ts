@@ -25,7 +25,6 @@ export class SignalEngineService {
         tokenMint: snapshot.mint,
         alertType: 'smart_money_entry',
         scoreSnapshot: {
-          alphaScore: 0,       // Not used in new system
           riskScore: 0,        // Not used in new system
           momentumScore: 0,    // Not used in new system
           buyVelocity: 0,      // Not used in new system
