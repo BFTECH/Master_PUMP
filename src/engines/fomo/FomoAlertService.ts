@@ -207,7 +207,7 @@ ${title}
 Token: <a href="${dexToken}">$${item.tokenSymbol || '???'}</a>
 MC: ${mcStr}
 Score: ${intelligence.rawScore}/100
-Probability: ${(intelligence.calibratedProb * 100).toFixed(1)}%
+Confianza: ${(intelligence.calibratedProb * 100).toFixed(1)}%
 
 👥 <b>FOMO Buyers (${buyers.length})</b>
 ${buyersList}
