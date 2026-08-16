@@ -8,6 +8,7 @@ import { OnChainValidator } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
 import { FomoConvergenceIntelligence } from '../fomo/FomoConvergenceIntelligence';
 import { fomoCalibration } from '../fomo/FomoCalibration';
+import { fomoFirstBuyFilter, FomoFirstBuyFilter } from '../fomo/FomoFirstBuyFilter';
 import { FomoConvergenceState } from '../../models/FomoConvergenceState';
 
 // Mock legacy interface to keep SignalEngine and OnChainValidator compiling
@@ -51,6 +52,9 @@ export interface ConvergenceBufferItem {
   uniqueBuyers: Map<string, BuyerInfo>; // wallet -> BuyerInfo
   firstBuyAt: number;
   lastBuyAt: number;
+  // Arrival time of the 2nd / 3rd INDEPENDENT buyer (velocity data for later).
+  secondBuyerAt?: number;
+  thirdBuyerAt?: number;
   marketCapAtTrigger: number;
   signaled: boolean;
   messageId?: number; // to update Telegram messages
@@ -59,6 +63,10 @@ export interface ConvergenceBufferItem {
 export class ConvergenceDetectorService {
   private buffer = new Map<string, ConvergenceBufferItem>();
   private persistTimers = new Map<string, NodeJS.Timeout>();
+
+  // FIRST_BUY_PER_TRADER_PER_TOKEN filter. Public so tests can inject an
+  // in-memory store; production uses the default singleton (MongoDB-backed).
+  public firstBuyFilter: FomoFirstBuyFilter = fomoFirstBuyFilter;
   
   // 5 minutes aggregation window
   private readonly CONVERGENCE_WINDOW_MS = 5 * 60 * 1000; 
@@ -82,6 +90,8 @@ export class ConvergenceDetectorService {
              tokenSymbol: state.tokenSymbol,
              firstBuyAt: state.firstBuyAt.getTime(),
              lastBuyAt: state.lastBuyAt.getTime(),
+             secondBuyerAt: state.secondBuyerAt ? state.secondBuyerAt.getTime() : undefined,
+             thirdBuyerAt: state.thirdBuyerAt ? state.thirdBuyerAt.getTime() : undefined,
              uniqueBuyers: uniqueBuyersMap,
              marketCapAtTrigger: state.marketCapAtTrigger,
              signaled: state.signaled,
@@ -96,6 +106,9 @@ export class ConvergenceDetectorService {
 
       // Cleanup stale convergences every minute
       this.cleanupTimer = setInterval(() => this.cleanupBuffer(), 60 * 1000);
+
+      // Low-frequency first-buy stats summary (§19 repeat-ratio metrics).
+      this.firstBuyFilter.start();
     }
   }
 
@@ -107,6 +120,24 @@ export class ConvergenceDetectorService {
     const gateResult = await signalSourceGate.evaluate(event.wallet);
     if (!gateResult.accepted) {
       // Dropped (Not FOMO or invalid)
+      return;
+    }
+
+    // 1.5 FIRST_BUY_PER_TRADER_PER_TOKEN — a trader's repeated BUY of the
+    // same token must NOT re-enter convergence: it must not add a buyer, move
+    // the score, renew the window, or churn alerts. Only the FIRST buy per
+    // (canonicalHandle, tokenMint) passes through. Other traders entering the
+    // same token still count (dedup is per trader+token, never global).
+    const canonicalHandle = FomoFirstBuyFilter.canonicalHandle(
+      gateResult.handle || event.handle || ''
+    );
+    const firstBuy = await this.firstBuyFilter.checkAndRecord(
+      canonicalHandle,
+      event.tokenMint,
+      event.signature
+    );
+    if (!firstBuy.isFirst) {
+      // Ignored: repeat BUY (or duplicate event) by the same trader on the same token.
       return;
     }
 
@@ -169,6 +200,15 @@ export class ConvergenceDetectorService {
         roi30d: event.roi30d,
         dataQuality: event.qualityScore !== undefined ? 'PROFILED' : 'UNPROFILED'
       });
+
+      // Velocity bookkeeping (§12): record when the 2nd / 3rd INDEPENDENT
+      // buyer arrived so timeToSecondBuyer / timeToThirdBuyer can be computed
+      // later. Uses the buyer's own event timestamp (the real buy time).
+      const buyerTs = (event.timestamp || new Date()).getTime();
+      const buyerCount = item.uniqueBuyers.size;
+      if (buyerCount === 2) item.secondBuyerAt = buyerTs;
+      else if (buyerCount === 3) item.thirdBuyerAt = buyerTs;
+
       item.lastBuyAt = now;
       item.marketCapAtTrigger = event.marketCap || item.marketCapAtTrigger;
       
@@ -192,21 +232,23 @@ export class ConvergenceDetectorService {
       try {
         const expiresAt = new Date(item.firstBuyAt + 30 * 60 * 1000); // 30 mins TTL
         const uniqueBuyersArray = Array.from(item.uniqueBuyers.values());
-        
+
+        const setDoc: any = {
+          tokenSymbol: item.tokenSymbol,
+          firstBuyAt: new Date(item.firstBuyAt),
+          lastBuyAt: new Date(item.lastBuyAt),
+          uniqueBuyers: uniqueBuyersArray,
+          marketCapAtTrigger: item.marketCapAtTrigger,
+          signaled: item.signaled,
+          messageId: item.messageId,
+          expiresAt
+        };
+        if (item.secondBuyerAt) setDoc.secondBuyerAt = new Date(item.secondBuyerAt);
+        if (item.thirdBuyerAt) setDoc.thirdBuyerAt = new Date(item.thirdBuyerAt);
+
         await FomoConvergenceState.updateOne(
           { mint: item.mint },
-          {
-            $set: {
-              tokenSymbol: item.tokenSymbol,
-              firstBuyAt: new Date(item.firstBuyAt),
-              lastBuyAt: new Date(item.lastBuyAt),
-              uniqueBuyers: uniqueBuyersArray,
-              marketCapAtTrigger: item.marketCapAtTrigger,
-              signaled: item.signaled,
-              messageId: item.messageId,
-              expiresAt
-            }
-          },
+          { $set: setDoc },
           { upsert: true }
         );
       } catch (err: any) {

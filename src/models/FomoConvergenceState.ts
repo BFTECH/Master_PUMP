@@ -6,6 +6,11 @@ export interface IFomoConvergenceState extends Document {
   tokenSymbol?: string;
   firstBuyAt: Date;
   lastBuyAt: Date;
+  // Velocity bookkeeping (§12): when the 2nd / 3rd INDEPENDENT buyer arrived.
+  // Enables later computation of timeToSecondBuyer / timeToThirdBuyer without
+  // re-deriving from uniqueBuyers. Not used by the score yet.
+  secondBuyerAt?: Date;
+  thirdBuyerAt?: Date;
   uniqueBuyers: BuyerInfo[];
   marketCapAtTrigger: number;
   signaled: boolean;
@@ -36,6 +41,8 @@ const FomoConvergenceStateSchema: Schema = new Schema({
   tokenSymbol: { type: String },
   firstBuyAt: { type: Date, required: true },
   lastBuyAt: { type: Date, required: true },
+  secondBuyerAt: { type: Date },
+  thirdBuyerAt: { type: Date },
   uniqueBuyers: [BuyerInfoSchema],
   marketCapAtTrigger: { type: Number, required: true },
   signaled: { type: Boolean, default: false },
