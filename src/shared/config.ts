@@ -102,6 +102,10 @@ export const config = {
   // FOMO ConvergenceDetector aggregation window (spec §REGLA 5). Configurable
   // via env; default 5 minutes. Distinct from the legacy CONVERGENCE_WINDOW_SECONDS.
   fomoConvergenceWindowMs: parseInt(process.env.FOMO_CONVERGENCE_WINDOW_MS || '300000', 10),
+
+  // Feed-derived reputation window: how far back FomoBuyRecord trades are
+  // evaluated for SmartWallet reputation (Route B, zero RPC). Default 30 days.
+  fomoReputationWindowMs: parseInt(process.env.FOMO_REPUTATION_WINDOW_MS || (30 * 24 * 60 * 60 * 1000).toString(), 10),
   fomoAttribution: {
     poolCandidates: parseInt(process.env.ATTRIBUTION_POOL_CANDIDATES || '4', 10), // K candidate pools
     timeWindowMs: parseInt(process.env.ATTRIBUTION_TIME_WINDOW_MS || '90000', 10), // 90s

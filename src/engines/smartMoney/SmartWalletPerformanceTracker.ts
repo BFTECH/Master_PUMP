@@ -1,20 +1,44 @@
 import cron from 'node-cron';
 import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
 import SmartWallet from '../../models/SmartWallet';
-import SmartWalletTrade from '../../models/SmartWalletTrade';
-import Token from '../../models/Token';
+import FomoBuyRecord from '../../models/FomoBuyRecord';
+import FomoSignalRoi from '../../models/FomoSignalRoi';
 import { WalletReputationEngine } from './WalletReputation';
 
+/**
+ * SmartWalletPerformanceTrackerCron — feed-derived reputation (Route B).
+ * =============================================================================
+ * Every 30 minutes it re-evaluates up to 100 SmartWallets whose reputation is
+ * stale, then lets WalletReputationEngine assign ELITE/TRUSTED/WATCH/OBSERVED.
+ *
+ * DATA SOURCE (Route B — ZERO RPC, ZERO new infra):
+ *   - Trades:      FomoBuyRecord (the FOMO swap feed ledger — every BUY with
+ *                  wallet/handle/tokenMint/timestamp). Joins on the identity
+ *                  wallet (== SmartWallet.address) or canonical handle.
+ *   - Entry MC:    FomoSignalRoi.initialMarketCap (snapshot at first signal).
+ *   - Outcome:     FomoSignalRoi.latestMarketCap (updated every 15 min by
+ *                  FomoRoiTrackerCron via the pump.fun HTTP API — no RPC).
+ *
+ * This replaces the old SmartWalletTrade source, which was never populated
+ * (only 3 test records), so the tracker ran but could never compute anything.
+ *
+ * Honest semantics:
+ *   - winRate = "buy quality" proxy: fraction of buys where the token MC later
+ *     rose above the entry MC. NOT realized PnL (the feed has no exits).
+ *   - Trades without a resolved outcome (latest MC <= 0, or flat == entry) are
+ *     skipped this cycle and retried later — never counted as a loss.
+ *   - A wallet with no evaluable history stays OBSERVED (UNKNOWN), never a
+ *     fabricated reputation.
+ */
 export class SmartWalletPerformanceTrackerCron {
   private isRunning = false;
 
   public start() {
-    // Run every 30 minutes
     cron.schedule('*/30 * * * *', async () => {
       if (this.isRunning) return;
       this.isRunning = true;
       logger.info('[PERFORMANCE_TRACKER] Starting SmartWallet performance update cycle...');
-
       try {
         await this.processWallets();
       } catch (error: any) {
@@ -28,10 +52,13 @@ export class SmartWalletPerformanceTrackerCron {
     logger.info('[PERFORMANCE_TRACKER] Cron job initialized (runs every 30 mins).');
   }
 
-  private async processWallets() {
+  /**
+   * Evaluates all pending SmartWallets (stale lastEvaluatedAt, up to 100/run).
+   * Public so the one-off backfill script can drive the same logic.
+   */
+  public async processWallets(): Promise<void> {
     const now = Date.now();
     const thirtyMinsAgo = new Date(now - 30 * 60 * 1000);
-    const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
 
     // Find up to 100 wallets that haven't been evaluated in the last 30 minutes
     const wallets = await SmartWallet.find({
@@ -48,72 +75,93 @@ export class SmartWalletPerformanceTrackerCron {
 
     logger.info(`[PERFORMANCE_TRACKER] Evaluating performance for ${wallets.length} wallets...`);
 
+    let gained = 0;
     for (const wallet of wallets) {
       try {
-        // Fetch up to 50 recent trades (buys) for this wallet within the last 7 days
-        const trades = await SmartWalletTrade.find({
-          address: wallet.address,
-          side: 'buy',
-          timestamp: { $gte: sevenDaysAgo }
-        }).sort({ timestamp: -1 }).limit(50).lean();
-
-        if (trades.length === 0) {
-          wallet.lastEvaluatedAt = new Date();
-          await wallet.save();
-          continue;
-        }
-
-        let wins = 0;
-        let losses = 0;
-        let totalRoi = 0;
-        const rois: number[] = [];
-
-        // Evaluate each trade
-        for (const trade of trades) {
-          const entryMc = trade.entryMarketCap;
-          if (!entryMc || entryMc <= 0) continue;
-
-          // Find current MC of token
-          // In an advanced version, this would check historical MC or max observed MC,
-          // but for V1 we use the latest known MC in our DB or current MC from an API
-          const token = await Token.findOne({ mint: trade.mint }, { marketcap: 1 }).lean();
-          const currentMc = token?.marketcap || 0;
-          
-          if (currentMc > 0) {
-            const roi = ((currentMc - entryMc) / entryMc) * 100;
-            rois.push(roi);
-            totalRoi += roi;
-
-            if (currentMc > entryMc) {
-              wins++;
-            } else {
-              losses++;
-            }
-          }
-        }
-
-        if (rois.length > 0) {
-          wallet.wins = wins;
-          wallet.losses = losses;
-          wallet.tradesObserved = wins + losses;
-          wallet.winRate = wins / (wins + losses);
-          wallet.avgROI = totalRoi / rois.length;
-
-          rois.sort((a, b) => a - b);
-          const mid = Math.floor(rois.length / 2);
-          wallet.medianROI = rois.length % 2 !== 0 ? rois[mid] : (rois[mid - 1] + rois[mid]) / 2;
-        }
-
-        wallet.lastEvaluatedAt = new Date();
-        await wallet.save();
-
-        // Let the WalletReputation Engine re-evaluate its tier based on the new metrics
-        await WalletReputationEngine.evaluateReputation(wallet.address);
-
+        const changed = await this.evaluateWallet(wallet);
+        if (changed) gained++;
       } catch (walletErr: any) {
         logger.error(`[PERFORMANCE_TRACKER] Error evaluating wallet ${wallet.address}: ${walletErr.message}`);
       }
     }
+    if (gained > 0) {
+      logger.info(`[PERFORMANCE_TRACKER] ${gained} wallets gained reputation data.`);
+    }
+  }
+
+  /**
+   * Evaluates one wallet's reputation from feed data. Returns true when a
+   * reputation update (winRate/ROI metrics) was persisted.
+   */
+  public async evaluateWallet(wallet: any): Promise<boolean> {
+    const cutoff = new Date(Date.now() - config.fomoReputationWindowMs);
+    const handle = wallet.fomoHandle
+      ? String(wallet.fomoHandle).toLowerCase().replace(/^@/, '')
+      : undefined;
+
+    // Trades = FOMO swap feed BUYs (join on identity wallet or canonical handle).
+    const buys = await FomoBuyRecord.find({
+      $or: [
+        { wallet: wallet.address },
+        ...(handle ? [{ handle }] : []),
+      ],
+      detectedAt: { $gte: cutoff },
+    }).sort({ detectedAt: -1 }).limit(200).lean();
+
+    if (buys.length === 0) {
+      wallet.lastEvaluatedAt = new Date();
+      await wallet.save();
+      return false;
+    }
+
+    // Batch-load token outcomes (entry + latest MC) from FomoSignalRoi.
+    const mints = [...new Set(buys.map((b: any) => b.tokenMint))];
+    const rois = await FomoSignalRoi.find({ mint: { $in: mints } }).lean();
+    const roiByMint = new Map((rois as any[]).map((r: any) => [r.mint, r]));
+
+    let wins = 0;
+    let losses = 0;
+    const roisArr: number[] = [];
+
+    for (const b of buys as any[]) {
+      const roi = roiByMint.get(b.tokenMint);
+      const entryMc = roi?.initialMarketCap;
+      const currentMc = roi?.latestMarketCap;
+      // UNKNOWN outcome → skip this cycle (retried later), never a fake loss.
+      if (!entryMc || entryMc <= 0 || !currentMc || currentMc <= 0) continue;
+
+      const roiPct = ((currentMc - entryMc) / entryMc) * 100;
+      if (currentMc > entryMc) wins++;
+      else if (currentMc < entryMc) losses++;
+      else continue; // flat / not yet resolved
+
+      roisArr.push(roiPct);
+    }
+
+    if (roisArr.length === 0) {
+      // Buys exist but no resolved outcome yet — mark evaluated so it retries
+      // on the next 30-min cycle once FomoRoiTrackerCron has fresh MCs.
+      wallet.lastEvaluatedAt = new Date();
+      await wallet.save();
+      return false;
+    }
+
+    wallet.wins = wins;
+    wallet.losses = losses;
+    wallet.tradesObserved = wins + losses;
+    wallet.winRate = (wins + losses) > 0 ? wins / (wins + losses) : 0;
+    wallet.avgROI = roisArr.reduce((s, v) => s + v, 0) / roisArr.length;
+
+    roisArr.sort((a, b) => a - b);
+    const mid = Math.floor(roisArr.length / 2);
+    wallet.medianROI = roisArr.length % 2 !== 0 ? roisArr[mid] : (roisArr[mid - 1] + roisArr[mid]) / 2;
+
+    wallet.lastEvaluatedAt = new Date();
+    await wallet.save();
+
+    // Let the WalletReputation Engine re-evaluate its tier based on the new metrics.
+    await WalletReputationEngine.evaluateReputation(wallet.address);
+    return true;
   }
 }
 
