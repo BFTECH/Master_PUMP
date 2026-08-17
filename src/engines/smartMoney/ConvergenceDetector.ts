@@ -406,13 +406,13 @@ export class ConvergenceDetectorService {
 
   private async evaluateCriticalSafety(mint: string): Promise<boolean> {
     try {
-      // Mocking a snapshot to satisfy OnChainValidator interface
-      const mockSnapshot: any = { mint };
-      await OnChainValidator.validateConvergence(mockSnapshot);
-      // If validateConvergence doesn't throw or return early, it sets validationResult
-      // But actually validateConvergence rejects by returning early.
-      // A better way is to just call the internal checks, but we'll use a simplified check here.
-      
+      // NOTE: We intentionally do NOT call OnChainValidator.validateConvergence here.
+      // That method runs its own RPC checks and then hands the snapshot to
+      // SignalEngine.processValidatedSnapshot, which creates a legacy Alert doc
+      // (smart_money_entry) and enqueues a BullMQ job to alertsQueue — a path with
+      // no active worker. Calling it here would (a) duplicate the RPC cost of the
+      // checks below and (b) spawn phantom alerts/zombie jobs on every signal.
+      // We only run the two lightweight safety checks directly (audit point 3).
       const bundledSupply = await (OnChainValidator as any).checkBundledSupply(mint);
       const deployerRisk = await (OnChainValidator as any).checkDeployerRisk(mint, 'helius');
       

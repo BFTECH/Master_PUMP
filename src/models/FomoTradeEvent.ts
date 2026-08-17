@@ -114,5 +114,9 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
 // Indexes for fast lookup
 FomoTradeEventSchema.index({ fomoHandle: 1, createdAt: -1 });
 FomoTradeEventSchema.index({ processed: 1 });
+// Serves the feed poll query ({ feedSignaledAt: { $exists: false }, createdAt: { $gte } }
+// sorted by createdAt) that runs every FEED_SIGNAL_POLL_MS — avoids a full collection
+// scan + in-memory sort on the 50k+ event collection (audit point 7).
+FomoTradeEventSchema.index({ feedSignaledAt: 1, createdAt: -1 });
 
 export default mongoose.model<IFomoTradeEvent>('FomoTradeEvent', FomoTradeEventSchema);

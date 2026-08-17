@@ -165,8 +165,13 @@ FomoIdentitySchema.statics.setActiveWallet = async function (
         firstSeenAt: new Date(),
         discoveredAt: new Date(),
         tiers: ['VERIFIED'],
-        previousWallets: [],
         previousHandles: [],
+        // When a previous active wallet exists we use $addToSet to seed
+        // previousWallets with it. MongoDB rejects an update that targets the
+        // SAME path from both $setOnInsert and a modifier like $addToSet
+        // ("Updating the path 'previousWallets' would create a conflict"), so
+        // we only initialize the array here when there is no previousActive.
+        ...(previousActive ? {} : { previousWallets: [] }),
       },
       ...(previousActive ? { $addToSet: { previousWallets: previousActive.wallet } } : {}),
     },

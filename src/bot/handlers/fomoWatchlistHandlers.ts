@@ -341,7 +341,10 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
     const msgText = ctx.callbackQuery.message && 'text' in ctx.callbackQuery.message ? ctx.callbackQuery.message.text : '';
     if (msgText.includes('Results for:')) {
-      const match = msgText.match(/Results for: `(.+)`/);
+      // renderSearchResults renders the query with HTML <code>…</code>; the
+      // callback message text arrives with tags stripped (no backticks), so match
+      // the rendered plain text instead of Markdown backticks (audit point 5).
+      const match = msgText.match(/Results for:\s*([^\n]+)/);
       if (match) await renderSearchResults(ctx, match[1], true);
       else await renderTopTraders(ctx, 1);
     } else {
@@ -363,7 +366,10 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
 
     const msgText = ctx.callbackQuery.message && 'text' in ctx.callbackQuery.message ? ctx.callbackQuery.message.text : '';
     if (msgText.includes('Results for:')) {
-      const match = msgText.match(/Results for: `(.+)`/);
+      // renderSearchResults renders the query with HTML <code>…</code>; the
+      // callback message text arrives with tags stripped (no backticks), so match
+      // the rendered plain text instead of Markdown backticks (audit point 5).
+      const match = msgText.match(/Results for:\s*([^\n]+)/);
       if (match) await renderSearchResults(ctx, match[1], true);
       else await renderTopTraders(ctx, 1);
     } else {
