@@ -228,13 +228,23 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
 
 async function renderSettings(ctx: Context) {
   const paused = await fomoSignalControlService.isPaused();
+  const SystemConfig = require('../../models/SystemConfig').default;
+  const workSetDoc = await SystemConfig.findOne({ key: 'pulse_config' }).lean();
+  const workSetLimit = [50, 80, 100].includes(workSetDoc?.fomoWorkSetLimit) ? workSetDoc.fomoWorkSetLimit : null;
+
   const text = `⚙️ *SETTINGS*\n\n` +
     `🔔 Señales: ${paused ? '🔴 PAUSADAS' : '🟢 ACTIVAS'}\n\n` +
+    `🎯 *Work Set del scraper*\n` +
+    `  Modo: ${workSetLimit ? 'Top-' + workSetLimit + ' (leaderboard 24h)' : 'Lista completa (legacy)'}\n` +
+    `  ${workSetLimit ? 'Se refresca cada hora automáticamente.' : 'Crawlea todos los handles del archivo estático.'}\n\n` +
     (paused
       ? `El envío de alertas a Telegram está pausado. Los eventos siguen registrándose en la BD (ledger + ROI).`
       : `Las alertas se envían a Telegram en tiempo real al detectar un BUY.`);
+
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback(paused ? '▶️ Reanudar señales' : '⏸ Pausar señales', 'signals:toggle')],
+    [Markup.button.callback('🎯 50', 'workset:50'), Markup.button.callback('🎯 80', 'workset:80'), Markup.button.callback('🎯 100', 'workset:100')],
+    [Markup.button.callback('⬛ Lista completa', 'workset:off')],
     [Markup.button.callback('🏠 Home', 'nav:home')]
   ]);
   try {
@@ -249,6 +259,22 @@ async function renderSettings(ctx: Context) {
 const searchStates = new Map<number, { active: boolean, expires: number }>();
 
 export function registerFomoWatchlistHandlers(bot: Telegraf): void {
+  // Notifies the FOMO signals group when the scraper work-set config changes.
+  async function notifyGroup(message: string) {
+    try {
+      const { config } = require('../../shared/config');
+      const { getSystemConfig } = require('../../models/SystemConfig');
+      const sys = await getSystemConfig();
+      const chatId = sys.alertChannelId || config.pulseAlertChatId;
+      if (!chatId) return;
+      await bot.telegram.sendMessage(chatId, message, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+      });
+    } catch (e: any) {
+      require('../../shared/logger').logger.error(`[WorkSet] group notify failed: ${e.message}`);
+    }
+  }
   // Navigation
   bot.action('nav:home', async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
@@ -287,6 +313,25 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     // Answer first so the callback query never expires, then persist.
     await ctx.answerCbQuery(paused ? '▶️ Señales reanudadas' : '⏸ Señales pausadas', { show_alert: true }).catch(() => {});
     await fomoSignalControlService.setPaused(!paused, username);
+    await renderSettings(ctx);
+  });
+
+  // Work Set configuration — bot-configurable scraper leaderboard top-N.
+  // Persists to SystemConfig, notifies the group, and re-renders the menu.
+  bot.action(/^workset:(\d+|off)$/, async (ctx) => {
+    const val = ctx.match[1];
+    const limit = val === 'off' ? null : parseInt(val, 10);
+    const username = ctx.from?.username || String(ctx.from!.id);
+    const { getSystemConfig } = require('../../models/SystemConfig');
+    const doc = await getSystemConfig();
+    doc.fomoWorkSetLimit = limit;
+    await doc.save();
+    await ctx.answerCbQuery(limit ? `✅ Work Set → Top-${limit}` : '✅ Work Set → Lista completa', { show_alert: true }).catch(() => {});
+    await notifyGroup(
+      `⚙️ <b>Configuración del scraper actualizada</b> (por @${username})\n\n` +
+      `🎯 Work Set: <b>${limit ? 'Top-' + limit + ' (leaderboard 24h)' : 'Lista completa'}</b>\n` +
+      `🔄 El scraper lo aplicará en la próxima pasada y refrescará el leaderboard cada hora.`
+    );
     await renderSettings(ctx);
   });
 

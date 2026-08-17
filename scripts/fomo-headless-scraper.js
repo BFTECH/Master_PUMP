@@ -56,6 +56,39 @@ const LEADERBOARD_TTL_MS = parseInt(process.env.FOMO_SCRAPER_LEADERBOARD_TTL_MS 
 const BOOTSTRAP_MS = parseInt(process.env.FOMO_SCRAPER_BOOTSTRAP_MS || '20000', 10);     // initial Privy auth bootstrap
 const ONCE = process.argv.includes('--once');
 
+// ─── Work-set mode (bot-configurable) ───────────────────────────────────────
+// When the bot sets fomoWorkSetLimit (50|80|100), the scraper crawls ONLY the
+// 24h leaderboard top-N plus the curated Top Traders overlay, refreshing the
+// leaderboard hourly. The config is re-read from the local API every pass so a
+// change from the bot applies within one crawl cycle. When the limit is null
+// (off), the legacy full-file crawl (priority passes + periodic full pass) runs.
+const WORK_SET_REFRESH_MS = parseInt(process.env.FOMO_WORKSET_REFRESH_MS || '3600000', 10); // 1h
+let workSetLimit = null;   // 50 | 80 | 100 | null (off)
+let workSetHandles = [];   // current working set (ordered: curated overlay first, then leaderboard)
+let workSetFetchedAt = 0;
+
+async function fetchWorkSetConfig() {
+  try {
+    const r = await axios.get(`${LOCAL_API}/api/fomo/work-set-config`, { timeout: 5000 });
+    const lim = r.data && r.data.workSetLimit;
+    return (lim === 50 || lim === 80 || lim === 100) ? lim : null;
+  } catch (e) {
+    console.error(`[SCRAPER] work-set config fetch failed: ${e.message}`);
+    return workSetLimit; // keep last known on transient failure
+  }
+}
+
+// Merges the curated overlay (top traders) with the leaderboard top-N, deduped
+// and capped at `limit`. Overlay first so user picks are always crawled first.
+function mergeWorkSet(tt, lb, limit) {
+  const out = [];
+  for (const h of [...(Array.isArray(tt) ? tt : []), ...(Array.isArray(lb) ? lb : [])]) {
+    const n = String(h).toLowerCase().replace(/^@+/, '').trim();
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out.slice(0, limit);
+}
+
 const REAL_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -337,15 +370,15 @@ async function fetchTopTraders() {
 // Returns the cached leaderboard (refreshing it if stale). Never throws — a
 // failed fetch leaves the previous cache intact and returns what we have (or
 // an empty array so pickHandles falls back to the activity heuristic).
-async function refreshLeaderboard(page, token) {
+async function refreshLeaderboard(page, token, limit = PRIORITY_SIZE, force = false) {
   const now = Date.now();
-  if (leaderboardHandles.length > 0 && now - leaderboardFetchedAt < LEADERBOARD_TTL_MS) {
+  if (!force && leaderboardHandles.length > 0 && now - leaderboardFetchedAt < LEADERBOARD_TTL_MS) {
     return leaderboardHandles;
   }
   try {
-    const r = await fetchLeaderboard(page, token, PRIORITY_SIZE);
+    const r = await fetchLeaderboard(page, token, limit);
     if (r && !r.error && Array.isArray(r.rows) && r.rows.length > 0) {
-      leaderboardHandles = r.rows.slice(0, PRIORITY_SIZE);
+      leaderboardHandles = r.rows.slice(0, limit);
       leaderboardFetchedAt = now;
       console.log(`[SCRAPER] 24h leaderboard top ${leaderboardHandles.length}: ${leaderboardHandles.slice(0, 10).join(', ')}${leaderboardHandles.length > 10 ? ' …' : ''}`);
     }
@@ -499,11 +532,19 @@ async function crawlMode(browser) {
   let pass = 0;
   let totalForwarded = 0;
 
+  // Work-set mode: read the bot-configured limit (50|80|100) once at boot.
+  workSetLimit = await fetchWorkSetConfig();
+  if (workSetLimit) {
+    console.log(`[SCRAPER] work-set mode ACTIVE — crawling top-${workSetLimit} (24h leaderboard) + curated overlay, refreshed hourly.`);
+  } else {
+    console.log(`[SCRAPER] work-set mode OFF — crawling ${handles.length} static handles (legacy priority + full passes).`);
+  }
+
   // Initial heartbeat so ScraperHealthCron knows we're alive during the slow first pass.
   await sendHeartbeat({
     lastPassAt: Date.now(),
     tokenExp: decodeExp(token0),
-    handlesCount: handles.length,
+    handlesCount: workSetLimit ? workSetLimit : handles.length,
     found: 0,
     totalForwarded: 0,
     pass: 0,
@@ -537,14 +578,40 @@ async function crawlMode(browser) {
     }
 
     let found = 0;
-    // Refresh the 24h leaderboard only for priority passes (full passes crawl
-    // every handle regardless, so no leaderboard lookup is needed).
-    const isFullPass = FULL_PASS_EVERY <= 1 || pass === 1 || pass % FULL_PASS_EVERY === 0;
-    const lbHandles = isFullPass ? leaderboardHandles : await refreshLeaderboard(page, token);
-    const topTraders = isFullPass ? [] : await fetchTopTraders();
-    const crawlList = pickHandles(handles, pass, lbHandles, topTraders);
+
+    // ── Work-set refresh: re-read the bot config every pass (cheap localhost
+    // call) so a change from the bot applies within one crawl cycle. Rebuild the
+    // set when the limit changed, when empty, or when the hourly refresh is due.
+    const prevLimit = workSetLimit;
+    workSetLimit = await fetchWorkSetConfig();
+    const workSetActive = !!workSetLimit;
+    if (workSetActive && (workSetLimit !== prevLimit || workSetHandles.length === 0 || Date.now() - workSetFetchedAt >= WORK_SET_REFRESH_MS)) {
+      const lb = await refreshLeaderboard(page, token, workSetLimit, true);
+      const tt = await fetchTopTraders();
+      workSetHandles = mergeWorkSet(tt, lb, workSetLimit);
+      workSetFetchedAt = Date.now();
+      console.log(`[SCRAPER] work-set top-${workSetLimit}: ${workSetHandles.length} handles (${lb.length} leaderboard + ${tt.length} curated)`);
+    }
+    if (workSetLimit !== prevLimit) {
+      console.log(`[SCRAPER] work-set limit changed: ${prevLimit || 'off'} → ${workSetLimit || 'off'}`);
+    }
+
+    let crawlList;
+    let isFullPass;
+    if (workSetActive) {
+      // Work-set mode: crawl the leaderboard top-N + curated overlay every pass
+      // (fast cadence). Fall back to the static file if the leaderboard is empty.
+      crawlList = workSetHandles.length > 0 ? workSetHandles : handles;
+      isFullPass = false;
+    } else {
+      // Legacy mode: priority passes + periodic full pass over the static file.
+      isFullPass = FULL_PASS_EVERY <= 1 || pass === 1 || pass % FULL_PASS_EVERY === 0;
+      const lbHandles = isFullPass ? leaderboardHandles : await refreshLeaderboard(page, token, PRIORITY_SIZE);
+      const topTraders = isFullPass ? [] : await fetchTopTraders();
+      crawlList = pickHandles(handles, pass, lbHandles, topTraders);
+    }
     if (crawlList.length !== handles.length) {
-      console.log(`[SCRAPER] pass #${pass} priority crawl (${crawlList.length}/${handles.length} priority handles)`);
+      console.log(`[SCRAPER] pass #${pass} ${workSetActive ? 'work-set' : 'priority'} crawl (${crawlList.length}/${handles.length} handles)`);
     }
     for (const handle of crawlList) {
       let res;
@@ -572,7 +639,7 @@ async function crawlMode(browser) {
     await sendHeartbeat({
       lastPassAt: Date.now(),
       tokenExp: decodeExp(token),
-      handlesCount: handles.length,
+      handlesCount: workSetActive ? crawlList.length : handles.length,
       found,
       totalForwarded,
       pass,

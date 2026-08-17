@@ -188,6 +188,26 @@ async function main() {
       return;
     }
 
+    // GET /api/fomo/work-set-config — bot-configurable work-set limit for the
+    // scraper (50|80|100 → crawl only the 24h leaderboard top-N; null → off).
+    // Written by the Telegram bot (Settings → Work Set) into SystemConfig.
+    if (req.method === 'GET' && url.startsWith('/api/fomo/work-set-config')) {
+      try {
+        const doc = await mongoose.connection.db
+          .collection('systemconfigs')
+          .findOne({ key: 'pulse_config' });
+        const raw = doc && doc.fomoWorkSetLimit;
+        const workSetLimit = (raw === 50 || raw === 80 || raw === 100) ? raw : null;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ workSetLimit }));
+      } catch (e) {
+        console.error('[STANDALONE] /work-set-config error:', e.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ workSetLimit: null }));
+      }
+      return;
+    }
+
     // GET /api/fomo/identity-resolution-img?handle=X&wallet=Y — receives wallet via <img> tag GET to bypass CSP
     if (req.method === 'GET' && url.startsWith('/api/fomo/identity-resolution-img')) {
       try {

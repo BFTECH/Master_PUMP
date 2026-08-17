@@ -40,6 +40,9 @@ export interface ISystemConfig extends Document {
   entropyMinSurprise: number;
   /** Rolling window size for Welford stats (default: 500) */
   entropyWindowSize: number;
+  // ── FOMO scraper work-set (bot-configurable) ─────────────────────────────
+  /** 50|80|100 → crawl only the 24h leaderboard top-N (hourly refresh); null → legacy full-list crawl */
+  fomoWorkSetLimit?: number | null;
 }
 
 const SystemConfigSchema = new Schema<ISystemConfig>({
@@ -73,6 +76,8 @@ const SystemConfigSchema = new Schema<ISystemConfig>({
   entropyBoostLambda: { type: Number, default: config.defaultAlertSettings.entropyBoostLambda ?? 0.15 },
   entropyMinSurprise: { type: Number, default: config.defaultAlertSettings.entropyMinSurprise ?? 1.0 },
   entropyWindowSize: { type: Number, default: config.defaultAlertSettings.entropyWindowSize ?? 500 },
+  // FOMO scraper work-set: 50|80|100 (leaderboard top-N) or null (off → legacy).
+  fomoWorkSetLimit: { type: Number, default: null },
 });
 
 const SystemConfigModel = mongoose.model<ISystemConfig>('SystemConfig', SystemConfigSchema);
