@@ -45,7 +45,7 @@ function restoreStubs() {
   }
 }
 
-function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: string } = {}): FomoBuyEvent {
+function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: string; marketCap?: number } = {}): FomoBuyEvent {
   return {
     wallet: `W_${handle}`,
     handle,
@@ -54,7 +54,7 @@ function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: st
     timestamp: new Date(),
     tokenMint: opts.mint || TOKEN_X,
     tokenSymbol: 'TOKEN',
-    marketCap: 50000,
+    marketCap: opts.marketCap ?? 50000,
     baseAmount: 1,
     tokenAmount: 100,
     tiers: ['VERIFIED'] as FomoTier[],
@@ -169,7 +169,14 @@ async function runTests() {
     const itemF = buffer.get(TOKEN_X);
     assert.strictEqual(itemF.uniqueBuyers.size, 1, '3 events same wallet → 1 unique buyer');
     assert.strictEqual(lastIntelligence.smartMoneyWallets, 0, 'unique-wallet count used, not events');
-    console.log('✅ Test 6 - multiple events same wallet → uniqueWallets = 1');
+    // ── Test 7: low MC (<= 45k) + Smart Money / Top Trader → class MOON_TOKEN ────
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 25000, source: 'pump.fun' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', marketCap: 25000 }));
+    assert.strictEqual(lastIntelligence.signalClass, 'MOON_TOKEN', 'low MC + SM buyer → MOON_TOKEN');
+    assert.strictEqual(lastIntelligence.smartMoneyWallets, 1, '1 smart money wallet');
+    console.log('✅ Test 7 - low MC (<= 45k) + SM buyer → class MOON_TOKEN');
 
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {

@@ -190,9 +190,14 @@ class FomoAlertService {
         : `$${(item.marketCapAtTrigger / 1_000).toFixed(1)}K`
       : 'N/A';
 
-    const title = signalType === 'FOMO_TOP_TRADER'
-      ? '👑 <b>FOMO TOP TRADER SIGNAL</b>'
-      : '🔥 <b>FOMO TOKEN SIGNAL</b>';
+    let title = '🔥 <b>FOMO TOKEN SIGNAL</b>';
+    if (intelligence.signalClass === 'MOON_TOKEN') {
+      title = signalType === 'FOMO_TOP_TRADER'
+        ? '🚀🌙 <b>MOON TOKEN (TOP TRADER ALFA)</b>'
+        : '🚀🌙 <b>MOON TOKEN SIGNAL (POTENCIAL 10x+)</b>';
+    } else if (signalType === 'FOMO_TOP_TRADER') {
+      title = '👑 <b>FOMO TOP TRADER SIGNAL</b>';
+    }
 
     // List buyers (handle, sol spent)
     const buyers = Array.from(item.uniqueBuyers.values());
@@ -210,8 +215,11 @@ class FomoAlertService {
     const uniqueWallets = buyers.length;
     const smCount = intelligence.smartMoneyWallets ?? 0;
     const verifiedCount = intelligence.fomoVerifiedWallets ?? 0;
+    const classBadge = intelligence.signalClass === 'MOON_TOKEN'
+      ? '🚀 MOON_TOKEN 🌙'
+      : intelligence.signalClass;
     const classLine = intelligence.signalClass
-      ? `\n<b>CLASS:</b> <b>${intelligence.signalClass}</b>`
+      ? `\n<b>CLASS:</b> <b>${classBadge}</b>`
       : '';
 
     // Convergence duration (entry freshness, §REGLA 7).

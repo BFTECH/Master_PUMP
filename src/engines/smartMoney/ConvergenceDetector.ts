@@ -48,7 +48,7 @@ export interface BuyerInfo {
   dataQuality: 'PROFILED' | 'UNPROFILED';
 }
 
-export type FomoSignalClass = 'FOMO' | 'SMART_MONEY' | 'FOMO_SMART_MONEY' | 'CONVERGENCE';
+export type FomoSignalClass = 'MOON_TOKEN' | 'FOMO_SMART_MONEY' | 'CONVERGENCE' | 'SMART_MONEY' | 'FOMO';
 
 export interface SignalEvidence {
   signalClass: FomoSignalClass;
@@ -395,11 +395,21 @@ export class ConvergenceDetectorService {
       topTraders.some((tt) => tt.toLowerCase() === b.handle.toLowerCase())
     );
 
+    const mc = item.marketCapAtTrigger || 0;
+    const isEarlyBondingCurve = mc > 0 && mc <= 45000;
+
     let signalClass: FomoSignalClass;
-    if (uniqueWallets >= 2 && smartMoneyWallets >= 1) signalClass = 'FOMO_SMART_MONEY';
-    else if (uniqueWallets >= 2) signalClass = 'CONVERGENCE';
-    else if (smartMoneyWallets >= 1) signalClass = 'SMART_MONEY';
-    else signalClass = 'FOMO';
+    if (isEarlyBondingCurve && (hasTopTrader || smartMoneyWallets >= 1 || uniqueWallets >= 2)) {
+      signalClass = 'MOON_TOKEN';
+    } else if (uniqueWallets >= 2 && smartMoneyWallets >= 1) {
+      signalClass = 'FOMO_SMART_MONEY';
+    } else if (uniqueWallets >= 2) {
+      signalClass = 'CONVERGENCE';
+    } else if (smartMoneyWallets >= 1 || hasTopTrader) {
+      signalClass = 'SMART_MONEY';
+    } else {
+      signalClass = 'FOMO';
+    }
 
     return { signalClass, smartMoneyWallets, fomoVerifiedWallets, hasTopTrader };
   }

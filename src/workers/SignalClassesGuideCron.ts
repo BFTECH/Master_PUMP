@@ -52,13 +52,15 @@ export class SignalClassesGuideCron {
     const message =
       `📢 <b>GUÍA DE SEÑALES | MASTER PUMP FOMO</b> 🚀\n\n` +
       `📊 <b>Clases de señal del Bot:</b>\n\n` +
-      `1️⃣ 🌟 <b>FOMO_SMART_MONEY</b> <i>(Máxima Convicción)</i>\n` +
+      `1️⃣ 🚀 <b>MOON_TOKEN</b> <i>(Gema Temprana Potencial 10x+)</i>\n` +
+      `└ 🌙 <i>Token en curva inicial de Pump.fun (&lt; $45K MC) donde entra un Trader Alfa Élite o Convergencia Rápida.</i>\n\n` +
+      `2️⃣ 🌟 <b>FOMO_SMART_MONEY</b> <i>(Máxima Convicción Multi-Wallet)</i>\n` +
       `└ 💎 <i>Convergencia de múltiples traders donde participa dinero inteligente verificado.</i>\n\n` +
-      `2️⃣ 👥 <b>CONVERGENCE</b> <i>(Convergencia FOMO Multi-Wallet)</i>\n` +
+      `3️⃣ 👥 <b>CONVERGENCE</b> <i>(Convergencia FOMO Multi-Wallet)</i>\n` +
       `└ 📈 <i>Varios traders independientes entraron al mismo token en poco tiempo, indicando momentum/FOMO orgánico.</i>\n\n` +
-      `3️⃣ 🧠 <b>SMART_MONEY</b> <i>(Entrada Institucional / Trader Élite Único)</i>\n` +
+      `4️⃣ 🧠 <b>SMART_MONEY</b> <i>(Entrada Institucional / Trader Élite Único)</i>\n` +
       `└ 🎯 <i>Compra solitaria pero respaldada por el alto track-record del trader.</i>\n\n` +
-      `4️⃣ ⚡ <b>FOMO</b> <i>(Señal Base Estándar)</i>\n` +
+      `5️⃣ ⚡ <b>FOMO</b> <i>(Señal Base Estándar)</i>\n` +
       `└ 🛒 <i>Entrada de un trader estándar capturada desde el feed de FOMO.</i>\n\n` +
       `ℹ️ <i>Monitoreo en tiempo real 24/7. ¡Gestiona tu riesgo responsablemente!</i>`;
 
