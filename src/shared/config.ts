@@ -98,6 +98,10 @@ export const config = {
   feedSignalPollIntervalMs: parseInt(process.env.FEED_SIGNAL_POLL_MS || '10000', 10), // 10s
   feedSignalWindowMs: parseInt(process.env.FEED_SIGNAL_WINDOW_MS || '300000', 10), // 5m lookback on boot
   feedSignalIdentityRefreshMs: parseInt(process.env.FEED_SIGNAL_IDENTITY_REFRESH_MS || '60000', 10), // 60s
+
+  // FOMO ConvergenceDetector aggregation window (spec §REGLA 5). Configurable
+  // via env; default 5 minutes. Distinct from the legacy CONVERGENCE_WINDOW_SECONDS.
+  fomoConvergenceWindowMs: parseInt(process.env.FOMO_CONVERGENCE_WINDOW_MS || '300000', 10),
   fomoAttribution: {
     poolCandidates: parseInt(process.env.ATTRIBUTION_POOL_CANDIDATES || '4', 10), // K candidate pools
     timeWindowMs: parseInt(process.env.ATTRIBUTION_TIME_WINDOW_MS || '90000', 10), // 90s

@@ -2,7 +2,7 @@ import { Telegraf, Markup } from 'telegraf';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { FomoBuyEvent } from './types';
-import { ConvergenceBufferItem } from '../smartMoney/ConvergenceDetector';
+import { ConvergenceBufferItem, FomoSignalClass } from '../smartMoney/ConvergenceDetector';
 import { fomoSignalControlService } from './FomoSignalControlService';
 import { fomoChartService } from './FomoChartService';
 
@@ -29,7 +29,13 @@ class FomoAlertService {
     item: ConvergenceBufferItem,
     signalType: 'FOMO_TOP_TRADER' | 'FOMO_TOKEN',
     latestEvent: FomoBuyEvent,
-    intelligence: { rawScore: number, calibratedProb: number }
+    intelligence: {
+      rawScore: number,
+      calibratedProb: number,
+      signalClass?: FomoSignalClass,
+      smartMoneyWallets?: number,
+      fomoVerifiedWallets?: number,
+    }
   ): Promise<number | undefined> {
     // Global pause/resume switch (toggled from the Telegram bot). When paused,
     // suppress Telegram delivery entirely — the ledger/ROI observability still
@@ -169,7 +175,13 @@ class FomoAlertService {
   private formatCanonicalAlert(
     item: ConvergenceBufferItem,
     signalType: 'FOMO_TOP_TRADER' | 'FOMO_TOKEN',
-    intelligence: { rawScore: number, calibratedProb: number }
+    intelligence: {
+      rawScore: number,
+      calibratedProb: number,
+      signalClass?: FomoSignalClass,
+      smartMoneyWallets?: number,
+      fomoVerifiedWallets?: number,
+    }
   ): string {
     const dexToken = `https://dexscreener.com/solana/${item.mint}`;
     const mcStr = item.marketCapAtTrigger
@@ -185,11 +197,35 @@ class FomoAlertService {
     // List buyers (handle, sol spent)
     const buyers = Array.from(item.uniqueBuyers.values());
     const buyersList = buyers.map(b => {
-      const isSmart = b.tiers.includes('SMART_MONEY') ? ' 🧠' : '';
+      const isSmart = b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED'
+        ? ' 🧠'
+        : '';
       return `• @${b.handle} (${b.solSpent.toFixed(2)} SOL)${isSmart}`;
     }).join('\n');
 
     const totalSpent = buyers.reduce((sum, b) => sum + b.solSpent, 0);
+
+    // Evidence-based classification (spec §CLASIFICACIÓN DE SEÑALES).
+    const uniqueWallets = buyers.length;
+    const smCount = intelligence.smartMoneyWallets ?? 0;
+    const verifiedCount = intelligence.fomoVerifiedWallets ?? 0;
+    const classLine = intelligence.signalClass
+      ? `\n<b>CLASS:</b> <b>${intelligence.signalClass}</b>`
+      : '';
+
+    // Convergence duration (entry freshness, §REGLA 7).
+    const convergenceMs = Math.max(0, item.lastBuyAt - item.firstBuyAt);
+    const convStr = convergenceMs < 60000
+      ? `${Math.round(convergenceMs / 1000)}s`
+      : `${(convergenceMs / 60000).toFixed(1)}m`;
+
+    // Token Intelligence evidence block (UNKNOWN-safe — never fabricated).
+    const ti = item.tokenIntelligence;
+    const fmtUsd = (v?: number) =>
+      v === undefined || v <= 0 ? 'N/A' : v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(1)}M` : `$${(v / 1_000).toFixed(1)}K`;
+    const tokenLine = ti
+      ? `Liq: ${fmtUsd(ti.liquidityUsd)} · Vol24h: ${fmtUsd(ti.volume24h)} · Holders: ${ti.holders ?? 'N/A'}`
+      : 'N/A';
 
     // First Buy in Venezuela local time (America/Caracas, UTC-4, no DST).
     const veTime = new Intl.DateTimeFormat('es-VE', {
@@ -216,9 +252,16 @@ Token: <a href="${dexToken}">$${item.tokenSymbol || '???'}</a>
 MC: ${mcStr}
 Score: ${intelligence.rawScore}/100
 Confianza: ${(intelligence.calibratedProb * 100).toFixed(1)}%
+${classLine}
 
-👥 <b>FOMO Buyers (${buyers.length})</b>
+👥 <b>FOMO Buyers (${uniqueWallets})</b>
 ${buyersList}
+
+SMART MONEY: ${smCount}/${uniqueWallets}
+FOMO VERIFIED: ${verifiedCount}/${uniqueWallets}
+CONVERGENCE: ${uniqueWallets} wallet${uniqueWallets === 1 ? '' : 's'} / ${convStr}
+
+TOKEN: ${tokenLine}
 
 💰 <b>Total Inflow:</b> ${totalSpent.toFixed(2)} SOL
 ⏱ <b>First Buy 🇻🇪:</b> ${veTime} (${latencyStr})

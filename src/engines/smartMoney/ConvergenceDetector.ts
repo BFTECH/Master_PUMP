@@ -1,9 +1,11 @@
 import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
+import { MetricsCollector } from '../../shared/metrics';
 import { FomoBuyEvent } from '../fomo/types';
 import { signalSourceGate } from '../fomo/SignalSourceGate';
 import { signalSourceModeService } from '../fomo/SignalSourceModeService';
 import { fomoAlertService } from '../fomo/FomoAlertService';
-import { fetchTokenInfo } from '../fomo/FomoMarketCap';
+import { fetchTokenInfo, TokenIntelligence } from '../fomo/FomoMarketCap';
 import { OnChainValidator } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
 import { FomoConvergenceIntelligence } from '../fomo/FomoConvergenceIntelligence';
@@ -46,6 +48,15 @@ export interface BuyerInfo {
   dataQuality: 'PROFILED' | 'UNPROFILED';
 }
 
+export type FomoSignalClass = 'FOMO' | 'SMART_MONEY' | 'FOMO_SMART_MONEY' | 'CONVERGENCE';
+
+export interface SignalEvidence {
+  signalClass: FomoSignalClass;
+  smartMoneyWallets: number;
+  fomoVerifiedWallets: number;
+  hasTopTrader: boolean;
+}
+
 export interface ConvergenceBufferItem {
   mint: string;
   tokenSymbol?: string;
@@ -56,6 +67,8 @@ export interface ConvergenceBufferItem {
   secondBuyerAt?: number;
   thirdBuyerAt?: number;
   marketCapAtTrigger: number;
+  // Token Intelligence evidence (fetched once per token, UNKNOWN-safe).
+  tokenIntelligence?: TokenIntelligence;
   signaled: boolean;
   messageId?: number; // to update Telegram messages
 }
@@ -67,9 +80,13 @@ export class ConvergenceDetectorService {
   // FIRST_BUY_PER_TRADER_PER_TOKEN filter. Public so tests can inject an
   // in-memory store; production uses the default singleton (MongoDB-backed).
   public firstBuyFilter: FomoFirstBuyFilter = fomoFirstBuyFilter;
+
+  // Token Intelligence fetcher — injectable for tests (same pattern as
+  // firstBuyFilter). Production uses fetchTokenInfo (pump.fun/DexScreener).
+  public tokenInfoFetcher: (mint: string) => Promise<TokenIntelligence> = fetchTokenInfo;
   
-  // 5 minutes aggregation window
-  private readonly CONVERGENCE_WINDOW_MS = 5 * 60 * 1000; 
+  // Aggregation window (configurable via CONVERGENCE_WINDOW_MS env, default 5 min).
+  private readonly CONVERGENCE_WINDOW_MS = config.fomoConvergenceWindowMs;
   private cleanupTimer: NodeJS.Timeout | null = null;
 
   public async initialize() {
@@ -94,6 +111,7 @@ export class ConvergenceDetectorService {
              thirdBuyerAt: state.thirdBuyerAt ? state.thirdBuyerAt.getTime() : undefined,
              uniqueBuyers: uniqueBuyersMap,
              marketCapAtTrigger: state.marketCapAtTrigger,
+             tokenIntelligence: state.tokenIntelligence,
              signaled: state.signaled,
              messageId: state.messageId
           });
@@ -122,6 +140,7 @@ export class ConvergenceDetectorService {
       // Dropped (Not FOMO or invalid)
       return;
     }
+    MetricsCollector.incrementFomoBuyEvents();
 
     // 1.5 FIRST_BUY_PER_TRADER_PER_TOKEN — a trader's repeated BUY of the
     // same token must NOT re-enter convergence: it must not add a buyer, move
@@ -138,8 +157,10 @@ export class ConvergenceDetectorService {
     );
     if (!firstBuy.isFirst) {
       // Ignored: repeat BUY (or duplicate event) by the same trader on the same token.
+      MetricsCollector.incrementFomoFirstBuyRejected();
       return;
     }
+    MetricsCollector.incrementFomoFirstBuyAccepted();
 
     const now = Date.now();
     // Real buy time (FOMO's `createdAt`, carried as event.timestamp). Guard
@@ -175,14 +196,19 @@ export class ConvergenceDetectorService {
 
     // Feed signals carry no symbol/marketCap (the swap feed has only addresses +
     // amounts). Enrich once per token so the alert shows $SYMBOL and a real MC
-    // instead of "$??"/"N/A". No-op once enriched (guard short-circuits).
-    if (!item.tokenSymbol || !item.marketCapAtTrigger) {
+    // instead of "$??"/"N/A", and the TOKEN evidence block has real facts.
+    // Guarded by `item.tokenIntelligence` so it runs exactly ONCE per token
+    // (even when marketCap is UNKNOWN) — no repeated API calls.
+    if (!item.tokenIntelligence) {
       try {
-        const info = await fetchTokenInfo(item.mint);
-        if (!item.tokenSymbol && info.symbol) item.tokenSymbol = info.symbol;
-        if (!item.marketCapAtTrigger && info.marketCap > 0) item.marketCapAtTrigger = info.marketCap;
+        item.tokenIntelligence = await this.tokenInfoFetcher(item.mint);
+        if (item.tokenIntelligence.symbol && !item.tokenSymbol) item.tokenSymbol = item.tokenIntelligence.symbol;
+        if (item.tokenIntelligence.marketCap > 0 && !item.marketCapAtTrigger) item.marketCapAtTrigger = item.tokenIntelligence.marketCap;
+        MetricsCollector.incrementFomoTokenEnrichmentSuccess();
       } catch (e: any) {
         logger.debug(`[CONVERGENCE] token enrich failed for ${item.mint}: ${e.message}`);
+        item.tokenIntelligence = { marketCap: 0, source: 'unknown' };
+        MetricsCollector.incrementFomoTokenEnrichmentFailure();
       }
     }
 
@@ -212,8 +238,19 @@ export class ConvergenceDetectorService {
       // later. Uses the buyer's own event timestamp (the real buy time).
       const buyerTs = (event.timestamp || new Date()).getTime();
       const buyerCount = item.uniqueBuyers.size;
-      if (buyerCount === 2) item.secondBuyerAt = buyerTs;
-      else if (buyerCount === 3) item.thirdBuyerAt = buyerTs;
+      if (buyerCount === 2) {
+        item.secondBuyerAt = buyerTs;
+        MetricsCollector.incrementFomoConvergenceEvents();
+      } else if (buyerCount === 3) {
+        item.thirdBuyerAt = buyerTs;
+      }
+
+      // Smart Money evidence counter (ELITE/TRUSTED reputation or SMART_MONEY tier).
+      const isSmartBuyer =
+        event.smartWalletReputation === 'ELITE' ||
+        event.smartWalletReputation === 'TRUSTED' ||
+        (Array.isArray(event.tiers) && event.tiers.includes('SMART_MONEY'));
+      if (isSmartBuyer) MetricsCollector.incrementFomoSmartMoneyConfirmed();
 
       item.lastBuyAt = realBuyMs;
       item.marketCapAtTrigger = event.marketCap || item.marketCapAtTrigger;
@@ -249,6 +286,7 @@ export class ConvergenceDetectorService {
           messageId: item.messageId,
           expiresAt
         };
+        if (item.tokenIntelligence) setDoc.tokenIntelligence = item.tokenIntelligence;
         if (item.secondBuyerAt) setDoc.secondBuyerAt = new Date(item.secondBuyerAt);
         if (item.thirdBuyerAt) setDoc.thirdBuyerAt = new Date(item.thirdBuyerAt);
 
@@ -285,25 +323,38 @@ export class ConvergenceDetectorService {
     const calibratedProb = fomoCalibration.calibrate(rawQualityScore);
     const displayScore = rawQualityScore; // Can use calibratedProb later in UI
     
-    // 4. SIGNAL CLASSIFIER
+    // 4. SIGNAL CLASSIFIER — evidence-based classes (FOMO / SMART_MONEY /
+    //    FOMO_SMART_MONEY / CONVERGENCE). Keeps the legacy FOMO_TOP_TRADER /
+    //    FOMO_TOKEN tag as a secondary attribute for backward compatibility.
     const topTraders = await signalSourceModeService.getTopTraders();
     const buyers = Array.from(item.uniqueBuyers.values());
-    
-    const hasTopTrader = buyers.some(b => 
-      topTraders.some(tt => tt.toLowerCase() === b.handle.toLowerCase())
+
+    const evidence = this.classifySignal(item, topTraders);
+    const signalType = evidence.hasTopTrader ? 'FOMO_TOP_TRADER' : 'FOMO_TOKEN';
+
+    logger.info(
+      `[CONVERGENCE] Evaluated ${item.mint}: ${buyers.length} buyers -> class=${evidence.signalClass} ` +
+      `(SM=${evidence.smartMoneyWallets} verified=${evidence.fomoVerifiedWallets}) ${signalType}`
     );
-
-    const signalType = hasTopTrader ? 'FOMO_TOP_TRADER' : 'FOMO_TOKEN';
-
-    logger.info(`[CONVERGENCE] Evaluated ${item.mint}: ${buyers.length} buyers -> ${signalType}`);
+    MetricsCollector.incrementFomoSignalsByClass(evidence.signalClass);
 
     // Send or Update Telegram Alert
     try {
       const messageId = await fomoAlertService.sendOrUpdateCanonicalAlert(item, signalType, latestEvent, {
         rawScore: rawQualityScore,
-        calibratedProb: calibratedProb
+        calibratedProb: calibratedProb,
+        signalClass: evidence.signalClass,
+        smartMoneyWallets: evidence.smartMoneyWallets,
+        fomoVerifiedWallets: evidence.fomoVerifiedWallets,
       });
-      if (messageId && !item.messageId) {
+      // NOTE: sendOrUpdateCanonicalAlert ALREADY sets item.messageId internally
+      // before returning it (sendPhoto/sendMessage path). So checking `!item.messageId`
+      // here would be false after a successful send and `signaled` would never be
+      // flipped true nor the state persisted — the DB kept showing signaled=false
+      // even though alerts WERE sent (and a restart could re-send a duplicate).
+      // Gate on `!item.signaled` instead: mark signaled + persist only once, on the
+      // first successful delivery (new OR update).
+      if (messageId && !item.signaled) {
         item.messageId = messageId;
         item.signaled = true;
         this.debouncedPersist(item);
@@ -311,6 +362,46 @@ export class ConvergenceDetectorService {
     } catch (err: any) {
       logger.error(`[CONVERGENCE] Error sending alert for ${item.mint}: ${err.message}`);
     }
+  }
+
+  /**
+   * Evidence-based signal classification. Answers: WHO bought, was it a first
+   * buy, is the wallet smart money, how many smart-money wallets bought, when
+   * did they buy, what is the token state.
+   *
+   * Precedence: FOMO_SMART_MONEY (convergence + smart money) > CONVERGENCE
+   * (multi-wallet) > SMART_MONEY (single smart wallet) > FOMO.
+   *
+   * A wallet is "smart money" only when SmartWallet says ELITE/TRUSTED (or the
+   * SMART_MONEY tier is present). Absence of data = not smart money, never a
+   * fabricated value. This NEVER blocks a valid FOMO buy — it only classifies.
+   */
+  private classifySignal(item: ConvergenceBufferItem, topTraders: string[]): SignalEvidence {
+    const buyers = Array.from(item.uniqueBuyers.values());
+    const uniqueWallets = buyers.length;
+
+    const smartMoneyWallets = buyers.filter((b) =>
+      b.smartWalletReputation === 'ELITE' ||
+      b.smartWalletReputation === 'TRUSTED' ||
+      (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY'))
+    ).length;
+
+    const fomoVerifiedWallets = buyers.filter((b) =>
+      b.fomoVerified ||
+      (Array.isArray(b.tiers) && b.tiers.includes('VERIFIED'))
+    ).length;
+
+    const hasTopTrader = buyers.some((b) =>
+      topTraders.some((tt) => tt.toLowerCase() === b.handle.toLowerCase())
+    );
+
+    let signalClass: FomoSignalClass;
+    if (uniqueWallets >= 2 && smartMoneyWallets >= 1) signalClass = 'FOMO_SMART_MONEY';
+    else if (uniqueWallets >= 2) signalClass = 'CONVERGENCE';
+    else if (smartMoneyWallets >= 1) signalClass = 'SMART_MONEY';
+    else signalClass = 'FOMO';
+
+    return { signalClass, smartMoneyWallets, fomoVerifiedWallets, hasTopTrader };
   }
 
   private async evaluateCriticalSafety(mint: string): Promise<boolean> {

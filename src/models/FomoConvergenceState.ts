@@ -13,6 +13,7 @@ export interface IFomoConvergenceState extends Document {
   thirdBuyerAt?: Date;
   uniqueBuyers: BuyerInfo[];
   marketCapAtTrigger: number;
+  tokenIntelligence?: any; // Token Intelligence evidence (UNKNOWN-safe facts)
   signaled: boolean;
   messageId?: number;
   expiresAt: Date;
@@ -45,6 +46,7 @@ const FomoConvergenceStateSchema: Schema = new Schema({
   thirdBuyerAt: { type: Date },
   uniqueBuyers: [BuyerInfoSchema],
   marketCapAtTrigger: { type: Number, required: true },
+  tokenIntelligence: { type: Schema.Types.Mixed },
   signaled: { type: Boolean, default: false },
   messageId: { type: Number },
   expiresAt: { type: Date, required: true }

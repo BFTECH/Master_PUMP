@@ -20,6 +20,7 @@ import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import FomoTradeEvent from '../../models/FomoTradeEvent';
 import FomoIdentity, { FomoTier } from '../../models/FomoIdentity';
+import SmartWallet from '../../models/SmartWallet';
 import { analyzeLegs } from './attributionCore';
 import { FomoBuyEvent } from './types';
 
@@ -28,6 +29,15 @@ interface IdentityMeta {
   tiers: FomoTier[];
   verified: boolean;
   followers: number;
+  // ── Smart Money evidence (from SmartWallet, the existing wallet-intelligence
+  // source of truth). Attached to every BUY event so the convergence pipeline
+  // can classify SMART_MONEY / FOMO_SMART_MONEY without extra lookups. UNKNOWN
+  // (undefined) when SmartWallet has no record — never a fabricated false.
+  smartWalletReputation?: string;
+  winRate?: number;
+  roi7d?: number;
+  roi30d?: number;
+  qualityScore?: number;
 }
 
 class FomoFeedSignalSource extends EventEmitter {
@@ -62,13 +72,32 @@ class FomoFeedSignalSource extends EventEmitter {
     try {
       const identities = await FomoIdentity.find({ isActive: true }).lean();
       this.identityByHandle.clear();
+
+      // Batch-load SmartWallet records for all active identity wallets so the
+      // SMART MONEY evidence is attached without per-event RPC/API queries.
+      const walletAddresses = (identities as any[])
+        .map((i: any) => i.wallet)
+        .filter(Boolean);
+      const smartWallets = await SmartWallet.find({
+        address: { $in: walletAddresses },
+      }).lean();
+      const swByAddress = new Map(
+        (smartWallets as any[]).map((sw: any) => [sw.address, sw])
+      );
+
       for (const i of identities as any[]) {
         if (!i.handle || !i.wallet) continue;
+        const sw = swByAddress.get(i.wallet) as any;
         this.identityByHandle.set(String(i.handle).toLowerCase().replace(/^@/, ''), {
           wallet: i.wallet,
           tiers: Array.isArray(i.tiers) ? i.tiers : [],
           verified: !!i.verified,
           followers: Number(i.followers) || 0,
+          smartWalletReputation: sw?.reputation || undefined,
+          winRate: sw?.winRate !== undefined ? Number(sw.winRate) : undefined,
+          roi7d: sw?.roi7d !== undefined ? Number(sw.roi7d) : undefined,
+          roi30d: sw?.roi30d !== undefined ? Number(sw.roi30d) : undefined,
+          qualityScore: sw?.qualityScore !== undefined ? Number(sw.qualityScore) : undefined,
         });
       }
       this.lastIdentityRefresh = Date.now();
@@ -155,6 +184,12 @@ class FomoFeedSignalSource extends EventEmitter {
       swapProgramDetected: false,
       swapProgram: ev.provider || undefined,
       fomoVerified: ident.verified,
+      // Smart Money evidence (UNKNOWN/undefined when SmartWallet has no record).
+      smartWalletReputation: ident.smartWalletReputation,
+      winRate: ident.winRate,
+      roi7d: ident.roi7d,
+      roi30d: ident.roi30d,
+      qualityScore: ident.qualityScore,
       source: 'fomo_feed_signal',
     };
 

@@ -67,6 +67,40 @@ export class MetricsCollector {
     return this.incrementKey('pulse:metrics:signals_no_channel');
   }
 
+  // ── FOMO pipeline metrics (spec §MÉTRICAS) ──────────────────────────────
+  // Counters are Redis INCR keys, matching the existing MetricsCollector style.
+  public static incrementFomoBuyEvents() {
+    return this.incrementKey('pulse:metrics:fomo_buy_events');
+  }
+
+  public static incrementFomoFirstBuyAccepted() {
+    return this.incrementKey('pulse:metrics:fomo_first_buy_accepted');
+  }
+
+  public static incrementFomoFirstBuyRejected() {
+    return this.incrementKey('pulse:metrics:fomo_first_buy_rejected');
+  }
+
+  public static incrementFomoSmartMoneyConfirmed() {
+    return this.incrementKey('pulse:metrics:fomo_smart_money_confirmed');
+  }
+
+  public static incrementFomoTokenEnrichmentSuccess() {
+    return this.incrementKey('pulse:metrics:fomo_token_enrichment_success');
+  }
+
+  public static incrementFomoTokenEnrichmentFailure() {
+    return this.incrementKey('pulse:metrics:fomo_token_enrichment_failure');
+  }
+
+  public static incrementFomoConvergenceEvents() {
+    return this.incrementKey('pulse:metrics:fomo_convergence_events');
+  }
+
+  public static incrementFomoSignalsByClass(cls: string) {
+    return this.incrementKey(`pulse:metrics:fomo_signals_by_class:${cls}`);
+  }
+
   public static incrementRpcAvoidedSigCheck() {
     return this.incrementKey('pulse:metrics:rpc_avoided_sig_check');
   }

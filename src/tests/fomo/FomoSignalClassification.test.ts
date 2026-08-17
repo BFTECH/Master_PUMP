@@ -1,0 +1,188 @@
+import assert from 'assert';
+import { ConvergenceDetector } from '../../engines/smartMoney/ConvergenceDetector';
+import {
+  FomoFirstBuyFilter,
+  FirstBuyStore,
+  FirstBuyRecordInput,
+} from '../../engines/fomo/FomoFirstBuyFilter';
+import { signalSourceGate } from '../../engines/fomo/SignalSourceGate';
+import { signalSourceModeService } from '../../engines/fomo/SignalSourceModeService';
+import { fomoAlertService } from '../../engines/fomo/FomoAlertService';
+import { FomoConvergenceState } from '../../models/FomoConvergenceState';
+import { CacheManager } from '../../shared/cache';
+import { logger } from '../../shared/logger';
+import { FomoBuyEvent } from '../../engines/fomo/types';
+import { FomoTier } from '../../models/FomoIdentity';
+
+// Stub logger to avoid console spam
+logger.info = () => ({} as any);
+logger.warn = () => ({} as any);
+logger.error = () => ({} as any);
+logger.debug = () => ({} as any);
+
+const TOKEN_X = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+
+class InMemoryFirstBuyStore implements FirstBuyStore {
+  private keys = new Set<string>();
+  async insert(rec: FirstBuyRecordInput): Promise<boolean> {
+    if (this.keys.has(rec.key)) return false;
+    this.keys.add(rec.key);
+    return true;
+  }
+}
+
+// Minimal mocking utility (same pattern as other FOMO tests)
+const stubs: any[] = [];
+function stubObj(obj: any, method: string, fakeFn: any) {
+  const original = obj[method];
+  obj[method] = fakeFn;
+  stubs.push({ obj, method, original });
+}
+function restoreStubs() {
+  while (stubs.length > 0) {
+    const s = stubs.pop();
+    s.obj[s.method] = s.original;
+  }
+}
+
+function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: string } = {}): FomoBuyEvent {
+  return {
+    wallet: `W_${handle}`,
+    handle,
+    signature: opts.sig || `sig_${handle}_${Math.random()}`,
+    slot: 0,
+    timestamp: new Date(),
+    tokenMint: opts.mint || TOKEN_X,
+    tokenSymbol: 'TOKEN',
+    marketCap: 50000,
+    baseAmount: 1,
+    tokenAmount: 100,
+    tiers: ['VERIFIED'] as FomoTier[],
+    confidence: 'MEDIUM',
+    smartWalletReputation: opts.smart,
+    fomoVerified: true,
+    source: 'fomo_feed_signal',
+  };
+}
+
+async function runTests() {
+  console.log('🧪 Starting FomoSignalClassification Tests...');
+
+  const buffer = (ConvergenceDetector as any).buffer as Map<string, any>;
+  const persistTimers = (ConvergenceDetector as any).persistTimers as Map<string, NodeJS.Timeout>;
+  const reset = () => {
+    for (const t of persistTimers.values()) clearTimeout(t);
+    persistTimers.clear();
+    buffer.clear();
+  };
+
+  // Captured intelligence from the last sendOrUpdateCanonicalAlert call.
+  let lastIntelligence: any = null;
+
+  try {
+    // ── Global stubs (no DB / RPC / Telegram in unit tests) ────────────────
+    stubObj(signalSourceGate, 'evaluate', async (wallet: string) => ({
+      accepted: true,
+      source: 'FOMO',
+      wallet,
+      handle: String(wallet).replace(/^W_/, ''),
+    }));
+    stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
+    // Replicate PRODUCTION behavior: the real service sets item.messageId
+    // internally before returning it. Capture the intelligence payload.
+    stubObj(fomoAlertService, 'sendOrUpdateCanonicalAlert', async (item: any, _st: any, _ev: any, intelligence: any) => {
+      lastIntelligence = intelligence;
+      item.messageId = 12345;
+      return 12345;
+    });
+    stubObj(FomoConvergenceState, 'updateOne', async () => ({ ok: 1 } as any));
+
+    // Fresh first-buy filter per scenario so traders are "first buyers" again.
+    const freshFilter = () => {
+      ConvergenceDetector.firstBuyFilter = new FomoFirstBuyFilter(new InMemoryFirstBuyStore());
+    };
+    ConvergenceDetector.tokenInfoFetcher = async () => ({
+      marketCap: 50000,
+      symbol: 'TOKEN',
+      liquidityUsd: 12345,
+      volume24h: 67890,
+      holders: 123,
+      source: 'dexscreener',
+    });
+
+    // ── Test 1: single FOMO buyer, no smart money → class FOMO ─────────────
+    reset(); freshFilter();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('alice'));
+    assert.strictEqual(lastIntelligence.signalClass, 'FOMO', 'single non-SM buyer → FOMO');
+    assert.strictEqual(lastIntelligence.smartMoneyWallets, 0, 'no smart money wallets');
+    console.log('✅ Test 1 - single FOMO buyer → class FOMO');
+
+    // ── Test 2: single SMART MONEY buyer (ELITE) → class SMART_MONEY ───────
+    reset(); freshFilter();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('bob', { smart: 'ELITE' }));
+    assert.strictEqual(lastIntelligence.signalClass, 'SMART_MONEY', 'single ELITE buyer → SMART_MONEY');
+    assert.strictEqual(lastIntelligence.smartMoneyWallets, 1, '1 smart money wallet');
+    console.log('✅ Test 2 - single ELITE buyer → class SMART_MONEY');
+
+    // ── Test 3: 3 buyers, none smart → class CONVERGENCE ───────────────────
+    reset(); freshFilter();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('alice', { sig: 'a1' }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('bob', { sig: 'b1' }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('charlie', { sig: 'c1' }));
+    assert.strictEqual(lastIntelligence.signalClass, 'CONVERGENCE', '3 buyers no SM → CONVERGENCE');
+    assert.strictEqual(lastIntelligence.smartMoneyWallets, 0, '0 smart money');
+    assert.strictEqual(lastIntelligence.fomoVerifiedWallets, 3, '3 verified wallets');
+    console.log('✅ Test 3 - 3 buyers no SM → class CONVERGENCE');
+
+    // ── Test 4: 3 buyers, 2 smart → class FOMO_SMART_MONEY ─────────────────
+    reset(); freshFilter();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('alice', { smart: 'ELITE', sig: 'a1' }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('bob', { smart: 'TRUSTED', sig: 'b1' }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('charlie', { sig: 'c1' }));
+    assert.strictEqual(lastIntelligence.signalClass, 'FOMO_SMART_MONEY', '3 buyers + 2 SM → FOMO_SMART_MONEY');
+    assert.strictEqual(lastIntelligence.smartMoneyWallets, 2, '2 smart money wallets');
+    console.log('✅ Test 4 - 3 buyers, 2 SM → class FOMO_SMART_MONEY');
+
+    // ── Test 5: token enrichment failure degrades gracefully ───────────────
+    reset(); freshFilter();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    ConvergenceDetector.tokenInfoFetcher = async () => { throw new Error('DexScreener down'); };
+    await ConvergenceDetector.registerFomoBuy(mkEvent('dave'));
+    const itemE = buffer.get(TOKEN_X);
+    assert.ok(itemE, 'buffer item must exist');
+    assert.strictEqual(itemE.tokenIntelligence.source, 'unknown', 'tokenIntelligence degrades to unknown');
+    assert.strictEqual(itemE.uniqueBuyers.has('W_dave'), true, 'buyer still registered despite enrichment failure');
+    assert.strictEqual(lastIntelligence.signalClass, 'FOMO', 'signal still emitted (class FOMO)');
+    console.log('✅ Test 5 - token enrichment failure → degrades gracefully (signal emitted)');
+
+    // ── Test 6: unique wallets, not events ─────────────────────────────────
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 50000, source: 'dexscreener' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('eve', { sig: 'e1' }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('eve', { sig: 'e2' }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('eve', { sig: 'e3' }));
+    const itemF = buffer.get(TOKEN_X);
+    assert.strictEqual(itemF.uniqueBuyers.size, 1, '3 events same wallet → 1 unique buyer');
+    assert.strictEqual(lastIntelligence.smartMoneyWallets, 0, 'unique-wallet count used, not events');
+    console.log('✅ Test 6 - multiple events same wallet → uniqueWallets = 1');
+
+    console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
+  } finally {
+    restoreStubs();
+    for (const t of (ConvergenceDetector as any).persistTimers.values()) clearTimeout(t);
+    (ConvergenceDetector as any).persistTimers.clear();
+    (ConvergenceDetector as any).buffer.clear();
+  }
+}
+
+runTests()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('❌ Test suite failed:', err);
+    process.exit(1);
+  });

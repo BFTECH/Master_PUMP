@@ -84,7 +84,15 @@ async function runTests() {
       handle: String(wallet).replace(/^W_/, ''),
     }));
     stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
-    stubObj(fomoAlertService, 'sendOrUpdateCanonicalAlert', async () => 12345);
+    // Replicate PRODUCTION behavior: the real service sets item.messageId
+    // internally before returning it (sendPhoto/sendMessage path). The old
+    // `if (messageId && !item.messageId)` check in processConvergence made
+    // `signaled` never flip true in prod — this stub must reproduce that so
+    // the regression test actually guards the fix.
+    stubObj(fomoAlertService, 'sendOrUpdateCanonicalAlert', async (item: any) => {
+      item.messageId = 12345;
+      return 12345;
+    });
     stubObj(FomoConvergenceState, 'updateOne', async () => ({ ok: 1 } as any));
 
     // Inject a real filter backed by an in-memory store (mirrors MongoDB).
@@ -102,7 +110,12 @@ async function runTests() {
     const itemA = buffer.get(TOKEN_X);
     assert.ok(itemA, 'buffer item must exist');
     assert.strictEqual(itemA.uniqueBuyers.size, 1, '3 buys from same trader → 1 buyer');
-    console.log('✅ Test 4a - 3 BUYs from same trader → 1 buyer');
+    // Regression: after a successful send, `signaled` must be true even though
+    // sendOrUpdateCanonicalAlert already set item.messageId (the old
+    // `!item.messageId` guard made this false and skipped the persist).
+    assert.strictEqual(itemA.signaled, true, 'signaled must be true after a successful send');
+    assert.strictEqual(itemA.messageId, 12345, 'messageId recorded');
+    console.log('✅ Test 4a - 3 BUYs from same trader → 1 buyer (+ signaled persisted)');
 
     // ── Test 4b: A×3 + B×2 + C×1 → 3 independent buyers ────────────────────
     resetBuffer();
