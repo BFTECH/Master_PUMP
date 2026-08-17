@@ -1,0 +1,74 @@
+import cron from 'node-cron';
+import { Telegram } from 'telegraf';
+import { getSystemConfig } from '../models/SystemConfig';
+import { config } from '../shared/config';
+import { logger } from '../shared/logger';
+
+export class SignalClassesGuideCron {
+  private isRunning = false;
+  private telegramClient: Telegram | null = null;
+
+  constructor() {
+    if (config.telegramToken) {
+      this.telegramClient = new Telegram(config.telegramToken);
+    } else {
+      logger.warn('[SIGNAL_CLASSES_GUIDE] TELEGRAM_TOKEN is missing. Guide cannot be sent.');
+    }
+  }
+
+  public start() {
+    // Programar diariamente a las 10:00 AM hora de Venezuela (America/Caracas / UTC-4)
+    cron.schedule(
+      '0 10 * * *',
+      async () => {
+        if (this.isRunning) return;
+        this.isRunning = true;
+
+        try {
+          await this.sendGuide();
+        } catch (error: any) {
+          logger.error('[SIGNAL_CLASSES_GUIDE] Error sending signal classes guide:', error.message);
+        } finally {
+          this.isRunning = false;
+        }
+      },
+      {
+        timezone: 'America/Caracas',
+      }
+    );
+
+    logger.info('[SIGNAL_CLASSES_GUIDE] Signal Classes Guide Cron initialized (runs daily at 10:00 AM VET / America/Caracas).');
+  }
+
+  public async sendGuide(): Promise<void> {
+    const sysConfig = await getSystemConfig();
+    const channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
+
+    if (!channelId || !this.telegramClient) {
+      logger.warn('[SIGNAL_CLASSES_GUIDE] Telegram credentials or channel ID missing. Skipping.');
+      return;
+    }
+
+    const message =
+      `📢 <b>GUÍA DE SEÑALES | MASTER PUMP FOMO</b> 🚀\n\n` +
+      `📊 <b>Clases de señal del Bot:</b>\n\n` +
+      `1️⃣ 🌟 <b>FOMO_SMART_MONEY</b> <i>(Máxima Convicción)</i>\n` +
+      `└ 💎 <i>Convergencia de múltiples traders donde participa dinero inteligente verificado.</i>\n\n` +
+      `2️⃣ 👥 <b>CONVERGENCE</b> <i>(Convergencia FOMO Multi-Wallet)</i>\n` +
+      `└ 📈 <i>Varios traders independientes entraron al mismo token en poco tiempo, indicando momentum/FOMO orgánico.</i>\n\n` +
+      `3️⃣ 🧠 <b>SMART_MONEY</b> <i>(Entrada Institucional / Trader Élite Único)</i>\n` +
+      `└ 🎯 <i>Compra solitaria pero respaldada por el alto track-record del trader.</i>\n\n` +
+      `4️⃣ ⚡ <b>FOMO</b> <i>(Señal Base Estándar)</i>\n` +
+      `└ 🛒 <i>Entrada de un trader estándar capturada desde el feed de FOMO.</i>\n\n` +
+      `ℹ️ <i>Monitoreo en tiempo real 24/7. ¡Gestiona tu riesgo responsablemente!</i>`;
+
+    await this.telegramClient.sendMessage(channelId, message, {
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+    });
+
+    logger.info(`[SIGNAL_CLASSES_GUIDE] Signal classes guide sent to ${channelId}`);
+  }
+}
+
+export const signalClassesGuideCron = new SignalClassesGuideCron();

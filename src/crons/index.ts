@@ -22,6 +22,7 @@ import { dailyGuideCron } from '../workers/DailyGuideCron';
 import { scraperHealthCron } from '../workers/ScraperHealthCron';
 import { resolverApiHealthCron } from '../workers/ResolverApiHealthCron';
 import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
+import { signalClassesGuideCron } from '../workers/SignalClassesGuideCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -52,6 +53,9 @@ async function startCrons() {
 
   // Start Daily Signal Guide cron (once per day at 12:00 UTC)
   dailyGuideCron.start();
+
+  // Start Daily Signal Classes Guide cron (daily at 10:00 AM VET / America/Caracas)
+  signalClassesGuideCron.start();
 
   // Start FOMO scraper health cron (alerts if the headless scraper goes down or loses session)
   scraperHealthCron.start();
