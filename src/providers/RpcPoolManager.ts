@@ -308,12 +308,15 @@ class RpcPoolManagerService {
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'analysis') {
-      // analysis (heavy tx parsing) -> ValidationCloud first (healthy, low latency), then Alchemy, GetBlock, Helius last
+      // analysis (heavy tx parsing + indexed lookups: getTokenLargestAccounts,
+      // getSignaturesForAddress) -> ValidationCloud first, then QuickNode, Alchemy,
+      // Helius last. GetBlock is EXCLUDED: its free plan rejects indexed methods
+      // with `403 IndexNotAllowedOnFreePlan`, so it can never serve this tier and
+      // would only add a guaranteed-failed attempt + log/RPC-error noise per signal.
       return [
         ...this.endpoints.filter(e => e.type === 'validationcloud'),
         ...this.endpoints.filter(e => e.type === 'quicknode'),
         ...this.endpoints.filter(e => e.type === 'alchemy'),
-        ...this.endpoints.filter(e => e.type === 'getblock'),
         ...this.endpoints.filter(e => e.type === 'helius'),
       ];
     } else if (tier === 'monitoring') {
