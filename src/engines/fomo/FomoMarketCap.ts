@@ -27,6 +27,7 @@ export interface TokenInfo {
 
 const PUMP_FUN_COIN_API = 'https://frontend-api-v3.pump.fun/coins';
 const DEXSCREENER_TOKEN_API = 'https://api.dexscreener.com/latest/dex/tokens';
+const RUGCHECK_TOKEN_API = 'https://api.rugcheck.xyz/v1/tokens';
 
 // Fail-fast fetch so a hung provider can't stall the ROI tracker / crons.
 function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
@@ -38,24 +39,68 @@ function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
 /**
  * Fetches Token Intelligence evidence for a Solana mint — plain REST calls,
  * NO Solana RPC. Resolution order:
- *   1. pump.fun (authoritative marketCap/symbol for pump.fun tokens) — does NOT
- *      expose liquidity/volume/txns, so it is merged with DexScreener below.
- *   2. DexScreener (liquidity/volume/txns/age for the most-liquid pair).
- *   3. the main pipeline's Token collection (fallback marketCap/symbol only).
+ *   1. pump.fun (authoritative marketCap/symbol for pump.fun tokens)
+ *   2. DexScreener (liquidity/volume/txns/age for the most-liquid pair)
+ *   3. RugCheck (free, fast holder counts)
+ *   4. the main pipeline's Token collection (fallback marketCap/symbol only).
  *
- * Returns a TokenIntelligence evidence structure; any field a provider does
- * not expose is left undefined (UNKNOWN) rather than fabricated.
+ * Runs external REST calls in parallel with Promise.all to add zero latency.
  */
 export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
-  // 1. pump.fun (authoritative marketCap/symbol for pump.fun tokens)
-  let pf: TokenIntelligence | null = null;
+  const [pf, dex, rugHolders] = await Promise.all([
+    fetchFromPumpFun(mint),
+    fetchFromDexScreener(mint),
+    fetchHoldersFromRugCheck(mint),
+  ]);
+
+  if (pf) {
+    // Merge: pump.fun stays authoritative for marketCap/symbol; DexScreener
+    // fills liquidity, volume, txns; RugCheck / pump.fun provides holders.
+    return {
+      ...pf,
+      liquidityUsd: dex?.liquidityUsd,
+      volume24h: pf.volume24h ?? dex?.volume24h,
+      txns24h: dex?.txns24h,
+      holders: pf.holders ?? rugHolders ?? dex?.holders,
+      ageMs: pf.ageMs ?? dex?.ageMs,
+      source: 'pump.fun',
+    };
+  }
+
+  if (dex) {
+    return {
+      ...dex,
+      holders: dex.holders ?? rugHolders,
+    };
+  }
+
+  // 3. Token collection (main pipeline fallback)
   try {
-    const res = await fetchWithTimeout(`${PUMP_FUN_COIN_API}/${mint}`, 8000);
+    const Token = require('../../models/Token').default;
+    const token = await Token.findOne({ mint }, { marketcap: 1, symbol: 1 }).lean();
+    if (token && token.marketcap && token.marketcap > 0) {
+      return {
+        marketCap: token.marketcap,
+        symbol: token.symbol || undefined,
+        holders: rugHolders,
+        source: 'token_collection',
+      };
+    }
+  } catch (e: any) {
+    logger.debug(`[FOMO_MC] Token fallback failed for ${mint}: ${e.message}`);
+  }
+
+  return { marketCap: 0, holders: rugHolders, source: 'unknown' };
+}
+
+async function fetchFromPumpFun(mint: string): Promise<TokenIntelligence | null> {
+  try {
+    const res = await fetchWithTimeout(`${PUMP_FUN_COIN_API}/${mint}`, 4000);
     if (res.ok) {
       const data: any = await res.json();
       if (data && typeof data.usd_market_cap === 'number' && data.usd_market_cap > 0) {
         const holders = Number(data.holder_count);
-        pf = {
+        return {
           marketCap: data.usd_market_cap,
           symbol: data.symbol || undefined,
           priceUsd: Number(data.price_usd) || undefined,
@@ -71,43 +116,23 @@ export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
   } catch (e: any) {
     logger.debug(`[FOMO_MC] pump.fun fetch failed for ${mint}: ${e.message}`);
   }
+  return null;
+}
 
-  // 2. DexScreener — the only provider that exposes liquidity/volume/txns.
-  const dex = await fetchFromDexScreener(mint);
-
-  if (pf) {
-    // Merge: pump.fun stays authoritative for marketCap/symbol; DexScreener
-    // fills the evidence pump.fun's coin API does not provide (liquidity,
-    // volume, txns). One extra cached HTTP call per new token — the user-facing
-    // TOKEN block in the alert needs this data.
-    return {
-      ...pf,
-      liquidityUsd: dex?.liquidityUsd,
-      volume24h: pf.volume24h ?? dex?.volume24h,
-      txns24h: dex?.txns24h,
-      ageMs: pf.ageMs ?? dex?.ageMs,
-      source: 'pump.fun',
-    };
-  }
-
-  if (dex) return dex;
-
-  // 3. Token collection (main pipeline fallback)
+/**
+ * RugCheck holders lookup. Free, fast REST endpoint without RPC cost.
+ */
+async function fetchHoldersFromRugCheck(mint: string): Promise<number | undefined> {
   try {
-    const Token = require('../../models/Token').default;
-    const token = await Token.findOne({ mint }, { marketcap: 1, symbol: 1 }).lean();
-    if (token && token.marketcap && token.marketcap > 0) {
-      return {
-        marketCap: token.marketcap,
-        symbol: token.symbol || undefined,
-        source: 'token_collection',
-      };
-    }
+    const res = await fetchWithTimeout(`${RUGCHECK_TOKEN_API}/${mint}/report`, 2500);
+    if (!res.ok) return undefined;
+    const data: any = await res.json();
+    const count = Number(data?.totalHolders);
+    return Number.isFinite(count) && count > 0 ? count : undefined;
   } catch (e: any) {
-    logger.debug(`[FOMO_MC] Token fallback failed for ${mint}: ${e.message}`);
+    logger.debug(`[FOMO_MC] RugCheck holders fetch failed for ${mint}: ${e.message}`);
+    return undefined;
   }
-
-  return { marketCap: 0, source: 'unknown' };
 }
 
 /**
