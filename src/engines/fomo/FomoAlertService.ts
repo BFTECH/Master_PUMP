@@ -197,10 +197,11 @@ class FomoAlertService {
     // List buyers (handle, sol spent)
     const buyers = Array.from(item.uniqueBuyers.values());
     const buyersList = buyers.map(b => {
+      const cleanHandle = b.handle.replace(/^@/, '');
       const isSmart = b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED'
         ? ' 🧠'
         : '';
-      return `• @${b.handle} (${b.solSpent.toFixed(2)} SOL)${isSmart}`;
+      return `• <a href="https://fomo.family/profile/${encodeURIComponent(cleanHandle)}">@${cleanHandle}</a> (${b.solSpent.toFixed(2)} SOL)${isSmart}`;
     }).join('\n');
 
     const totalSpent = buyers.reduce((sum, b) => sum + b.solSpent, 0);
@@ -263,8 +264,8 @@ CONVERGENCE: ${uniqueWallets} wallet${uniqueWallets === 1 ? '' : 's'} / ${convSt
 
 TOKEN: ${tokenLine}
 
-💰 <b>Total Inflow:</b> ${totalSpent.toFixed(2)} SOL
-⏱ <b>First Buy 🇻🇪:</b> ${veTime} (${latencyStr})
+💰 <b>Inflow Total:</b> ${totalSpent.toFixed(2)} SOL
+⏱ <b>Primera Compra 🇻🇪:</b> ${veTime} (${latencyStr})
 `.trim();
   }
 }

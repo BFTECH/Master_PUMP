@@ -148,7 +148,8 @@ export class DailyWinnersCron {
       if (topHandles.length > 0) {
         msg += `\n👑 <b>Top compradores (por SOL):</b>\n`;
         for (const [h, sol] of topHandles) {
-          msg += `• @${esc(h)} — ${sol.toFixed(1)} SOL\n`;
+          const clean = h.replace(/^@/, '');
+          msg += `• <a href="https://fomo.family/profile/${encodeURIComponent(clean)}">@${esc(clean)}</a> — ${sol.toFixed(1)} SOL\n`;
         }
       }
     }

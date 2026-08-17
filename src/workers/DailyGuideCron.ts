@@ -54,7 +54,12 @@ export class DailyGuideCron {
     let message = '';
 
     if (topTraders.length > 0) {
-      const handlesList = topTraders.map(t => `• @${t}`).join('\n');
+      const handlesList = topTraders
+        .map((t) => {
+          const clean = t.replace(/^@/, '');
+          return `• <a href="https://fomo.family/profile/${encodeURIComponent(clean)}">@${clean}</a>`;
+        })
+        .join('\n');
       message = `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nLas siguientes cuentas están configuradas como indicadores principales de alta convicción:\n${handlesList}`;
     } else {
       message = `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nActualmente no hay Top Traders específicos fijados en el sistema (operando en modo de convergencia general).`;
