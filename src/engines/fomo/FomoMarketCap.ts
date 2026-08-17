@@ -36,24 +36,26 @@ function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
 }
 
 /**
- * Fetches the current USD market cap (and symbol) for a Solana mint — plain
- * REST calls, NO Solana RPC. Resolution order:
- *   1. pump.fun (authoritative for pump.fun tokens)
- *   2. DexScreener (non-pump.fun tokens: Raydium/Orca/etc.)
- *   3. the main pipeline's Token collection
+ * Fetches Token Intelligence evidence for a Solana mint — plain REST calls,
+ * NO Solana RPC. Resolution order:
+ *   1. pump.fun (authoritative marketCap/symbol for pump.fun tokens) — does NOT
+ *      expose liquidity/volume/txns, so it is merged with DexScreener below.
+ *   2. DexScreener (liquidity/volume/txns/age for the most-liquid pair).
+ *   3. the main pipeline's Token collection (fallback marketCap/symbol only).
  *
- * Returns a TokenIntelligence evidence structure; any field the provider does
+ * Returns a TokenIntelligence evidence structure; any field a provider does
  * not expose is left undefined (UNKNOWN) rather than fabricated.
  */
 export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
-  // 1. pump.fun
+  // 1. pump.fun (authoritative marketCap/symbol for pump.fun tokens)
+  let pf: TokenIntelligence | null = null;
   try {
     const res = await fetchWithTimeout(`${PUMP_FUN_COIN_API}/${mint}`, 8000);
     if (res.ok) {
       const data: any = await res.json();
       if (data && typeof data.usd_market_cap === 'number' && data.usd_market_cap > 0) {
         const holders = Number(data.holder_count);
-        return {
+        pf = {
           marketCap: data.usd_market_cap,
           symbol: data.symbol || undefined,
           priceUsd: Number(data.price_usd) || undefined,
@@ -70,8 +72,24 @@ export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
     logger.debug(`[FOMO_MC] pump.fun fetch failed for ${mint}: ${e.message}`);
   }
 
-  // 2. DexScreener (non-pump.fun tokens)
+  // 2. DexScreener — the only provider that exposes liquidity/volume/txns.
   const dex = await fetchFromDexScreener(mint);
+
+  if (pf) {
+    // Merge: pump.fun stays authoritative for marketCap/symbol; DexScreener
+    // fills the evidence pump.fun's coin API does not provide (liquidity,
+    // volume, txns). One extra cached HTTP call per new token — the user-facing
+    // TOKEN block in the alert needs this data.
+    return {
+      ...pf,
+      liquidityUsd: dex?.liquidityUsd,
+      volume24h: pf.volume24h ?? dex?.volume24h,
+      txns24h: dex?.txns24h,
+      ageMs: pf.ageMs ?? dex?.ageMs,
+      source: 'pump.fun',
+    };
+  }
+
   if (dex) return dex;
 
   // 3. Token collection (main pipeline fallback)
@@ -93,9 +111,9 @@ export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
 }
 
 /**
- * DexScreener token lookup. Picks the most liquid pair for token-level facts
- * (marketCap/fdv are identical across pairs; liquidity/volume/age come from
- * that most-liquid pair). Falls back to `fdv` when `marketCap` is missing/zero.
+ * DexScreener token lookup. Picks the most-liquid pair for token-level facts
+ * (marketCap/fdv are identical across pairs; liquidity/volume/txns/age come
+ * from that most-liquid pair). Falls back to `fdv` when `marketCap` is missing.
  */
 async function fetchFromDexScreener(mint: string): Promise<TokenIntelligence | null> {
   try {
