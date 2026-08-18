@@ -226,6 +226,13 @@ class FomoAlertService {
       ? `\n<b>CLASS:</b> <b>${classBadge}</b>`
       : '';
 
+    // Check if there is a Top 10 Alpha Trader as Buyer #1 (Pre-Super Moon alert)
+    const firstBuyer = buyers[0];
+    const isSoloAlphaBuyer = uniqueWallets === 1 && signalType === 'FOMO_TOP_TRADER' && intelligence.signalClass !== 'SUPER_MOON';
+    const alphaTag = isSoloAlphaBuyer && firstBuyer
+      ? `\n\n🎯 <b>ALPHA 1:</b> @${firstBuyer.handle.replace(/^@/, '')} <i>(Top 10 Alfa - Posible SUPER MOON en desarrollo)</i>`
+      : '';
+
     // Convergence duration (entry freshness, §REGLA 7).
     const convergenceMs = Math.max(0, item.lastBuyAt - item.firstBuyAt);
     const convStr = convergenceMs < 60000
@@ -265,7 +272,7 @@ Token: <a href="${dexToken}">$${item.tokenSymbol || '???'}</a>
 MC: ${mcStr}
 Score: ${intelligence.rawScore}/100
 Confianza: ${(intelligence.calibratedProb * 100).toFixed(1)}%
-${classLine}
+${classLine}${alphaTag}
 
 👥 <b>FOMO Buyers (${uniqueWallets})</b>
 ${buyersList}
