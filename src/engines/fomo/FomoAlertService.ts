@@ -91,7 +91,7 @@ class FomoAlertService {
           // New signal: send the chart thumbnail as a photo with the signal as
           // caption (clicking the photo opens it full-screen in Telegram). If
           // the thumbnail can't be generated in time, fall back to plain text.
-          const chartBuf = await this.generateChart(item.mint);
+          const chartBuf = await this.generateChart(item.mint, item);
           if (chartBuf) {
             const sent = await this.bot.telegram.sendPhoto(chatId, { source: chartBuf }, {
               caption: message,
@@ -160,10 +160,21 @@ class FomoAlertService {
    * Generates the chart thumbnail with a hard time cap so a slow DexScreener
    * call never stalls the signal. Returns null → caller falls back to text.
    */
-  private async generateChart(mint: string): Promise<Buffer | null> {
+  private async generateChart(mint: string, item?: ConvergenceBufferItem): Promise<Buffer | null> {
     try {
+      const context = item ? {
+        mint,
+        symbol: item.tokenSymbol || item.tokenIntelligence?.symbol,
+        marketCap: item.marketCapAtTrigger || item.tokenIntelligence?.marketCap,
+        liquidityUsd: item.tokenIntelligence?.liquidityUsd,
+        volume24h: item.tokenIntelligence?.volume24h,
+        source: item.tokenIntelligence?.source,
+        buysCount: item.tokenIntelligence?.txns24h?.buys,
+        sellsCount: item.tokenIntelligence?.txns24h?.sells,
+      } : undefined;
+
       return await Promise.race([
-        fomoChartService.getChartThumbnail(mint),
+        fomoChartService.getChartThumbnail(mint, context),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
       ]);
     } catch (e: any) {
