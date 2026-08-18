@@ -103,6 +103,14 @@ export const config = {
   // via env; default 5 minutes. Distinct from the legacy CONVERGENCE_WINDOW_SECONDS.
   fomoConvergenceWindowMs: parseInt(process.env.FOMO_CONVERGENCE_WINDOW_MS || '300000', 10),
 
+  // MOON_TOKEN per-trader rate cap (burst/session filter). Limits how many
+  // MOON-class signals a single authority trader (top trader / smart money) can
+  // generate in a rolling window, so one trader's trading session can't flood
+  // the feed with low-quality "moon" alerts. Signals beyond the cap are demoted
+  // to their natural class (SMART_MONEY / CONVERGENCE) — they still alert.
+  fomoMoonCapWindowMs: parseInt(process.env.FOMO_MOON_CAP_WINDOW_MS || (24 * 3600 * 1000).toString(), 10),
+  fomoMoonMaxPerTrader: parseInt(process.env.FOMO_MOON_MAX_PER_TRADER || '3', 10),
+
   // Feed-derived reputation window: how far back FomoBuyRecord trades are
   // evaluated for SmartWallet reputation (Route B, zero RPC). Default 30 days.
   fomoReputationWindowMs: parseInt(process.env.FOMO_REPUTATION_WINDOW_MS || (30 * 24 * 60 * 60 * 1000).toString(), 10),

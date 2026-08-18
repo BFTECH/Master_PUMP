@@ -21,6 +21,8 @@ logger.error = () => ({} as any);
 logger.debug = () => ({} as any);
 
 const TOKEN_X = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+const TOKEN_Y = '8yLYuh3DX98e08YKTSEqcE6kClifUrB94SUaKpKtBvTv';
+const TOKEN_Z = '9zMZvi4EY09f19ZLUTFEfF7lMmjgVsC05VTbLqLwCwUw';
 
 class InMemoryFirstBuyStore implements FirstBuyStore {
   private keys = new Set<string>();
@@ -177,6 +179,25 @@ async function runTests() {
     assert.strictEqual(lastIntelligence.signalClass, 'MOON_TOKEN', 'low MC + SM buyer → MOON_TOKEN');
     assert.strictEqual(lastIntelligence.smartMoneyWallets, 1, '1 smart money wallet');
     console.log('✅ Test 7 - low MC (<= 45k) + SM buyer → class MOON_TOKEN');
+
+    // ── Test 8: MOON per-trader cap demotes the 2nd MOON from the same trader ──
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 25000, source: 'pump.fun' });
+    ConvergenceDetector.moonMaxPerTrader = 1;
+    ConvergenceDetector.moonCapWindowMs = 3600000; // 1h window
+    (ConvergenceDetector as any).moonSignalTracker.clear();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_Y}`, true);
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_Z}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', marketCap: 25000, mint: TOKEN_X, sig: 'f1' }));
+    assert.strictEqual(lastIntelligence.signalClass, 'MOON_TOKEN', '1st MOON from frank → MOON_TOKEN');
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', marketCap: 25000, mint: TOKEN_Y, sig: 'f2' }));
+    assert.strictEqual(lastIntelligence.signalClass, 'SMART_MONEY', '2nd MOON from frank → demoted to SMART_MONEY');
+    await ConvergenceDetector.registerFomoBuy(mkEvent('grace', { smart: 'ELITE', marketCap: 25000, mint: TOKEN_Z, sig: 'g1' }));
+    assert.strictEqual(lastIntelligence.signalClass, 'MOON_TOKEN', '1st MOON from grace (different trader) → MOON_TOKEN');
+    // restore default cap for any later tests
+    ConvergenceDetector.moonMaxPerTrader = 3;
+    console.log('✅ Test 8 - MOON per-trader cap demotes the 2nd signal from the same trader');
 
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {

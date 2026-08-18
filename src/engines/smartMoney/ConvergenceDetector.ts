@@ -55,6 +55,11 @@ export interface SignalEvidence {
   smartMoneyWallets: number;
   fomoVerifiedWallets: number;
   hasTopTrader: boolean;
+  // MOON per-trader cap support: the authority trader (top trader or first
+  // smart-money buyer) whose rate is capped, and the class the signal would
+  // receive if demoted from MOON_TOKEN.
+  authorityTrader?: string;
+  fallbackClass?: FomoSignalClass;
 }
 
 export interface ConvergenceBufferItem {
@@ -87,6 +92,12 @@ export class ConvergenceDetectorService {
   
   // Aggregation window (configurable via CONVERGENCE_WINDOW_MS env, default 5 min).
   private readonly CONVERGENCE_WINDOW_MS = config.fomoConvergenceWindowMs;
+
+  // MOON_TOKEN per-trader rate cap (burst/session filter). Public so tests can
+  // override. Tracks trader -> mint -> last MOON timestamp in a rolling window.
+  public moonMaxPerTrader = config.fomoMoonMaxPerTrader;
+  public moonCapWindowMs = config.fomoMoonCapWindowMs;
+  private moonSignalTracker = new Map<string, Map<string, number>>(); // trader -> mint -> ts
   private cleanupTimer: NodeJS.Timeout | null = null;
 
   public async initialize() {
@@ -332,18 +343,22 @@ export class ConvergenceDetectorService {
     const evidence = this.classifySignal(item, topTraders);
     const signalType = evidence.hasTopTrader ? 'FOMO_TOP_TRADER' : 'FOMO_TOKEN';
 
+    // MOON per-trader cap: demote MOON_TOKEN to its natural class when the
+    // authority trader has already generated the max MOON signals in the window.
+    const effectiveClass = this.applyMoonCap(evidence, item);
+
     logger.info(
-      `[CONVERGENCE] Evaluated ${item.mint}: ${buyers.length} buyers -> class=${evidence.signalClass} ` +
+      `[CONVERGENCE] Evaluated ${item.mint}: ${buyers.length} buyers -> class=${effectiveClass} ` +
       `(SM=${evidence.smartMoneyWallets} verified=${evidence.fomoVerifiedWallets}) ${signalType}`
     );
-    MetricsCollector.incrementFomoSignalsByClass(evidence.signalClass);
+    MetricsCollector.incrementFomoSignalsByClass(effectiveClass);
 
     // Send or Update Telegram Alert
     try {
       const messageId = await fomoAlertService.sendOrUpdateCanonicalAlert(item, signalType, latestEvent, {
         rawScore: rawQualityScore,
         calibratedProb: calibratedProb,
-        signalClass: evidence.signalClass,
+        signalClass: effectiveClass,
         smartMoneyWallets: evidence.smartMoneyWallets,
         fomoVerifiedWallets: evidence.fomoVerifiedWallets,
       });
@@ -399,7 +414,14 @@ export class ConvergenceDetectorService {
     const isEarlyBondingCurve = mc > 0 && mc <= 45000;
 
     let signalClass: FomoSignalClass;
-    if (isEarlyBondingCurve && (hasTopTrader || smartMoneyWallets >= 1 || uniqueWallets >= 2)) {
+    // MOON_TOKEN requires at least one AUTHORITY buyer (a curated Top Trader or
+    // smart money). A bare multi-buyer convergence (uniqueWallets >= 2) without
+    // any authority buyer is NOT moon evidence — backtest (Aug 15-18, 29 signals)
+    // showed those signals (Taotao/Pepe/BLUEBALLS) were net losers and dragged
+    // win20 59%→62%, green 21%→23%, avgLatest -20%→-12% when excluded; they
+    // still alert, but as plain CONVERGENCE instead of MOON_TOKEN.
+    const isMoonEligible = isEarlyBondingCurve && (hasTopTrader || smartMoneyWallets >= 1);
+    if (isMoonEligible) {
       signalClass = 'MOON_TOKEN';
     } else if (uniqueWallets >= 2 && smartMoneyWallets >= 1) {
       signalClass = 'FOMO_SMART_MONEY';
@@ -411,7 +433,75 @@ export class ConvergenceDetectorService {
       signalClass = 'FOMO';
     }
 
-    return { signalClass, smartMoneyWallets, fomoVerifiedWallets, hasTopTrader };
+    // Fallback class: what this signal would be WITHOUT the MOON branch. Used
+    // when the per-trader MOON cap demotes the signal (it still alerts, just
+    // not as MOON_TOKEN).
+    let fallbackClass: FomoSignalClass | undefined;
+    if (isMoonEligible) {
+      if (uniqueWallets >= 2 && smartMoneyWallets >= 1) fallbackClass = 'FOMO_SMART_MONEY';
+      else if (uniqueWallets >= 2) fallbackClass = 'CONVERGENCE';
+      else if (smartMoneyWallets >= 1 || hasTopTrader) fallbackClass = 'SMART_MONEY';
+      else fallbackClass = 'FOMO';
+    }
+
+    // Authority trader: the curated top trader, else the first smart-money buyer.
+    let authorityTrader: string | undefined;
+    if (hasTopTrader) {
+      authorityTrader = buyers.find((b) =>
+        topTraders.some((tt) => tt.toLowerCase() === b.handle.toLowerCase())
+      )?.handle;
+    } else if (smartMoneyWallets >= 1) {
+      authorityTrader = buyers.find((b) =>
+        b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED' ||
+        (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY'))
+      )?.handle;
+    }
+
+    return { signalClass, fallbackClass, authorityTrader, smartMoneyWallets, fomoVerifiedWallets, hasTopTrader };
+  }
+
+  /**
+   * MOON per-trader rate cap. Limits how many MOON-class signals a single
+   * authority trader can generate in a rolling window (default 24h), so one
+   * trader's trading session can't flood the feed with low-quality "moon"
+   * alerts. Signals beyond the cap are demoted to their natural class
+   * (SMART_MONEY / CONVERGENCE / ...) — they still alert, just not as MOON.
+   *
+   * Counts DISTINCT tokens per trader (an update to an already-counted token
+   * never increments the counter). In-memory only: a PM2 restart resets the
+   * window, which is acceptable for a rate cap (not a hard invariant).
+   */
+  private applyMoonCap(evidence: SignalEvidence, item: ConvergenceBufferItem): FomoSignalClass {
+    if (evidence.signalClass !== 'MOON_TOKEN') return evidence.signalClass;
+    if (this.moonMaxPerTrader <= 0) return evidence.signalClass; // cap disabled
+
+    const trader = evidence.authorityTrader;
+    if (!trader) return evidence.signalClass;
+
+    const now = Date.now();
+    let byMint = this.moonSignalTracker.get(trader);
+    if (!byMint) {
+      byMint = new Map();
+      this.moonSignalTracker.set(trader, byMint);
+    }
+    // Prune entries outside the rolling window.
+    for (const [mint, ts] of byMint) {
+      if (now - ts > this.moonCapWindowMs) byMint.delete(mint);
+    }
+
+    // Already counted for THIS token → an update, never a new signal.
+    if (byMint.has(item.mint)) return evidence.signalClass;
+
+    if (byMint.size >= this.moonMaxPerTrader) {
+      const demoted = evidence.fallbackClass || 'CONVERGENCE';
+      logger.info(
+        `[MOON_CAP] @${trader} at cap (${byMint.size}/${this.moonMaxPerTrader} in ${Math.round(this.moonCapWindowMs / 3600000)}h) — demoting ${item.mint} to ${demoted}`
+      );
+      return demoted;
+    }
+
+    byMint.set(item.mint, now);
+    return evidence.signalClass;
   }
 
   private async evaluateCriticalSafety(mint: string): Promise<boolean> {
