@@ -155,8 +155,8 @@ export class DailyWinnersCron {
     }
 
     msg += `\n📊 <b>STATS DEL DÍA:</b>\n`;
-    msg += `• Señales: ${buys.length}\n`;
-    msg += `• Tokens: ${tokens.length}\n`;
+    msg += `• Señales enviadas: ${tokens.length}\n`;
+    msg += `• Compras detectadas: ${buys.length}\n`;
     msg += `• Ganadores: ${winners.length} (${withRoi.length > 0 ? Math.round((winners.length / withRoi.length) * 100) : 0}% win rate)\n`;
     msg += `• Compradores únicos: ${handleFlow.size}\n`;
     msg += `• Inflow total: ${totalInflow.toFixed(1)} SOL\n`;
