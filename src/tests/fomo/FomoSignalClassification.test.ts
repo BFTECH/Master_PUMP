@@ -232,6 +232,30 @@ async function runTests() {
     assert.strictEqual((lastIntelligence as any)?.signalClass, 'SUPER_MOON', '2nd Top Trader arrives → promoted to SUPER_MOON');
     console.log('✅ Test 10 - 2 Top Traders co-invest → class SUPER_MOON');
 
+    // ── Test 11: FOMO class ceiling gate (> $120K MC dropped, <= $120K alerts) ──
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 200000, source: 'raydium' });
+    stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
+    stubObj(signalSourceModeService, 'getBlacklist', async () => [] as string[]);
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    (lastIntelligence as any) = null;
+    // Solo standard buyer on $200K token -> dropped by FOMO ceiling gate
+    await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj1', marketCap: 200000 }));
+    assert.strictEqual(lastIntelligence, null, 'solo standard FOMO buy on > $120K token dropped');
+
+    // Solo standard buyer on $60K token -> alerted as FOMO
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 60000, source: 'pump.fun' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_Y}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj2', mint: TOKEN_Y, marketCap: 60000 }));
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'FOMO', 'solo standard FOMO buy on <= $120K token alerted');
+
+    // Solo Smart Money on $200K token -> alerted as SMART_MONEY (unaffected by FOMO ceiling)
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 200000, source: 'raydium' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_Z}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', sig: 'sm1', mint: TOKEN_Z, marketCap: 200000 }));
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'SMART_MONEY', 'smart money on > $120K token passes');
+    console.log('✅ Test 11 - FOMO ceiling gate (> $120K MC dropped, <= $120K alerts, SM unaffected)');
+
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {
     restoreStubs();

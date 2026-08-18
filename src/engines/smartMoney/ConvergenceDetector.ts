@@ -359,6 +359,21 @@ export class ConvergenceDetectorService {
     // authority trader has already generated the max MOON signals in the window.
     const effectiveClass = this.applyMoonCap(evidence, item);
 
+    // FOMO CLASS CEILING GATE:
+    // Standard single-buyer FOMO signals (lowest tier) on already-pumped tokens
+    // (MC > $120,000) are almost exclusively late FOMO / exit liquidity.
+    // Filter them out to prevent alerting at the peak of the chart, while allowing
+    // all fresh FOMO tokens (<= $120K) and all higher-tier classes (SUPER_MOON,
+    // MOON_TOKEN, FOMO_SMART_MONEY, CONVERGENCE, SMART_MONEY) to pass.
+    const FOMO_CLASS_MAX_MC = 120000;
+    const mcAtTrigger = item.marketCapAtTrigger || item.tokenIntelligence?.marketCap || 0;
+    if (effectiveClass === 'FOMO' && mcAtTrigger > FOMO_CLASS_MAX_MC) {
+      logger.info(
+        `[FOMO_CEILING_GATE] Dropped class FOMO alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} > $${FOMO_CLASS_MAX_MC.toLocaleString()} ceiling)`
+      );
+      return;
+    }
+
     logger.info(
       `[CONVERGENCE] Evaluated ${item.mint}: ${buyers.length} buyers -> class=${effectiveClass} ` +
       `(SM=${evidence.smartMoneyWallets} verified=${evidence.fomoVerifiedWallets}) ${signalType}`

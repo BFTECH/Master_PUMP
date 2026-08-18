@@ -71,7 +71,7 @@ export class DailySignalTipCron {
       `└ ⏱ <b>Salida Óptima:</b> 5 - 15 min (Scalping rápido) · ⚠️ <b>Riesgo:</b> Medio (Decay rápido)\n\n` +
       `4️⃣ 🧠 <b>SMART_MONEY</b> — Entrada solitaria de trader élite / Top Trader.\n` +
       `└ ⏱ <b>Salida Óptima:</b> 15 - 45 min · ⚠️ <b>Riesgo:</b> Medio\n\n` +
-      `5️⃣ ⚡ <b>FOMO</b> — Entrada de trader estándar (señal base).\n` +
+      `5️⃣ ⚡ <b>FOMO</b> — Entrada de trader estándar en token temprano (< $120K MC).\n` +
       `└ ⏱ <b>Salida Óptima:</b> 5 - 10 min (Salida rápida) · ⚠️ <b>Riesgo:</b> Alto\n\n` +
       `🧠 <i>Regla de oro: no trates todas las señales igual. Ajusta tu Take-Profit y Stop-Loss según su clase.</i>`;
 
