@@ -234,7 +234,7 @@ async function runTests() {
 
     // ── Test 11: FOMO class ceiling gate (> $120K MC dropped, <= $120K alerts) ──
     reset(); freshFilter();
-    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 200000, source: 'raydium' });
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 200000, source: 'dexscreener' });
     stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
     stubObj(signalSourceModeService, 'getBlacklist', async () => [] as string[]);
     CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
@@ -250,7 +250,7 @@ async function runTests() {
     assert.strictEqual((lastIntelligence as any)?.signalClass, 'FOMO', 'solo standard FOMO buy on <= $120K token alerted');
 
     // Solo Smart Money on $200K token -> alerted as SMART_MONEY (unaffected by FOMO ceiling)
-    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 200000, source: 'raydium' });
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 200000, source: 'dexscreener' });
     CacheManager.analysisLockCache.set(`safety_${TOKEN_Z}`, true);
     await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', sig: 'sm1', mint: TOKEN_Z, marketCap: 200000 }));
     assert.strictEqual((lastIntelligence as any)?.signalClass, 'SMART_MONEY', 'smart money on > $120K token passes');
