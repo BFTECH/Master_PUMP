@@ -61,6 +61,8 @@ export class DailySignalTipCron {
       `Lo primero que debes ver al llegar una señal es <b>QUÉ CLASE DE SEÑAL ES</b>, ` +
       `para que ponderes en <b>QUÉ JERARQUÍA DE CONFIANZA, TIEMPO DE SALIDA Y RIESGO</b> está.\n\n` +
       `🏆 <b>Jerarquía de confianza y gestión recomendada:</b>\n\n` +
+      `0️⃣ 🚨💎 <b>SUPER_MOON</b> — Co-inversión de 2+ Traders Alfa o Alfa + Smart Money. <i>Alerta máxima, mayor convicción del sistema.</i>\n` +
+      `└ ⏱ <b>Salida Óptima:</b> Escalonada (2x, 5x, 10x - 15x+) · ⚠️ <b>Riesgo:</b> Medio-Bajo\n\n` +
       `1️⃣ 🚀 <b>MOON_TOKEN</b> — Gema temprana (< $55K MC) con Trader Alfa.\n` +
       `└ ⏱ <b>Salida Óptima:</b> Escalonada (2x, 5x, 10x+) · ⚠️ <b>Riesgo:</b> Medio-Alto\n\n` +
       `2️⃣ 🌟 <b>FOMO_SMART_MONEY</b> — Convergencia multi-wallet con Smart Money.\n` +

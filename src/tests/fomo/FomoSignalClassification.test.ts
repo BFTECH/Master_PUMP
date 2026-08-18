@@ -220,6 +220,18 @@ async function runTests() {
     assert.strictEqual(lastIntelligence, null, 'no alert sent for blacklisted trader');
     console.log('✅ Test 9 - blacklisted trader is fully suppressed (no signal)');
 
+    // ── Test 10: 2 Top Traders co-invest → class SUPER_MOON ─────────────────
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 30000, source: 'pump.fun' });
+    stubObj(signalSourceModeService, 'getTopTraders', async () => ['jebbas', 'smol_intern']);
+    stubObj(signalSourceModeService, 'getBlacklist', async () => [] as string[]);
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('jebbas', { sig: 'j1', marketCap: 30000 }));
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'MOON_TOKEN', '1st Top Trader → MOON_TOKEN');
+    await ConvergenceDetector.registerFomoBuy(mkEvent('smol_intern', { sig: 's1', marketCap: 30000 }));
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'SUPER_MOON', '2nd Top Trader arrives → promoted to SUPER_MOON');
+    console.log('✅ Test 10 - 2 Top Traders co-invest → class SUPER_MOON');
+
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {
     restoreStubs();

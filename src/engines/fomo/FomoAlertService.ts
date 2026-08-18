@@ -191,7 +191,9 @@ class FomoAlertService {
       : 'N/A';
 
     let title = '🔥 <b>FOMO TOKEN SIGNAL</b>';
-    if (intelligence.signalClass === 'MOON_TOKEN') {
+    if (intelligence.signalClass === 'SUPER_MOON') {
+      title = '🚨💎 <b>SUPER MOON (CO-INVERSIÓN ALFA 10x+)</b>';
+    } else if (intelligence.signalClass === 'MOON_TOKEN') {
       title = signalType === 'FOMO_TOP_TRADER'
         ? '🚀🌙 <b>MOON TOKEN (TOP TRADER ALFA)</b>'
         : '🚀🌙 <b>MOON TOKEN SIGNAL (POTENCIAL 10x+)</b>';
@@ -215,7 +217,9 @@ class FomoAlertService {
     const uniqueWallets = buyers.length;
     const smCount = intelligence.smartMoneyWallets ?? 0;
     const verifiedCount = intelligence.fomoVerifiedWallets ?? 0;
-    const classBadge = intelligence.signalClass === 'MOON_TOKEN'
+    const classBadge = intelligence.signalClass === 'SUPER_MOON'
+      ? '🚨 SUPER_MOON 💎'
+      : intelligence.signalClass === 'MOON_TOKEN'
       ? '🚀 MOON_TOKEN 🌙'
       : intelligence.signalClass;
     const classLine = intelligence.signalClass

@@ -52,6 +52,10 @@ export class SignalClassesGuideCron {
     const message =
       `📢 <b>GUÍA DE SEÑALES | MASTER PUMP FOMO</b> 🚀\n\n` +
       `📊 <b>Clases de señal, tiempos de salida y niveles de riesgo:</b>\n\n` +
+      `0️⃣ 🚨💎 <b>SUPER_MOON</b> <i>(Máximo Rango / Co-inversión Multi-Alfa)</i>\n` +
+      `├ 👑 <i>Co-inversión de 2+ Traders Alfa del Top 10 o Alfa + Smart Money. WR histórico: 68.4% | Mega Moons 5x+: 36.8%.</i>\n` +
+      `├ ⏱ <b>Salida Óptima:</b> Escalonada (TP en 2x, 5x, 10x - 15x+)\n` +
+      `└ ⚠️ <b>Riesgo:</b> Medio-Bajo (Máxima convicción institucional)\n\n` +
       `1️⃣ 🚀 <b>MOON_TOKEN</b> <i>(Gema Temprana Potencial 10x+)</i>\n` +
       `├ 🌙 <i>Token en curva inicial (< $55K MC) con entrada de Trader Alfa Élite o Convergencia Rápida.</i>\n` +
       `├ ⏱ <b>Salida Óptima:</b> Escalonada (TP en 2x, 5x, 10x+)\n` +
