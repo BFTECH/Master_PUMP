@@ -423,16 +423,38 @@ export class ConvergenceDetectorService {
     );
 
     const mc = item.marketCapAtTrigger || 0;
-    const isEarlyBondingCurve = mc > 0 && mc <= 45000;
+    // Enhanced Early Bonding Curve threshold: up to $55K MC to accommodate SOL price
+    // fluctuations and pre-graduation volume before Pump.fun curve completion (~$69K).
+    const isEarlyBondingCurve = mc > 0 && mc <= 55000;
+
+    // Authority buyers evaluation (Top Trader or Smart Money)
+    const authorityBuyers = buyers.filter((b) =>
+      topTraders.some((tt) => tt.toLowerCase() === b.handle.toLowerCase()) ||
+      b.smartWalletReputation === 'ELITE' ||
+      b.smartWalletReputation === 'TRUSTED' ||
+      (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY'))
+    );
+    const hasAuthorityBuyer = authorityBuyers.length > 0;
+    const maxAuthoritySpend = authorityBuyers.reduce((max, b) => Math.max(max, b.solSpent || 0), 0);
+
+    // Fast convergence check (2nd buyer arrived in <= 90s confirms strong momentum)
+    const isFastConvergence = uniqueWallets >= 2 &&
+      item.secondBuyerAt !== undefined &&
+      (item.secondBuyerAt - item.firstBuyAt) <= 90_000;
+
+    // Capital conviction gate:
+    // When there is only 1 authority buyer, require solSpent >= 0.5 SOL (or unknown/0)
+    // to filter out micro-bets / lottery dusting (< 0.2 SOL). If multiple buyers
+    // or fast convergence occurs, conviction is validated by the group.
+    const hasConvictionCapital = maxAuthoritySpend >= 0.5 || maxAuthoritySpend === 0;
 
     let signalClass: FomoSignalClass;
-    // MOON_TOKEN requires at least one AUTHORITY buyer (a curated Top Trader or
-    // smart money). A bare multi-buyer convergence (uniqueWallets >= 2) without
-    // any authority buyer is NOT moon evidence — backtest (Aug 15-18, 29 signals)
-    // showed those signals (Taotao/Pepe/BLUEBALLS) were net losers and dragged
-    // win20 59%→62%, green 21%→23%, avgLatest -20%→-12% when excluded; they
-    // still alert, but as plain CONVERGENCE instead of MOON_TOKEN.
-    const isMoonEligible = isEarlyBondingCurve && (hasTopTrader || smartMoneyWallets >= 1);
+    // MOON_TOKEN requires:
+    // 1. Early bonding curve (MC <= $55k)
+    // 2. At least one AUTHORITY buyer (Top Trader or Smart Money)
+    // 3. Conviction gate (solSpent >= 0.5 SOL for solo buyer OR multi-buyer convergence)
+    const isMoonEligible = isEarlyBondingCurve && hasAuthorityBuyer && (uniqueWallets >= 2 || hasConvictionCapital);
+
     if (isMoonEligible) {
       signalClass = 'MOON_TOKEN';
     } else if (uniqueWallets >= 2 && smartMoneyWallets >= 1) {

@@ -53,7 +53,7 @@ export class SignalClassesGuideCron {
       `📢 <b>GUÍA DE SEÑALES | MASTER PUMP FOMO</b> 🚀\n\n` +
       `📊 <b>Clases de señal, tiempos de salida y niveles de riesgo:</b>\n\n` +
       `1️⃣ 🚀 <b>MOON_TOKEN</b> <i>(Gema Temprana Potencial 10x+)</i>\n` +
-      `├ 🌙 <i>Token en curva inicial (< $45K MC) con entrada de Trader Alfa Élite o Convergencia Rápida.</i>\n` +
+      `├ 🌙 <i>Token en curva inicial (< $55K MC) con entrada de Trader Alfa Élite o Convergencia Rápida.</i>\n` +
       `├ ⏱ <b>Salida Óptima:</b> Escalonada (TP en 2x, 5x, 10x+)\n` +
       `└ ⚠️ <b>Riesgo:</b> Medio-Alto (Microcap / Volatilidad alta)\n\n` +
       `2️⃣ 🌟 <b>FOMO_SMART_MONEY</b> <i>(Máxima Convicción Multi-Wallet)</i>\n` +
