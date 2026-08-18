@@ -144,5 +144,19 @@ module.exports = {
         MONGO_URI: process.env.MONGO_URI,
       },
     },
+    {
+      name: 'fomo-scraper',
+      script: './scripts/fomo-headless-scraper.js',
+      node_args: '--max-old-space-size=128',
+      max_memory_restart: '192M',
+      watch: false,
+      exp_backoff_restart_delay: 100,
+      max_restarts: 10,
+      min_uptime: '30s',
+      env_production: {
+        NODE_ENV: 'production',
+        MONGO_URI: process.env.MONGO_URI,
+      },
+    },
   ],
 };

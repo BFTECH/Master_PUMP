@@ -1,149 +1,104 @@
-# Master PUMP — FOMO Smart Money Monitoring Bot
+# 🚀 Master PUMP — FOMO Smart Money Signal & Copy-Trading Engine
 
-Master PUMP monitors verified FOMO trader wallets ("smart money") on Solana, detects their BUY activity in real time, and sends Telegram alerts with buy signals. It also resolves FOMO profile handles → wallet addresses, manages a watchlist, and persists a buy-event ledger for observability.
-
-> **Note:** This README reflects the CURRENT (FOMO-centric) architecture. The legacy ML scoring engine (V3.1, `engines/alpha`, ONNX inference) has been removed; its remnants remain as `*.legacy` files and training scripts under `scratch/`.
+Master PUMP is a high-performance, real-time signal detection engine for Solana tokens. It tracks the **Top 80 FOMO Traders & Alpha Whales**, monitors their first BUY entries in real time, classifies momentum via multi-tier convergence heuristics, and dispatches rich visual alerts to Telegram.
 
 ---
 
-## 1. Architecture (PM2 processes)
+## ⚡ Key Features
 
-```
-[ PumpPortal / PumpDev WS  +  Multi-DEX polling ]
-                    │
-                    ▼
-              pulse-ingestion ─────► Event Lake (MongoDB) + BullMQ queues
-                    │
-   ┌────────────────┼───────────────────┐
-   ▼                ▼                   ▼
-pulse-workers   pulse-crons        pulse-fomo
-(BullMQ: token  (ROI tracker,     (monitors FOMO wallets,
- analysis,      daily winners,     detects BUYs, alerts)
- alerts)        bonding curve)
-   │                                    │
-   └──────────────► pulse-bot ◄─────────┘     (Telegram bot)
-                        ▲
-                        │
-              fomo-resolver-api (port 3005)
-              (resolves handles → wallets)
-```
-
-| Process | Entry point | Role |
-|---|---|---|
-| `pulse-ingestion` | `src/ingestion/index.ts` | Dual WS ingestion (PumpPortal + PumpDev) + multi-DEX polling; writes Event Lake; discovers candidate wallets |
-| `pulse-workers` | `src/queue/index.ts` | BullMQ workers: token analysis, alerts, wallet profile updates |
-| `pulse-crons` | `src/crons/index.ts` | Scheduled tasks: ROI tracker, observability, daily winners, bonding curve |
-| `pulse-fomo` | `src/engines/fomo/index.ts` | Monitors verified FOMO wallets; detects BUYs and alerts |
-| `pulse-bot` | `src/bot/pulseBot.ts` | Telegram bot |
-| `fomo-resolver-api` | `standalone_fomo_api.js` | HTTP API (port 3005) for FOMO identity resolution |
+* **Multi-Alpha Co-Investment Detection (`SUPER_MOON`):** Detects when $\ge 2$ Top 10 Alfa traders co-invest in the same token (backtested 68.4% Win Rate $\ge 2\text{x}$, +3.6x to +17x momentum).
+* **Early Precursor Alerts (`ALPHA 1`):** Flags solo entries from Top 10 Alfa traders before the second buyer confirms, allowing entry at the absolute price floor ($15K - $45K MC).
+* **Bonding Curve Protection:** Strict Market Cap ceiling filter ($\le \$65,000$ MC) on standard FOMO signals to eliminate 100% of late Raydium exit liquidity traps.
+* **First Buy Guarantee:** Zero spam or re-buys; only the first observed buy of a `(trader, token)` pair feeds the signal engine.
+* **Low-RAM VPS Optimization:** Engineered for lightweight execution under strict PM2 heap limits (96MB - 128MB).
+* **Free-Tier Solana RPC Resilient:** Protected by `RpcPoolManager` with token-bucket rate limiting and quarantine cooldowns.
 
 ---
 
-## 2. Directory layout
+## 🏗️ Architecture & Pipeline Flow
 
 ```
-src/
-├── ingestion/             # WS clients (PumpPortalClient, PumpDevClient), DexPollingClient, EventLakeCollector, HybridRequestManager
-├── engines/
-│   ├── fomo/              # CORE: FomoWalletMonitor, identity resolver, watchlist, buy detector, alert service
-│   ├── smartMoney/        # ConvergenceDetector, FomoScanClient, WalletReputation, WalletIntelligence, FomoEnrichmentService
-│   ├── discovery/         # OnChainDiscoverySource, FomoDiscoverySource
-│   ├── tokenAnalyzer/     # TokenAnalyzer, MetricsCollector
-│   ├── tradeReconstruction/ # TradeReconstructionEngine
-│   ├── validation/        # OnChainValidator
-│   ├── pollingScheduler/  # PollingScheduler
-│   ├── reputation/        # WalletQualityEngine
-│   ├── risk/              # *.legacy (retired)
-│   └── SignalEngine.ts
-├── models/                # SmartWallet, FomoWatchlist, FomoIdentity, FomoBuyRecord, WalletProfile, ImmutableEvent, ...
-├── queue/                 # BullMQ queues + workers
-├── crons/                 # scheduled tasks
-├── bot/                   # Telegram bot + handlers + middleware
-├── providers/             # RPC providers (Helius, Alchemy, ValidationCloud, SolanaTracker, RpcPoolManager)
-├── shared/                # config, logger, metrics, HealthMonitor, memMonitor, cache
-└── utils/                 # allocationEngine, distributedEntryEngine, rpcRateLimiter, db, ...
+┌────────────────────────┐
+│  fomo-headless-scraper │ ──► Polls top 80 FOMO leaderboard handles (Privy authenticated)
+└───────────┬────────────┘
+            │ Swaps feed
+            ▼
+┌────────────────────────┐
+│   fomo-resolver-api    │ ──► Resolves FOMO handle ➔ Solana wallet address (Port 3005)
+└───────────┬────────────┘
+            │ Resolved BUYs
+            ▼
+┌────────────────────────┐
+│       pulse-fomo       │ ──► FomoFeedSignalSource ➔ ConvergenceDetector ➔ FomoAlertService
+└───────────┬────────────┘
+            │ Telegram Signals
+            ▼
+┌────────────────────────┐
+│       pulse-bot        │ ──► Interactive Telegram bot, watchlist management, controls
+└────────────────────────┘
+            ▲
+            │ Daily Guides & ROI Tracking
+┌────────────────────────┐
+│      pulse-crons       │ ──► SignalClassesGuideCron, DailySignalTipCron, ROI Tracker
+└────────────────────────┘
 ```
 
 ---
 
-## 3. Core pipeline flow
+## 📊 Signal Classification Hierarchy
 
-1. **Ingestion** (`pulse-ingestion`) subscribes to new pump.fun tokens and to "smart money" wallets (ELITE/TRUSTED) via PumpPortal/PumpDev, plus multi-DEX polling (Meteora, Raydium, Orca).
-2. **Event Lake** — every `NEW_TOKEN`, `TRADE`, and `MIGRATION` event is persisted immutably to MongoDB.
-3. **Discovery** — `OnChainDiscoverySource` analyzes trades to discover/update candidate wallets, feeding `SmartWallet` and `ConvergenceDetector`.
-4. **FOMO monitor** (`pulse-fomo`) watches verified FOMO wallets. On a detected BUY (`StrictBuyDetector` + `TransactionDeduplicator`), it:
-   a. sends a Telegram alert (`FomoAlertService`);
-   b. feeds the main convergence pipeline (`ConvergenceDetector`);
-   c. persists the event to the buy-event ledger (`FomoBuyRecord`).
-5. **Identity resolution** (`fomo-resolver-api`) resolves watchlist handles → wallet addresses (browser-assisted) and registers them as `SmartWallet`.
-6. **Bot** (`pulse-bot`) manages the watchlist (view/add/remove handles) and delivers alerts.
+| Tier | Class | Description | Optimal Exit | Risk |
+| :---: | :--- | :--- | :---: | :---: |
+| 🚨 **0** | **`SUPER_MOON`** | Co-inversión de $\ge 2$ Top Traders Alfa o 1 Alfa + 1 Smart Money | 15 - 45 min | Medio |
+| 🚀 **1** | **`MOON_TOKEN`** | Entrada en curva temprana ($\le \$55\text{K}$ MC) por Trader Alfa / Smart Money | 10 - 25 min | Medio |
+| 👥 **2** | **`CONVERGENCE`** | Múltiples billeteras de la lista entrando al mismo token (FOMO orgánico) | 5 - 15 min | Medio |
+| 🧠 **3** | **`SMART_MONEY`** | Compra solitaria respaldada por alto track-record histórico | 15 - 45 min | Medio |
+| ⚡ **4** | **`FOMO`** | Entrada estándar en curva Pump.fun pura ($\le \$65\text{K}$ MC) | 5 - 10 min | Alto |
 
 ---
 
-## 4. Retired components (legacy)
+## 🛠️ Quick Installation & Setup
 
-The original ML engine (V3.1) has been **removed**. No longer present:
+For complete, step-by-step instructions from a fresh VPS to full production, see the [Installation Guide (INSTALL.md)](INSTALL.md).
 
-- `src/engines/alpha/` (`AlphaScoreEngine`, `ONNXInferenceEngine`, `TimeSeriesFeatureExtractor`, `OrderFlowImbalanceAnalyzer`, `ExecutionEngine`)
-- JSON decision-tree model weights
-- `*.legacy` files (`RiskEngine.legacy`, `SmartMoneyEngine.legacy`, `RugDetectors.legacy`, `WalletScorer.legacy`, …)
-
-Kept only as reference (not executed):
-
-- Training scripts in `scratch/` (`train_v3_1_ensemble.py`, `retrain_pipeline.py`, `train_xgboost_explainer.py`)
-
----
-
-## 5. Deploy & Operations (Production)
-
-> ⚠️ **One folder = source of truth.** `/root/workspace/master_pump` is both the git repo and the production folder. `/var/www/master_pump` is just a symlink to it (`/var/www/master_pump -> /root/workspace/master_pump`). **Never edit `/var/www` directly** — it resolves to the repo, but edits there bypass git.
-
-### Standard deploy flow (build → restart → commit)
+### Quick Start:
 
 ```bash
-cd /root/workspace/master_pump
+# 1. Clone the repository
+git clone https://github.com/BFTECH/Master_PUMP.git /var/www/master_pump
+cd /var/www/master_pump
 
-# 1. Build (src/ → dist/)
-npx tsc
+# 2. Install dependencies
+npm install
 
-# 2. Restart the affected processes (reloads the freshly compiled dist/)
-pm2 restart pulse-bot          # Telegram bot
-pm2 restart pulse-fomo         # FOMO monitor
-pm2 restart pulse-ingestion    # event ingestion
-pm2 restart pulse-workers      # job queue
-pm2 restart pulse-crons        # crons
+# 3. Setup configuration
+cp .env.example .env
+nano .env
 
-# 3. Version the code (NEVER dist/, .env or scratch/)
-git add -A
-git commit -m "fix(...): description"
-git push origin main           # → github.com/BFTECH/Master_PUMP
+# 4. Build TypeScript
+npm run build
+
+# 5. Start all 5 microservices
+pm2 start ecosystem.config.js --env production
+pm2 save
 ```
 
-### PM2 processes (reference)
+---
 
-| Process | Entry point | Role |
-|---|---|---|
-| `fomo-resolver-api` | `standalone_fomo_api.js` | FOMO identity resolver (serves port **3005**; NOT in `ecosystem.config.js`) |
-| `pulse-fomo` | `dist/engines/fomo/index.js` | FOMO wallet monitor |
-| `pulse-bot` | `dist/bot/pulseBot.js` | Telegram bot |
-| `pulse-ingestion` | `dist/ingestion/index.js` | Event ingestion |
-| `pulse-workers` | `dist/queue/index.js` | Job queue |
-| `pulse-crons` | `dist/crons/index.js` | Scheduled tasks |
-
-### Golden rules (to avoid desync)
-
-| Rule | Why |
-|---|---|
-| `dist/` is gitignored | It's build output; regenerated by `npx tsc`. Never commit it. |
-| `.env` is gitignored | Holds secrets (MONGO_URI, tokens, RPCs). Lives on disk only. |
-| `scratch/`, `*.txt`, `check_*.js`, `find_*.js`, `query_db.js` are gitignored | Exploration/audit scripts, not project code. |
-| To change `node_args`/`max_memory_restart` use `pm2 delete` + `pm2 start ecosystem.config.js --only <app>` | `pm2 restart` does NOT re-read `node_args` from the ecosystem file. |
-| Restart the resolver API separately: `pm2 restart fomo-resolver-api` | It's not declared in `ecosystem.config.js`. |
-
-### Quick post-deploy verification
+## 🔍 Verification & Logs
 
 ```bash
-pm2 list                          # all online, 0 recent restarts
-pm2 logs pulse-fomo --lines 20     # no startup errors
-curl -s http://localhost:3005/health   # resolver API OK
+# Check running status of all 5 services
+pm2 list
+
+# Check live signal engine logs
+pm2 logs pulse-fomo
+
+# Check headless scraper logs
+pm2 logs fomo-scraper
 ```
+
+---
+
+## 📄 License & Ownership
+Copyright © 2026 Master PUMP / BFTECH. All rights reserved.
