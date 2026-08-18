@@ -12,6 +12,8 @@
 import assert from 'assert';
 import {
   SOL_MINT,
+  USDC_MINT,
+  USDT_MINT,
   analyzeLegs,
   attributeWallets,
   accumulateEvidence,
@@ -95,6 +97,16 @@ test('BUY legs (quote→token)', () => {
   assert.strictEqual(l.direction, 'BUY');
   assert.strictEqual(l.tokenAddress, TOKEN);
   assert.strictEqual(l.quoteAddress, SOL_MINT);
+  assert.strictEqual(l.quoteSymbol, 'SOL');
+});
+
+test('BUY legs with USDC (USDC→token)', () => {
+  const l = analyzeLegs({ inTokenAddress: USDC_MINT, outTokenAddress: TOKEN, inHumanAmount: 500.0, outHumanAmount: 100 });
+  assert.strictEqual(l.direction, 'BUY');
+  assert.strictEqual(l.tokenAddress, TOKEN);
+  assert.strictEqual(l.quoteAddress, USDC_MINT);
+  assert.strictEqual(l.quoteSymbol, 'USDC');
+  assert.strictEqual(l.quoteAmount, 500.0);
 });
 
 test('SELL legs (token→quote)', () => {

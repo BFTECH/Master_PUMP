@@ -26,6 +26,8 @@ const BuyerInfoSchema = new Schema({
   fomoRank: { type: Number },
   timestamp: { type: Date, required: true },
   solSpent: { type: Number, required: true },
+  quoteSpent: { type: Number },
+  quoteSymbol: { type: String, default: 'SOL' },
   marketCap: { type: Number, required: true },
   qualityScore: { type: Number },
   walletConfidence: { type: Number },

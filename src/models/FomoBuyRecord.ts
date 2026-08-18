@@ -29,6 +29,8 @@ export interface IFomoBuyRecord extends Document {
 
   // ── Trade ─────────────────────────────────────────────────────────────
   solSpent: number;           // SOL spent (excluding fee), from StrictBuyDetector
+  quoteSpent?: number;        // Original quote amount spent (e.g. 500 USDC)
+  quoteSymbol?: string;       // SOL, USDC, USDT
   tokenReceived: number;      // Token amount received
 
   // ── Detector Context ──────────────────────────────────────────────────
@@ -85,6 +87,8 @@ const FomoBuyRecordSchema = new Schema<IFomoBuyRecord>({
 
   // Trade
   solSpent: { type: Number, required: true },
+  quoteSpent: { type: Number },
+  quoteSymbol: { type: String, default: 'SOL' },
   tokenReceived: { type: Number, default: 0 },
 
   // Detector context

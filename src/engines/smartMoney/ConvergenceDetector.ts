@@ -36,6 +36,8 @@ export interface BuyerInfo {
   fomoRank?: number;
   timestamp: Date;
   solSpent: number;
+  quoteSpent?: number;
+  quoteSymbol?: 'SOL' | 'USDC' | 'USDT';
   marketCap: number;
   qualityScore?: number;
   walletConfidence?: number;
@@ -237,13 +239,22 @@ export class ConvergenceDetectorService {
 
     // Update buffer with this buyer
     if (!item.uniqueBuyers.has(event.wallet)) {
+      const quoteSymbol = event.quoteSymbol || 'SOL';
+      const quoteSpent = event.quoteSpent ?? event.baseAmount ?? 0;
+      // If quote is USDC/USDT, normalize to SOL equivalent (using ~$145/SOL) for internal conviction logic
+      const solSpent = (quoteSymbol === 'USDC' || quoteSymbol === 'USDT')
+        ? quoteSpent / 145
+        : (event.baseAmount || 0);
+
       item.uniqueBuyers.set(event.wallet, { 
         wallet: event.wallet,
         handle: event.handle || 'unknown',
         tiers: event.tiers || [],
         fomoRank: event.fomoRank,
         timestamp: event.timestamp || new Date(),
-        solSpent: event.baseAmount || 0,
+        solSpent,
+        quoteSpent,
+        quoteSymbol,
         marketCap: event.marketCap || 0,
         qualityScore: event.qualityScore,
         walletConfidence: event.walletConfidence,

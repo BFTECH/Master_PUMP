@@ -212,17 +212,41 @@ class FomoAlertService {
       title = '👑 <b>FOMO TOP TRADER SIGNAL</b>';
     }
 
-    // List buyers (handle, sol spent)
+    // List buyers (handle, exact quote spent)
     const buyers = Array.from(item.uniqueBuyers.values());
     const buyersList = buyers.map(b => {
       const cleanHandle = b.handle.replace(/^@/, '');
       const isSmart = b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED'
         ? ' 🧠'
         : '';
-      return `• <a href="https://fomo.family/profile/${encodeURIComponent(cleanHandle)}">@${cleanHandle}</a> (${b.solSpent.toFixed(2)} SOL)${isSmart}`;
+      const sym = b.quoteSymbol || 'SOL';
+      const amt = b.quoteSpent !== undefined ? b.quoteSpent : b.solSpent;
+      const amountStr = sym === 'USDC' || sym === 'USDT'
+        ? `$${amt.toFixed(2)} ${sym}`
+        : `${amt.toFixed(2)} SOL`;
+      return `• <a href="https://fomo.family/profile/${encodeURIComponent(cleanHandle)}">@${cleanHandle}</a> (${amountStr})${isSmart}`;
     }).join('\n');
 
-    const totalSpent = buyers.reduce((sum, b) => sum + b.solSpent, 0);
+    // Total Inflow breakdown
+    let totalSol = 0;
+    let totalUsdc = 0;
+    let totalUsdt = 0;
+    for (const b of buyers) {
+      const sym = b.quoteSymbol || 'SOL';
+      const amt = b.quoteSpent !== undefined ? b.quoteSpent : b.solSpent;
+      if (sym === 'USDC') {
+        totalUsdc += amt;
+      } else if (sym === 'USDT') {
+        totalUsdt += amt;
+      } else {
+        totalSol += amt;
+      }
+    }
+    const inflowParts: string[] = [];
+    if (totalSol > 0) inflowParts.push(`${totalSol.toFixed(2)} SOL`);
+    if (totalUsdc > 0) inflowParts.push(`$${totalUsdc.toFixed(2)} USDC`);
+    if (totalUsdt > 0) inflowParts.push(`$${totalUsdt.toFixed(2)} USDT`);
+    const totalInflowStr = inflowParts.length > 0 ? inflowParts.join(' + ') : '0.00 SOL';
 
     // Evidence-based classification (spec §CLASIFICACIÓN DE SEÑALES).
     const uniqueWallets = buyers.length;
@@ -294,7 +318,7 @@ CONVERGENCE: ${uniqueWallets} wallet${uniqueWallets === 1 ? '' : 's'} / ${convSt
 
 TOKEN: ${tokenLine}
 
-💰 <b>Inflow Total:</b> ${totalSpent.toFixed(2)} SOL
+💰 <b>Inflow Total:</b> ${totalInflowStr}
 ⏱ <b>Primera Compra 🇻🇪:</b> ${veTime} (${latencyStr})
 `.trim();
   }

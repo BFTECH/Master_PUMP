@@ -53,6 +53,8 @@ export interface FomoBuyEvent {
   tokenSymbol?: string;
   tokenName?: string;
   baseAmount?: number;
+  quoteSpent?: number;
+  quoteSymbol?: 'SOL' | 'USDC' | 'USDT';
   tokenAmount?: number;
 
   marketCap?: number;

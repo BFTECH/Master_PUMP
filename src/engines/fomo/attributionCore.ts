@@ -26,6 +26,14 @@ export function isQuoteMint(mint: string): boolean {
   return Boolean(mint) && QUOTE_MINTS.has(mint);
 }
 
+export function getQuoteSymbol(mint?: string | null): 'SOL' | 'USDC' | 'USDT' | 'UNKNOWN' {
+  if (!mint) return 'UNKNOWN';
+  if (mint === SOL_MINT) return 'SOL';
+  if (mint === USDC_MINT) return 'USDC';
+  if (mint === USDT_MINT) return 'USDT';
+  return 'UNKNOWN';
+}
+
 // ─── Scoring weights (documented, tunable) ──────────────────────────────────
 // Composite trade match: token mint is a HARD gate (not weighted), then the
 // weights below sum to 1.0.
@@ -67,6 +75,7 @@ export interface LegAnalysis {
   direction: SwapDirection;
   tokenAddress: string | null;
   quoteAddress: string | null;
+  quoteSymbol?: 'SOL' | 'USDC' | 'USDT' | 'UNKNOWN';
   tokenAmount: number;         // human amount of the token leg
   quoteAmount: number;         // human amount of the quote leg
   hasTokenLeg: boolean;
@@ -181,18 +190,22 @@ export function analyzeLegs(e: EventLegs): LegAnalysis {
 
   if (inQuote) {
     // BUY: quote -> token
+    const quoteSymbol = getQuoteSymbol(e.inTokenAddress);
     return {
       valid: true, bothQuotes: false, direction: 'BUY',
       tokenAddress: e.outTokenAddress, quoteAddress: e.inTokenAddress,
+      quoteSymbol: quoteSymbol === 'UNKNOWN' ? undefined : quoteSymbol,
       tokenAmount: e.outHumanAmount, quoteAmount: e.inHumanAmount,
       hasTokenLeg: e.outHumanAmount > 0, hasQuoteLeg: e.inHumanAmount > 0, reason: 'OK',
     };
   }
 
   // SELL: token -> quote
+  const quoteSymbol = getQuoteSymbol(e.outTokenAddress);
   return {
     valid: true, bothQuotes: false, direction: 'SELL',
     tokenAddress: e.inTokenAddress, quoteAddress: e.outTokenAddress,
+    quoteSymbol: quoteSymbol === 'UNKNOWN' ? undefined : quoteSymbol,
     tokenAmount: e.inHumanAmount, quoteAmount: e.outHumanAmount,
     hasTokenLeg: e.inHumanAmount > 0, hasQuoteLeg: e.outHumanAmount > 0, reason: 'OK',
   };

@@ -168,6 +168,7 @@ class FomoFeedSignalSource extends EventEmitter {
     const ident = this.identityByHandle.get(handle);
     if (!ident) return false; // only known, active FOMO handles produce signals
 
+    const quoteSymbol = (legs.quoteSymbol && legs.quoteSymbol !== 'UNKNOWN') ? legs.quoteSymbol : 'SOL';
     const event: FomoBuyEvent = {
       wallet: ident.wallet, // identity wallet is the gate/dedup key; the real id is `handle`
       handle: ev.fomoHandle,
@@ -176,6 +177,8 @@ class FomoFeedSignalSource extends EventEmitter {
       timestamp: new Date(ev.createdAt),
       tokenMint: legs.tokenAddress,
       baseAmount: legs.quoteAmount, // quote leg spent (SOL or USDC)
+      quoteSpent: legs.quoteAmount,
+      quoteSymbol,
       tokenAmount: legs.tokenAmount,
       tiers: ident.tiers,
       followers: ident.followers,
@@ -193,7 +196,7 @@ class FomoFeedSignalSource extends EventEmitter {
       source: 'fomo_feed_signal',
     };
 
-    logger.info(`[FEED_SIGNAL] BUY @${ev.fomoHandle} → ${legs.tokenAddress.slice(0, 8)} (${legs.quoteAmount} quote)`);
+    logger.info(`[FEED_SIGNAL] BUY @${ev.fomoHandle} → ${legs.tokenAddress.slice(0, 8)} (${legs.quoteAmount} ${quoteSymbol})`);
     this.emit('buy', event);
     return true;
   }
