@@ -59,14 +59,19 @@ export class DailySignalTipCron {
     const message =
       `💡 <b>TIP IMPORTANTE!!</b> 🚨\n\n` +
       `Lo primero que debes ver al llegar una señal es <b>QUÉ CLASE DE SEÑAL ES</b>, ` +
-      `para que ponderes en <b>QUÉ JERARQUÍA DE CONFIANZA</b> está.\n\n` +
-      `🏆 <b>Jerarquía de confianza (de mayor a menor):</b>\n\n` +
-      `1️⃣ 🚀 <b>MOON_TOKEN</b> — Gema temprana (&lt; $45K MC) con entrada de un Trader Alfa o convergencia rápida. <i>Máxima atención.</i>\n\n` +
-      `2️⃣ 🌟 <b>FOMO_SMART_MONEY</b> — Convergencia multi-wallet con dinero inteligente verificado. <i>Convicción alta.</i>\n\n` +
-      `3️⃣ 👥 <b>CONVERGENCE</b> — Varios traders independientes entrando al mismo token. <i>Momentum orgánico.</i>\n\n` +
-      `4️⃣ 🧠 <b>SMART_MONEY</b> — Entrada solitaria de un trader de alto track-record. <i>Confianza media-alta.</i>\n\n` +
-      `5️⃣ ⚡ <b>FOMO</b> — Entrada de un trader estándar. <i>Señal base, gestiona con más cautela.</i>\n\n` +
-      `🧠 <i>Regla de oro: no trates todas las señales igual. Pondera tamaño y riesgo según su clase.</i>`;
+      `para que ponderes en <b>QUÉ JERARQUÍA DE CONFIANZA, TIEMPO DE SALIDA Y RIESGO</b> está.\n\n` +
+      `🏆 <b>Jerarquía de confianza y gestión recomendada:</b>\n\n` +
+      `1️⃣ 🚀 <b>MOON_TOKEN</b> — Gema temprana (< $45K MC) con Trader Alfa.\n` +
+      `└ ⏱ <b>Salida Óptima:</b> Escalonada (2x, 5x, 10x+) · ⚠️ <b>Riesgo:</b> Medio-Alto\n\n` +
+      `2️⃣ 🌟 <b>FOMO_SMART_MONEY</b> — Convergencia multi-wallet con Smart Money.\n` +
+      `└ ⏱ <b>Salida Óptima:</b> 30 min - 2h (Tendencial) · ⚠️ <b>Riesgo:</b> Bajo-Medio\n\n` +
+      `3️⃣ 👥 <b>CONVERGENCE</b> — Múltiples traders entrando al mismo token (FOMO orgánico).\n` +
+      `└ ⏱ <b>Salida Óptima:</b> 5 - 15 min (Scalping rápido) · ⚠️ <b>Riesgo:</b> Medio (Decay rápido)\n\n` +
+      `4️⃣ 🧠 <b>SMART_MONEY</b> — Entrada solitaria de trader élite / Top Trader.\n` +
+      `└ ⏱ <b>Salida Óptima:</b> 15 - 45 min · ⚠️ <b>Riesgo:</b> Medio\n\n` +
+      `5️⃣ ⚡ <b>FOMO</b> — Entrada de trader estándar (señal base).\n` +
+      `└ ⏱ <b>Salida Óptima:</b> 5 - 10 min (Salida rápida) · ⚠️ <b>Riesgo:</b> Alto\n\n` +
+      `🧠 <i>Regla de oro: no trates todas las señales igual. Ajusta tu Take-Profit y Stop-Loss según su clase.</i>`;
 
     await this.telegramClient.sendMessage(channelId, message, {
       parse_mode: 'HTML',
