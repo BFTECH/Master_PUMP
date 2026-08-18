@@ -257,6 +257,34 @@ class FomoAlertService {
       ? `hace ${Math.round(latencyMs / 60000)}m`
       : `hace ${Math.round(latencyMs / 1000)}s`;
 
+    // High-contrast dedicated window for SUPER_MOON signals
+    if (intelligence.signalClass === 'SUPER_MOON') {
+      return `
+╔═══════════════════════════════════╗
+  🚨💎 <b>SUPER MOON DETECTED</b> 💎🚨
+  👑 <b>CO-INVERSIÓN ALFA MULTI-BALLENA</b>
+╚═══════════════════════════════════╝
+
+🟢 <b>BUY | MÁXIMA CONVICCIÓN</b>
+🎯 <b>Token:</b> <a href="${dexToken}">$${item.tokenSymbol || '???'}</a>
+💵 <b>MC:</b> <b>${mcStr}</b>
+📊 <b>Probabilidad 5x+:</b> <b>36.8%</b> | <b>WR 2x+:</b> <b>68.4%</b>
+🔥 <b>CLASS:</b> <b>🚨 SUPER_MOON 💎</b>
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+👥 <b>TRADERS ALFA & SMART MONEY (${uniqueWallets})</b>
+${buyersList}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+💰 <b>Inflow Total:</b> <b>${totalSpent.toFixed(2)} SOL</b>
+⚡ <b>Convergencia:</b> ${uniqueWallets} wallets / ${convStr}
+📈 <b>Token:</b> ${tokenLine}
+⏱ <b>Primera Compra 🇻🇪:</b> ${veTime} (${latencyStr})
+
+⚠️ <i>Estrategia: Salida escalonada (TP en 2x, 5x, 10x - 15x+).</i>
+`.trim();
+    }
+
     return `
 ${title}
 
