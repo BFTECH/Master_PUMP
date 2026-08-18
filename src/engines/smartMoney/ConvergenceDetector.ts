@@ -443,18 +443,28 @@ export class ConvergenceDetectorService {
       item.secondBuyerAt !== undefined &&
       (item.secondBuyerAt - item.firstBuyAt) <= 90_000;
 
+    // Separate counts of Top Traders and Non-TopTrader Smart Money buyers
+    const nonTopTraderSmartMoney = buyers.filter((b) =>
+      !topTraders.some((tt) => tt.toLowerCase() === b.handle.toLowerCase()) &&
+      (b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED' ||
+       (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY')))
+    ).length;
+
+    // SUPER_MOON: Multi-Alpha Co-Investment (STRICTLY requires >= 2 independent buyers)
+    // Proven in backtest: 68.4% Win Rate (2x+) and 36.8% Mega-Moons (5x+ to 17x+).
+    // Triggers when:
+    // 1. At least 2 Top Traders co-invest in the same token (topTraderBuyers.length >= 2), OR
+    // 2. At least 1 Top Trader + at least 1 other independent Smart Money buyer (hasTopTrader && nonTopTraderSmartMoney >= 1).
+    const isSuperMoon = uniqueWallets >= 2 && (
+      topTraderBuyers.length >= 2 ||
+      (hasTopTrader && nonTopTraderSmartMoney >= 1)
+    );
+
     // Capital conviction gate:
     // When there is only 1 authority buyer, require solSpent >= 0.5 SOL (or unknown/0)
     // to filter out micro-bets / lottery dusting (< 0.2 SOL). If multiple buyers
     // or fast convergence occurs, conviction is validated by the group.
     const hasConvictionCapital = maxAuthoritySpend >= 0.5 || maxAuthoritySpend === 0;
-
-    // SUPER_MOON: Multi-Alpha Co-Investment
-    // Proven in backtest: 68.4% Win Rate (2x+) and 36.8% Mega-Moons (5x+ to 17x+).
-    // Triggers when:
-    // 1. At least 2 Top Traders co-invest in the same token, OR
-    // 2. 1 Top Trader + 1 Smart Money wallet converge.
-    const isSuperMoon = (topTraderBuyers.length >= 2) || (hasTopTrader && smartMoneyWallets >= 1);
 
     let signalClass: FomoSignalClass;
     // MOON_TOKEN requires:
