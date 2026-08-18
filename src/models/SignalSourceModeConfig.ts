@@ -3,6 +3,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 export interface ISignalSourceModeConfig extends Document {
   key: 'signal_source_mode';           // singleton key
   topTraders: string[];                // selected handles (max 20)
+  blacklist: string[];                 // blocked handles (never alerted, mutually exclusive with topTraders)
   updatedBy: string;                   // who changed it
   updatedAt: Date;
 }
@@ -24,6 +25,10 @@ const SignalSourceModeConfigSchema = new Schema<ISignalSourceModeConfig>({
       },
       message: 'Cannot select more than 20 Top Traders.'
     }
+  },
+  blacklist: {
+    type: [String],
+    default: [],
   },
   updatedBy: { type: String, default: 'system' },
 }, {

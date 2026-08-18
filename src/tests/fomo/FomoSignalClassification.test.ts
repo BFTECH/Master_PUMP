@@ -90,6 +90,7 @@ async function runTests() {
       handle: String(wallet).replace(/^W_/, ''),
     }));
     stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
+    stubObj(signalSourceModeService, 'getBlacklist', async () => [] as string[]);
     // Replicate PRODUCTION behavior: the real service sets item.messageId
     // internally before returning it. Capture the intelligence payload.
     stubObj(fomoAlertService, 'sendOrUpdateCanonicalAlert', async (item: any, _st: any, _ev: any, intelligence: any) => {
@@ -198,6 +199,18 @@ async function runTests() {
     // restore default cap for any later tests
     ConvergenceDetector.moonMaxPerTrader = 3;
     console.log('✅ Test 8 - MOON per-trader cap demotes the 2nd signal from the same trader');
+
+    // ── Test 9: blacklisted trader is fully suppressed (no signal) ──────────
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 25000, source: 'pump.fun' });
+    // Override the blacklist stub for this scenario (stubs restore LIFO).
+    stubObj(signalSourceModeService, 'getBlacklist', async () => ['mallory']);
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    lastIntelligence = null;
+    await ConvergenceDetector.registerFomoBuy(mkEvent('mallory', { smart: 'ELITE', marketCap: 25000 }));
+    assert.strictEqual(buffer.get(TOKEN_X), undefined, 'blacklisted trader must not create a buffer item');
+    assert.strictEqual(lastIntelligence, null, 'no alert sent for blacklisted trader');
+    console.log('✅ Test 9 - blacklisted trader is fully suppressed (no signal)');
 
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {

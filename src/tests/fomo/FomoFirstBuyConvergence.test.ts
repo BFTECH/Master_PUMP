@@ -84,6 +84,7 @@ async function runTests() {
       handle: String(wallet).replace(/^W_/, ''),
     }));
     stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
+    stubObj(signalSourceModeService, 'getBlacklist', async () => [] as string[]);
     // Replicate PRODUCTION behavior: the real service sets item.messageId
     // internally before returning it (sendPhoto/sendMessage path). The old
     // `if (messageId && !item.messageId)` check in processConvergence made

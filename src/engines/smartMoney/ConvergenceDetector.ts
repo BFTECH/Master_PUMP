@@ -145,6 +145,18 @@ export class ConvergenceDetectorService {
    * Registers a FOMO buy event.
    */
   public async registerFomoBuy(event: FomoBuyEvent) {
+    // 0. BLACKLIST GATE — a blacklisted trader's signals are NEVER presented.
+    //    Checked before the signal-source gate so a blocked handle can't leak
+    //    into convergence or count as a buyer on any token.
+    const blacklist = await signalSourceModeService.getBlacklist();
+    const canonicalEventHandle = FomoFirstBuyFilter.canonicalHandle(event.handle || '');
+    if (canonicalEventHandle && blacklist.includes(canonicalEventHandle)) {
+      logger.info(
+        `[BLACKLIST] Suppressed @${canonicalEventHandle} → ${(event.tokenMint || '').slice(0, 8)} (blacklisted trader)`
+      );
+      return;
+    }
+
     // 1. SIGNAL SOURCE GATE (Eligibility)
     const gateResult = await signalSourceGate.evaluate(event.wallet);
     if (!gateResult.accepted) {

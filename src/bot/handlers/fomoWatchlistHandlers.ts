@@ -40,6 +40,7 @@ async function getRecentFeedBuys(): Promise<number> {
 export async function buildDashboardMenu(): Promise<{ text: string; keyboard: any }> {
   const stats = await fomoWatchlistService.getStats();
   const topTraders = await signalSourceModeService.getTopTraders();
+  const blacklist = await signalSourceModeService.getBlacklist();
   const paused = await fomoSignalControlService.isPaused();
   const time = new Date().toISOString().substring(11, 19) + ' UTC';
 
@@ -50,12 +51,14 @@ export async function buildDashboardMenu(): Promise<{ text: string; keyboard: an
     `🔔 Signals: ${paused ? '🔴 PAUSED' : '🟢 ACTIVE'}\n\n` +
     `👛 FOMO Wallets: ${stats.wallets}\n` +
     `👤 FOMO Handles: ${stats.handles}\n` +
-    `👑 Top Traders: ${topTraders.length}/20\n\n` +
+    `👑 Top Traders: ${topTraders.length}/20\n` +
+    `🚫 Blacklist: ${blacklist.length}\n\n` +
     `🕐 Last update: ${time}`;
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('🪙 Tokens', 'nav:tokens'), Markup.button.callback('👑 Top Traders', 'nav:top')],
-    [Markup.button.callback('📊 Status', 'nav:status'), Markup.button.callback('⚙️ Settings', 'nav:settings')]
+    [Markup.button.callback('🚫 Blacklist', 'nav:blacklist'), Markup.button.callback('📊 Status', 'nav:status')],
+    [Markup.button.callback('⚙️ Settings', 'nav:settings')]
   ]);
 
   return { text, keyboard };
@@ -64,6 +67,7 @@ export async function buildDashboardMenu(): Promise<{ text: string; keyboard: an
 export async function renderStatus(ctx: Context, isEdit: boolean = true) {
   const stats = await fomoWatchlistService.getStats();
   const topTraders = await signalSourceModeService.getTopTraders();
+  const blacklist = await signalSourceModeService.getBlacklist();
   const scraperLine = await getScraperHealthLine();
   const recentFeedBuys = await getRecentFeedBuys();
   const paused = await fomoSignalControlService.isPaused();
@@ -75,6 +79,7 @@ export async function renderStatus(ctx: Context, isEdit: boolean = true) {
     `👛 Wallets: ${stats.wallets}\n` +
     `👤 Handles: ${stats.handles}\n` +
     `👑 Top Traders: ${topTraders.length}/20\n` +
+    `🚫 Blacklist: ${blacklist.length}\n` +
     `🔥 Feed BUYs (24h): ${recentFeedBuys}\n` +
     `${scraperLine}\n\n`;
 
@@ -122,6 +127,7 @@ async function renderTokens(ctx: Context) {
 
 async function renderTopTraders(ctx: Context, page: number = 1) {
   const topTraders = await signalSourceModeService.getTopTraders();
+  const blacklist = await signalSourceModeService.getBlacklist();
   // G0: Top Traders must consume the AUTHORITY source (FomoIdentity verified + active),
   // never the on-chain evidence collection (IdentityCorrelation).
   const FomoIdentity = require('../../models/FomoIdentity').default;
@@ -154,10 +160,15 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
     for (let j = 0; j < 2; j++) {
       if (i + j < pageItems.length) {
         const handle = pageItems[i + j];
-        const isSelected = topTraders.includes(handle);
-        const mark = isSelected ? '⭐' : '⬜';
-        const action = isSelected ? `tt:rem:${handle}` : `tt:add:${handle}`;
-        row.push(Markup.button.callback(`${mark} @${handle}`, action));
+        if (blacklist.includes(handle)) {
+          // Blacklisted handles can't be Top Traders — clicking unblocks them.
+          row.push(Markup.button.callback(`🚫 @${handle}`, `bl:rem:${handle}`));
+        } else {
+          const isSelected = topTraders.includes(handle);
+          const mark = isSelected ? '⭐' : '⬜';
+          const action = isSelected ? `tt:rem:${handle}` : `tt:add:${handle}`;
+          row.push(Markup.button.callback(`${mark} @${handle}`, action));
+        }
       }
     }
     buttons.push(row);
@@ -169,7 +180,7 @@ async function renderTopTraders(ctx: Context, page: number = 1) {
   if (navRow.length > 0) buttons.push(navRow);
 
   buttons.push([Markup.button.callback('🔎 Search', 'tt:search'), Markup.button.callback('🗑 Clear Selection', 'tt:clear')]);
-  buttons.push([Markup.button.callback('🏠 Home', 'nav:home')]);
+  buttons.push([Markup.button.callback('🚫 Blacklist', 'nav:blacklist'), Markup.button.callback('🏠 Home', 'nav:home')]);
 
   try {
     if (ctx.callbackQuery) {
@@ -226,6 +237,133 @@ async function renderSearchResults(ctx: Context, query: string, isEdit: boolean 
   }
 }
 
+async function renderBlacklist(ctx: Context, page: number = 1) {
+  const blacklist = await signalSourceModeService.getBlacklist();
+  // Same AUTHORITY-source pool as Top Traders: only verified + active handles.
+  const FomoIdentity = require('../../models/FomoIdentity').default;
+  const verifiedIdentities = await FomoIdentity.find({
+    verified: true,
+    isActive: true,
+    verificationSource: { $in: AUTHORITY_VERIFICATION_SOURCES },
+  }).lean();
+  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedIdentities.map((c: any) => c.handle.toLowerCase()))).sort();
+
+  const ITEMS_PER_PAGE = 10;
+  const totalPages = Math.max(1, Math.ceil(uniqueHandles.length / ITEMS_PER_PAGE));
+  const actualPage = Math.max(1, Math.min(page, totalPages));
+
+  let text = `🚫 <b>BLACKLIST</b>\n\nBlocked: ${blacklist.length}\n\n`;
+
+  if (blacklist.length > 0) {
+    text += `🚫 ` + blacklist.map(t => `@${t}`).join('\n🚫 ') + `\n\n`;
+  } else {
+    text += `No traders blocked.\n\n`;
+  }
+
+  const startIdx = (actualPage - 1) * ITEMS_PER_PAGE;
+  const endIdx = startIdx + ITEMS_PER_PAGE;
+  const pageItems = uniqueHandles.slice(startIdx, endIdx);
+
+  text += `Page ${actualPage}/${totalPages}\n\n`;
+
+  const buttons: any[][] = [];
+  for (let i = 0; i < pageItems.length; i += 2) {
+    const row = [];
+    for (let j = 0; j < 2; j++) {
+      if (i + j < pageItems.length) {
+        const handle = pageItems[i + j];
+        const isBlocked = blacklist.includes(handle);
+        const mark = isBlocked ? '🚫' : '⬜';
+        const action = isBlocked ? `bl:rem:${handle}` : `bl:add:${handle}`;
+        row.push(Markup.button.callback(`${mark} @${handle}`, action));
+      }
+    }
+    buttons.push(row);
+  }
+
+  const navRow = [];
+  if (actualPage > 1) navRow.push(Markup.button.callback('◀️ Prev', `bl:page:${actualPage - 1}`));
+  if (actualPage < totalPages) navRow.push(Markup.button.callback('Next ▶️', `bl:page:${actualPage + 1}`));
+  if (navRow.length > 0) buttons.push(navRow);
+
+  buttons.push([Markup.button.callback('🔎 Search', 'bl:search'), Markup.button.callback('🗑 Clear Blocklist', 'bl:clear')]);
+  buttons.push([Markup.button.callback('👑 Top Traders', 'nav:top'), Markup.button.callback('🏠 Home', 'nav:home')]);
+
+  try {
+    if (ctx.callbackQuery) {
+      await ctx.editMessageText(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
+    } else {
+      await ctx.reply(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
+    }
+  } catch (err: any) {
+    require('../../shared/logger').logger.error(`[Blacklist] Error rendering menu: ${err.message}`);
+  }
+}
+
+async function renderBlacklistSearchResults(ctx: Context, query: string, isEdit: boolean = false) {
+  const blacklist = await signalSourceModeService.getBlacklist();
+  const FomoIdentity = require('../../models/FomoIdentity').default;
+  const verifiedIdentities = await FomoIdentity.find({
+    verified: true,
+    isActive: true,
+    verificationSource: { $in: AUTHORITY_VERIFICATION_SOURCES },
+  }).lean();
+  const uniqueHandles: string[] = Array.from(new Set<string>(verifiedIdentities.map((c: any) => c.handle.toLowerCase()))).sort();
+
+  const results = uniqueHandles.filter(h => h.includes(query)).slice(0, 10);
+
+  let text = `🔎 Results for: <code>${query}</code>\n\nBlocked: ${blacklist.length}\n\n`;
+  if (results.length === 0) text += `No matches found.\n`;
+
+  const buttons: any[][] = [];
+  for (let i = 0; i < results.length; i += 2) {
+    const row = [];
+    for (let j = 0; j < 2; j++) {
+      if (i + j < results.length) {
+        const handle = results[i + j];
+        const isBlocked = blacklist.includes(handle);
+        const mark = isBlocked ? '🚫' : '⬜';
+        const action = isBlocked ? `bl:rem:${handle}` : `bl:add:${handle}`;
+        row.push(Markup.button.callback(`${mark} @${handle}`, action));
+      }
+    }
+    buttons.push(row);
+  }
+
+  buttons.push([Markup.button.callback('🏠 Back', 'nav:blacklist')]);
+
+  try {
+    if (isEdit && ctx.callbackQuery) {
+      await ctx.editMessageText(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
+    } else {
+      await ctx.reply(text, { parse_mode: 'HTML', ...Markup.inlineKeyboard(buttons) });
+    }
+  } catch (err: any) {
+    require('../../shared/logger').logger.error(`[Blacklist] Error rendering search: ${err.message}`);
+  }
+}
+
+/**
+ * Re-render the correct view after a blacklist add/remove. A blacklist toggle
+ * can originate from three screens (Top Traders list, Blacklist list, or
+ * Blacklist search results), so we infer the source from the message text.
+ */
+async function reRenderAfterBlacklistToggle(ctx: Context) {
+  const cq = ctx.callbackQuery;
+  const msgText = cq?.message && 'text' in cq.message ? cq.message.text : '';
+  if (msgText.includes('TOP TRADERS')) {
+    const pageMatch = msgText.match(/Page (\d+)\//);
+    return renderTopTraders(ctx, pageMatch ? parseInt(pageMatch[1], 10) : 1);
+  }
+  if (msgText.includes('Results for:')) {
+    const match = msgText.match(/Results for:\s*([^\n]+)/);
+    if (match) return renderBlacklistSearchResults(ctx, match[1], true);
+    return renderBlacklist(ctx, 1);
+  }
+  const pageMatch = msgText.match(/Page (\d+)\//);
+  return renderBlacklist(ctx, pageMatch ? parseInt(pageMatch[1], 10) : 1);
+}
+
 async function renderSettings(ctx: Context) {
   const paused = await fomoSignalControlService.isPaused();
   const SystemConfig = require('../../models/SystemConfig').default;
@@ -257,6 +395,7 @@ async function renderSettings(ctx: Context) {
 }
 
 const searchStates = new Map<number, { active: boolean, expires: number }>();
+const blacklistSearchStates = new Map<number, { active: boolean, expires: number }>();
 
 export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   // Notifies the FOMO signals group when the scraper work-set config changes.
@@ -290,6 +429,11 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   bot.action('nav:top', async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
     await renderTopTraders(ctx, 1);
+  });
+
+  bot.action('nav:blacklist', async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    await renderBlacklist(ctx, 1);
   });
 
   bot.action('nav:status', async (ctx) => {
@@ -424,6 +568,64 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     }
   });
 
+  // ── Blacklist handlers ────────────────────────────────────────────────────
+  bot.action(/^bl:page:(\d+)$/, async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const page = parseInt(ctx.match[1], 10);
+    await renderBlacklist(ctx, page);
+  });
+
+  bot.action('bl:clear', async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const text = `🗑 <b>Clear the entire blacklist?</b>`;
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback('❌ Cancel', 'nav:blacklist'), Markup.button.callback('✅ Confirm', 'bl:confirm_clear')]
+    ]);
+    await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard }).catch(() => { });
+  });
+
+  bot.action('bl:confirm_clear', async (ctx) => {
+    const username = ctx.from?.username || String(ctx.from!.id);
+    await signalSourceModeService.setBlacklist([], username);
+    await ctx.answerCbQuery('🗑 Blacklist cleared', { show_alert: true }).catch(() => {});
+    await renderBlacklist(ctx, 1);
+  });
+
+  bot.action('bl:search', async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    const userId = ctx.from!.id;
+    blacklistSearchStates.set(userId, { active: true, expires: Date.now() + 60000 });
+
+    const text = `🔎 <b>SEARCH FOMO TRADER</b>\n\nEnter a handle to blacklist:`;
+    const keyboard = Markup.inlineKeyboard([[Markup.button.callback('🏠 Back', 'nav:blacklist')]]);
+
+    await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard }).catch(() => { });
+  });
+
+  bot.action(/^bl:add:(.+)$/, async (ctx) => {
+    const handle = ctx.match[1];
+    const blacklist = await signalSourceModeService.getBlacklist();
+    if (!blacklist.includes(handle)) {
+      const newList = [...blacklist, handle];
+      const username = ctx.from?.username || String(ctx.from!.id);
+      await signalSourceModeService.setBlacklist(newList, username);
+    }
+    await ctx.answerCbQuery().catch(() => {});
+    await reRenderAfterBlacklistToggle(ctx);
+  });
+
+  bot.action(/^bl:rem:(.+)$/, async (ctx) => {
+    const handle = ctx.match[1];
+    const blacklist = await signalSourceModeService.getBlacklist();
+    if (blacklist.includes(handle)) {
+      const newList = blacklist.filter(t => t !== handle);
+      const username = ctx.from?.username || String(ctx.from!.id);
+      await signalSourceModeService.setBlacklist(newList, username);
+    }
+    await ctx.answerCbQuery().catch(() => {});
+    await reRenderAfterBlacklistToggle(ctx);
+  });
+
   // Text message handler for search
   bot.on('text', async (ctx, next) => {
     const userId = ctx.from!.id;
@@ -439,5 +641,22 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
     await ctx.deleteMessage().catch(() => {});
     
     await renderSearchResults(ctx, query, false);
+  });
+
+  // Text message handler for blacklist search
+  bot.on('text', async (ctx, next) => {
+    const userId = ctx.from!.id;
+    const state = blacklistSearchStates.get(userId);
+    if (!state || !state.active || state.expires < Date.now()) return next();
+
+    blacklistSearchStates.delete(userId); // consume state
+
+    const textInput = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+    const query = textInput.toLowerCase().replace('@', '').trim();
+
+    // Delete user's message to keep the chat clean
+    await ctx.deleteMessage().catch(() => {});
+
+    await renderBlacklistSearchResults(ctx, query, false);
   });
 }
