@@ -10,6 +10,9 @@ module.exports = {
       node_args: '--max-old-space-size=128',
       max_memory_restart: '192M',
       watch: false,
+      exp_backoff_restart_delay: 100,
+      max_restarts: 10,
+      min_uptime: '30s',
       env_production: {
         NODE_ENV: 'production',
         TELEGRAM_TOKEN: process.env.TELEGRAM_TOKEN,
@@ -94,6 +97,9 @@ module.exports = {
       node_args: '--max-old-space-size=96',
       max_memory_restart: '160M',
       watch: false,
+      exp_backoff_restart_delay: 100,
+      max_restarts: 10,
+      min_uptime: '30s',
       env_production: {
         NODE_ENV: 'production',
         TELEGRAM_TOKEN: process.env.TELEGRAM_TOKEN,
@@ -130,6 +136,9 @@ module.exports = {
       node_args: '--max-old-space-size=128',
       max_memory_restart: '160M',
       watch: false,
+      exp_backoff_restart_delay: 100,
+      max_restarts: 10,
+      min_uptime: '30s',
       env_production: {
         NODE_ENV: 'production',
         MONGO_URI: process.env.MONGO_URI,
