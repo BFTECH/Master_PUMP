@@ -57,7 +57,7 @@ export class SignalClassesGuideCron {
       `├ ⏱ <b>Salida Óptima:</b> Escalonada (TP en 2x, 5x, 10x - 15x+)\n` +
       `└ ⚠️ <b>Riesgo:</b> Medio-Bajo (Máxima convicción institucional)\n\n` +
       `1️⃣ 🚀 <b>MOON_TOKEN</b> <i>(Gema Temprana Potencial 10x+)</i>\n` +
-      `├ 🌙 <i>Token en curva inicial (< $55K MC) con entrada de Trader Alfa Élite o Convergencia Rápida.</i>\n` +
+      `├ 🌙 <i>Token en curva inicial (&lt; $55K MC) con entrada de Trader Alfa Élite o Convergencia Rápida.</i>\n` +
       `├ ⏱ <b>Salida Óptima:</b> Escalonada (TP en 2x, 5x, 10x+)\n` +
       `└ ⚠️ <b>Riesgo:</b> Medio-Alto (Microcap / Volatilidad alta)\n\n` +
       `2️⃣ 🌟 <b>FOMO_SMART_MONEY</b> <i>(Máxima Convicción Multi-Wallet)</i>\n` +
@@ -73,7 +73,7 @@ export class SignalClassesGuideCron {
       `├ ⏱ <b>Salida Óptima:</b> 15 - 45 min\n` +
       `└ ⚠️ <b>Riesgo:</b> Medio\n\n` +
       `5️⃣ ⚡ <b>FOMO</b> <i>(Señal Base Estándar)</i>\n` +
-      `├ 🛒 <i>Entrada de un trader estándar en curva Pump.fun (< $65K MC).</i>\n` +
+      `├ 🛒 <i>Entrada de un trader estándar en curva Pump.fun (&lt; $65K MC).</i>\n` +
       `├ ⏱ <b>Salida Óptima:</b> 5 - 10 min (Salida rápida)\n` +
       `└ ⚠️ <b>Riesgo:</b> Alto\n\n` +
       `ℹ️ <i>Monitoreo en tiempo real 24/7. ¡Gestiona tu riesgo responsablemente!</i>`;

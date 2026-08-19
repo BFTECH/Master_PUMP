@@ -63,7 +63,7 @@ export class DailySignalTipCron {
       `🏆 <b>Jerarquía de confianza y gestión recomendada:</b>\n\n` +
       `0️⃣ 🚨💎 <b>SUPER_MOON</b> — Co-inversión de 2+ Traders Alfa o Alfa + Smart Money. <i>Alerta máxima, mayor convicción del sistema.</i>\n` +
       `└ ⏱ <b>Salida Óptima:</b> Escalonada (2x, 5x, 10x - 15x+) · ⚠️ <b>Riesgo:</b> Medio-Bajo\n\n` +
-      `1️⃣ 🚀 <b>MOON_TOKEN</b> — Gema temprana (< $55K MC) con Trader Alfa.\n` +
+      `1️⃣ 🚀 <b>MOON_TOKEN</b> — Gema temprana (&lt; $55K MC) con Trader Alfa.\n` +
       `└ ⏱ <b>Salida Óptima:</b> Escalonada (2x, 5x, 10x+) · ⚠️ <b>Riesgo:</b> Medio-Alto\n\n` +
       `2️⃣ 🌟 <b>FOMO_SMART_MONEY</b> — Convergencia multi-wallet con Smart Money.\n` +
       `└ ⏱ <b>Salida Óptima:</b> 30 min - 2h (Tendencial) · ⚠️ <b>Riesgo:</b> Bajo-Medio\n\n` +
@@ -71,7 +71,7 @@ export class DailySignalTipCron {
       `└ ⏱ <b>Salida Óptima:</b> 5 - 15 min (Scalping rápido) · ⚠️ <b>Riesgo:</b> Medio (Decay rápido)\n\n` +
       `4️⃣ 🧠 <b>SMART_MONEY</b> — Entrada solitaria de trader élite / Top Trader.\n` +
       `└ ⏱ <b>Salida Óptima:</b> 15 - 45 min · ⚠️ <b>Riesgo:</b> Medio\n\n` +
-      `5️⃣ ⚡ <b>FOMO</b> — Entrada de trader estándar en curva Pump.fun (< $65K MC).\n` +
+      `5️⃣ ⚡ <b>FOMO</b> — Entrada de trader estándar en curva Pump.fun (&lt; $65K MC).\n` +
       `└ ⏱ <b>Salida Óptima:</b> 5 - 10 min (Salida rápida) · ⚠️ <b>Riesgo:</b> Alto\n\n` +
       `🧠 <i>Regla de oro: no trates todas las señales igual. Ajusta tu Take-Profit y Stop-Loss según su clase.</i>`;
 
