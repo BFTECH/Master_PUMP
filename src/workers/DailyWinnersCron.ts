@@ -55,26 +55,71 @@ export class DailyWinnersCron {
       detectedAt: { $gte: oneDayAgo },
     }).lean();
 
-    // Aggregate by token: total SOL inflow + unique buyer handles.
-    const byToken = new Map<string, { mint: string; inflow: number; buyers: Set<string> }>();
-    const handleFlow = new Map<string, number>();
-    let totalInflow = 0;
+    // Aggregate by token: exact multi-currency inflow + unique buyer handles.
+    const byToken = new Map<string, {
+      mint: string;
+      solInflow: number;
+      usdcInflow: number;
+      usdtInflow: number;
+      buyers: Set<string>;
+    }>();
+    const handleFlow = new Map<string, { sol: number; usdc: number; usdt: number }>();
+    let totalSolInflow = 0;
+    let totalUsdcInflow = 0;
+    let totalUsdtInflow = 0;
 
     for (const b of buys as any[]) {
-      const sol = b.solSpent || 0;
-      totalInflow += sol;
+      const sym = b.quoteSymbol || 'SOL';
+      const rawAmt = b.quoteSpent !== undefined
+        ? b.quoteSpent
+        : (sym === 'USDC' || sym === 'USDT'
+            ? (b.solSpent > 50 ? b.solSpent : b.solSpent * 145)
+            : b.solSpent || 0);
+
+      let solSpent = 0;
+      let usdcSpent = 0;
+      let usdtSpent = 0;
+
+      if (sym === 'USDC') {
+        usdcSpent = rawAmt;
+        totalUsdcInflow += rawAmt;
+      } else if (sym === 'USDT') {
+        usdtSpent = rawAmt;
+        totalUsdtInflow += rawAmt;
+      } else {
+        solSpent = rawAmt;
+        totalSolInflow += rawAmt;
+      }
 
       let e = byToken.get(b.tokenMint);
       if (!e) {
-        e = { mint: b.tokenMint, inflow: 0, buyers: new Set() };
+        e = { mint: b.tokenMint, solInflow: 0, usdcInflow: 0, usdtInflow: 0, buyers: new Set() };
         byToken.set(b.tokenMint, e);
       }
-      e.inflow += sol;
+      e.solInflow += solSpent;
+      e.usdcInflow += usdcSpent;
+      e.usdtInflow += usdtSpent;
+
       if (b.handle) {
+        let hObj = handleFlow.get(b.handle);
+        if (!hObj) {
+          hObj = { sol: 0, usdc: 0, usdt: 0 };
+          handleFlow.set(b.handle, hObj);
+        }
+        hObj.sol += solSpent;
+        hObj.usdc += usdcSpent;
+        hObj.usdt += usdtSpent;
         e.buyers.add(b.handle);
-        handleFlow.set(b.handle, (handleFlow.get(b.handle) || 0) + sol);
       }
     }
+
+    const fmtFlow = (sol: number, usdc: number, usdt: number): string => {
+      const parts: string[] = [];
+      if (sol > 0) parts.push(`${sol >= 1000 ? (sol / 1000).toFixed(1) + 'K' : sol.toFixed(1)} SOL`);
+      if (usdc > 0) parts.push(`$${usdc >= 1000 ? (usdc / 1000).toFixed(1) + 'K' : usdc.toFixed(1)} USDC`);
+      if (usdt > 0) parts.push(`$${usdt >= 1000 ? (usdt / 1000).toFixed(1) + 'K' : usdt.toFixed(1)} USDT`);
+      return parts.length > 0 ? parts.join(' + ') : '0.00 SOL';
+    };
 
     // Join token-level ROI tracking (FomoSignalRoi) so the report reflects the
     // actual outcome of each signal, coherent with the bot's signals.
@@ -84,9 +129,14 @@ export class DailyWinnersCron {
 
     const tokens = Array.from(byToken.values()).map((t) => {
       const roi = roiMap.get(t.mint);
+      const totalEstUsd = t.solInflow * 145 + t.usdcInflow + t.usdtInflow;
       return {
         mint: t.mint,
-        inflow: t.inflow,
+        solInflow: t.solInflow,
+        usdcInflow: t.usdcInflow,
+        usdtInflow: t.usdtInflow,
+        totalEstUsd,
+        inflowStr: fmtFlow(t.solInflow, t.usdcInflow, t.usdtInflow),
         buyers: t.buyers.size,
         symbol: roi?.symbol || undefined,
         maxRoi: typeof roi?.maxRoi === 'number' ? roi.maxRoi : null,
@@ -94,13 +144,13 @@ export class DailyWinnersCron {
       };
     });
 
-    // Sort: tokens with ROI first (by max ROI desc), then the rest by inflow.
+    // Sort: tokens with ROI first (by max ROI desc), then the rest by estimated USD inflow.
     tokens.sort((a, b) => {
       const aHas = a.maxRoi !== null;
       const bHas = b.maxRoi !== null;
       if (aHas !== bHas) return aHas ? -1 : 1;
       if (aHas && bHas) return (b.maxRoi as number) - (a.maxRoi as number);
-      return b.inflow - a.inflow;
+      return b.totalEstUsd - a.totalEstUsd;
     });
 
     const winners = tokens.filter((t) => (t.maxRoi ?? 0) > 0);
@@ -140,26 +190,37 @@ export class DailyWinnersCron {
       if (unknown.length > 0) {
         msg += `\n❓ <b>Sin ROI (por inflow):</b>\n`;
         unknown.slice(0, 5).forEach((t, i) => {
-          msg += `${i + 1}. <code>${shortMint(t.mint)}</code> — ${t.inflow.toFixed(1)} SOL · ${t.buyers} 👥\n`;
+          msg += `${i + 1}. <code>${shortMint(t.mint)}</code> — ${t.inflowStr} · ${t.buyers} 👥\n`;
         });
       }
 
-      const topHandles = Array.from(handleFlow.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      const topHandles = Array.from(handleFlow.entries())
+        .map(([h, flow]) => ({
+          handle: h,
+          flow,
+          estUsd: flow.sol * 145 + flow.usdc + flow.usdt,
+          str: fmtFlow(flow.sol, flow.usdc, flow.usdt),
+        }))
+        .sort((a, b) => b.estUsd - a.estUsd)
+        .slice(0, 5);
+
       if (topHandles.length > 0) {
-        msg += `\n👑 <b>Top compradores (por SOL):</b>\n`;
-        for (const [h, sol] of topHandles) {
-          const clean = h.replace(/^@/, '');
-          msg += `• <a href="https://fomo.family/profile/${encodeURIComponent(clean)}">@${esc(clean)}</a> — ${sol.toFixed(1)} SOL\n`;
+        msg += `\n👑 <b>Top compradores (por volumen):</b>\n`;
+        for (const h of topHandles) {
+          const clean = h.handle.replace(/^@/, '');
+          msg += `• <a href="https://fomo.family/profile/${encodeURIComponent(clean)}">@${esc(clean)}</a> — ${h.str}\n`;
         }
       }
     }
+
+    const totalInflowFormatted = fmtFlow(totalSolInflow, totalUsdcInflow, totalUsdtInflow);
 
     msg += `\n📊 <b>STATS DEL DÍA:</b>\n`;
     msg += `• Señales enviadas: ${tokens.length}\n`;
     msg += `• Compras detectadas: ${buys.length}\n`;
     msg += `• Ganadores: ${winners.length} (${withRoi.length > 0 ? Math.round((winners.length / withRoi.length) * 100) : 0}% win rate)\n`;
     msg += `• Compradores únicos: ${handleFlow.size}\n`;
-    msg += `• Inflow total: ${totalInflow.toFixed(1)} SOL\n`;
+    msg += `• Inflow total: ${totalInflowFormatted}\n`;
     msg += `\n🤖 <i>Master PUMP Bot</i>`;
 
     logger.info(`[DAILY_WINNERS] Sending report to channel ${channelId} (${tokens.length} tokens)`);
