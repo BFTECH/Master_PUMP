@@ -370,16 +370,27 @@ export class ConvergenceDetectorService {
     // authority trader has already generated the max MOON signals in the window.
     const effectiveClass = this.applyMoonCap(evidence, item);
 
-    // CEILING GATES:
+    // CEILING GATES & ANTI-ZOMBIE FILTERS:
     // 1. FOMO base signals (lowest tier, single standard buyer) on tokens > $45K
     //    are filtered out (late FOMO / exit liquidity with negative expected value).
     // 2. SMART_MONEY signals (solo authority buyer) on tokens > $200K are filtered out
     //    (post-migration saturated tokens where upside is capped and max loss risk is high).
-    // Higher multi-buyer tiers (SUPER_MOON, MOON_TOKEN, FOMO_SMART_MONEY, CONVERGENCE)
-    // pass according to their own multi-wallet heuristics.
+    // 3. ANTI-ZOMBIE GATE (Solo buyer on > 48h old token):
+    //    Single-buyer entries on stale/abandoned tokens (> 48h old) suffer from dormant
+    //    bagholders dumping into thin liquidity. Multi-buyer convergences are exempt.
+    // 4. LIQUIDITY DEPTH GATE (Solo SMART_MONEY on post-curve Raydium tokens > $65K):
+    //    Requires at least $15,000 USD liquidity or >= 15% Liquidity/MC ratio to prevent
+    //    slippage traps on fragile orderbooks (e.g. $CHOLITO).
     const FOMO_CLASS_MAX_MC = 45000;
     const SMART_MONEY_MAX_MC = 200000;
+    const MAX_SOLO_TOKEN_AGE_MS = 48 * 60 * 60 * 1000; // 48 hours
+    const MIN_POST_CURVE_LIQUIDITY_USD = 15000;
+    const MIN_POST_CURVE_LIQ_RATIO = 0.15; // 15% of MC
+
     const mcAtTrigger = item.marketCapAtTrigger || item.tokenIntelligence?.marketCap || 0;
+    const ageMs = item.tokenIntelligence?.ageMs;
+    const liqUsd = item.tokenIntelligence?.liquidityUsd;
+    const isSoloBuyer = buyers.length === 1;
 
     if (effectiveClass === 'FOMO' && mcAtTrigger > FOMO_CLASS_MAX_MC) {
       logger.info(
@@ -393,6 +404,26 @@ export class ConvergenceDetectorService {
         `[SMART_MONEY_CEILING_GATE] Dropped class SMART_MONEY alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} > $${SMART_MONEY_MAX_MC.toLocaleString()} ceiling)`
       );
       return;
+    }
+
+    // Anti-Zombie Age Gate: Drop solo entries on tokens older than 48 hours
+    if (isSoloBuyer && (effectiveClass === 'SMART_MONEY' || effectiveClass === 'FOMO') && typeof ageMs === 'number' && ageMs > MAX_SOLO_TOKEN_AGE_MS) {
+      const ageHours = (ageMs / (3600 * 1000)).toFixed(1);
+      logger.info(
+        `[ANTI_ZOMBIE_GATE] Dropped solo ${effectiveClass} alert for ${item.mint} (Token age ${ageHours}h > 48h ceiling — stale token trap)`
+      );
+      return;
+    }
+
+    // Liquidity Depth Gate: Drop solo SMART_MONEY on post-curve tokens with thin liquidity
+    if (isSoloBuyer && effectiveClass === 'SMART_MONEY' && mcAtTrigger > 65000 && typeof liqUsd === 'number' && liqUsd > 0) {
+      const liqRatio = liqUsd / mcAtTrigger;
+      if (liqUsd < MIN_POST_CURVE_LIQUIDITY_USD || liqRatio < MIN_POST_CURVE_LIQ_RATIO) {
+        logger.info(
+          `[LIQUIDITY_DEPTH_GATE] Dropped solo SMART_MONEY alert for ${item.mint} (Liquidity $${Math.round(liqUsd).toLocaleString()} is ${(liqRatio * 100).toFixed(1)}% of MC < ${(MIN_POST_CURVE_LIQ_RATIO * 100).toFixed(0)}% min depth)`
+        );
+        return;
+      }
     }
 
     logger.info(

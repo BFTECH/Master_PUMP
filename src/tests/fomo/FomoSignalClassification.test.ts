@@ -266,6 +266,36 @@ async function runTests() {
 
     console.log('✅ Test 11 - Ceiling gates (FOMO <= $45K, SMART_MONEY <= $200K)');
 
+    // ── Test 12: Anti-Zombie Gate (> 48h) & Liquidity Depth Gate (< 15%) ───
+    const TOKEN_ZOMBIE = '7pQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofZB';
+    const TOKEN_LOW_LIQ = '9pQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofLQ';
+
+    // Solo SMART_MONEY on 72h old token -> dropped by Anti-Zombie gate
+    (lastIntelligence as any) = null;
+    ConvergenceDetector.tokenInfoFetcher = async () => ({
+      marketCap: 100000,
+      liquidityUsd: 30000,
+      ageMs: 72 * 3600 * 1000, // 72 hours old
+      source: 'dexscreener',
+    });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_ZOMBIE}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', sig: 'zb1', mint: TOKEN_ZOMBIE, marketCap: 100000 }));
+    assert.strictEqual(lastIntelligence, null, 'solo buy on > 48h zombie token dropped by Anti-Zombie gate');
+
+    // Solo SMART_MONEY on $100K token with only $8K liquidity (< 15%) -> dropped by Liquidity Depth gate
+    (lastIntelligence as any) = null;
+    ConvergenceDetector.tokenInfoFetcher = async () => ({
+      marketCap: 100000,
+      liquidityUsd: 8000, // only 8% liquidity
+      ageMs: 5 * 3600 * 1000, // 5 hours old
+      source: 'dexscreener',
+    });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_LOW_LIQ}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', sig: 'lq1', mint: TOKEN_LOW_LIQ, marketCap: 100000 }));
+    assert.strictEqual(lastIntelligence, null, 'solo SMART_MONEY on fragile liquidity token dropped by Liquidity Depth gate');
+
+    console.log('✅ Test 12 - Anti-Zombie (> 48h) and Liquidity Depth (< 15%) gates passed');
+
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {
     restoreStubs();
