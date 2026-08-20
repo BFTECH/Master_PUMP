@@ -370,17 +370,27 @@ export class ConvergenceDetectorService {
     // authority trader has already generated the max MOON signals in the window.
     const effectiveClass = this.applyMoonCap(evidence, item);
 
-    // FOMO CLASS CEILING GATE:
-    // Standard single-buyer FOMO signals (lowest tier) on already-pumped tokens
-    // (MC > $65,000) are almost exclusively late FOMO / exit liquidity in Raydium.
-    // Filter them out to ensure FOMO signals only alert on pure Pump.fun bonding curves
-    // (<= $65K), while allowing all higher-tier classes (SUPER_MOON, MOON_TOKEN,
-    // FOMO_SMART_MONEY, CONVERGENCE, SMART_MONEY) to pass.
-    const FOMO_CLASS_MAX_MC = 65000;
+    // CEILING GATES:
+    // 1. FOMO base signals (lowest tier, single standard buyer) on tokens > $45K
+    //    are filtered out (late FOMO / exit liquidity with negative expected value).
+    // 2. SMART_MONEY signals (solo authority buyer) on tokens > $200K are filtered out
+    //    (post-migration saturated tokens where upside is capped and max loss risk is high).
+    // Higher multi-buyer tiers (SUPER_MOON, MOON_TOKEN, FOMO_SMART_MONEY, CONVERGENCE)
+    // pass according to their own multi-wallet heuristics.
+    const FOMO_CLASS_MAX_MC = 45000;
+    const SMART_MONEY_MAX_MC = 200000;
     const mcAtTrigger = item.marketCapAtTrigger || item.tokenIntelligence?.marketCap || 0;
+
     if (effectiveClass === 'FOMO' && mcAtTrigger > FOMO_CLASS_MAX_MC) {
       logger.info(
         `[FOMO_CEILING_GATE] Dropped class FOMO alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} > $${FOMO_CLASS_MAX_MC.toLocaleString()} ceiling)`
+      );
+      return;
+    }
+
+    if (effectiveClass === 'SMART_MONEY' && mcAtTrigger > SMART_MONEY_MAX_MC) {
+      logger.info(
+        `[SMART_MONEY_CEILING_GATE] Dropped class SMART_MONEY alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} > $${SMART_MONEY_MAX_MC.toLocaleString()} ceiling)`
       );
       return;
     }
@@ -427,16 +437,18 @@ export class ConvergenceDetectorService {
    *
    * A wallet is "smart money" only when SmartWallet says ELITE/TRUSTED (or the
    * SMART_MONEY tier is present). Absence of data = not smart money, never a
-   * fabricated value. This NEVER blocks a valid FOMO buy — it only classifies.
+   * fabricated value. Reputations with 'WATCH' are excluded from smart money status.
+   * This NEVER blocks a valid FOMO buy — it only classifies.
    */
   private classifySignal(item: ConvergenceBufferItem, topTraders: string[]): SignalEvidence {
     const buyers = Array.from(item.uniqueBuyers.values());
     const uniqueWallets = buyers.length;
 
     const smartMoneyWallets = buyers.filter((b) =>
-      b.smartWalletReputation === 'ELITE' ||
-      b.smartWalletReputation === 'TRUSTED' ||
-      (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY'))
+      b.smartWalletReputation !== 'WATCH' &&
+      (b.smartWalletReputation === 'ELITE' ||
+       b.smartWalletReputation === 'TRUSTED' ||
+       (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY')))
     ).length;
 
     const fomoVerifiedWallets = buyers.filter((b) =>
@@ -454,12 +466,14 @@ export class ConvergenceDetectorService {
     // fluctuations and pre-graduation volume before Pump.fun curve completion (~$69K).
     const isEarlyBondingCurve = mc > 0 && mc <= 55000;
 
-    // Authority buyers evaluation (Top Trader or Smart Money)
+    // Authority buyers evaluation (Top Trader or Smart Money, excluding WATCH)
     const authorityBuyers = buyers.filter((b) =>
       topTraders.some((tt) => tt.toLowerCase() === b.handle.toLowerCase()) ||
-      b.smartWalletReputation === 'ELITE' ||
-      b.smartWalletReputation === 'TRUSTED' ||
-      (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY'))
+      (b.smartWalletReputation !== 'WATCH' && (
+        b.smartWalletReputation === 'ELITE' ||
+        b.smartWalletReputation === 'TRUSTED' ||
+        (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY'))
+      ))
     );
     const hasAuthorityBuyer = authorityBuyers.length > 0;
     const maxAuthoritySpend = authorityBuyers.reduce((max, b) => Math.max(max, b.solSpent || 0), 0);
@@ -472,6 +486,7 @@ export class ConvergenceDetectorService {
     // Separate counts of Top Traders and Non-TopTrader Smart Money buyers
     const nonTopTraderSmartMoney = buyers.filter((b) =>
       !topTraders.some((tt) => tt.toLowerCase() === b.handle.toLowerCase()) &&
+      b.smartWalletReputation !== 'WATCH' &&
       (b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED' ||
        (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY')))
     ).length;
@@ -536,8 +551,9 @@ export class ConvergenceDetectorService {
       )?.handle;
     } else if (smartMoneyWallets >= 1) {
       authorityTrader = buyers.find((b) =>
-        b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED' ||
-        (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY'))
+        b.smartWalletReputation !== 'WATCH' &&
+        (b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED' ||
+         (Array.isArray(b.tiers) && b.tiers.includes('SMART_MONEY')))
       )?.handle;
     }
 

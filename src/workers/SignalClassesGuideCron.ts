@@ -73,7 +73,7 @@ export class SignalClassesGuideCron {
       `├ ⏱ <b>Salida Óptima:</b> 15 - 45 min\n` +
       `└ ⚠️ <b>Riesgo:</b> Medio\n\n` +
       `5️⃣ ⚡ <b>FOMO</b> <i>(Señal Base Estándar)</i>\n` +
-      `├ 🛒 <i>Entrada de un trader estándar en curva Pump.fun (&lt; $65K MC).</i>\n` +
+      `├ 🛒 <i>Entrada de un trader estándar en curva Pump.fun (&lt; $45K MC).</i>\n` +
       `├ ⏱ <b>Salida Óptima:</b> 5 - 10 min (Salida rápida)\n` +
       `└ ⚠️ <b>Riesgo:</b> Alto\n\n` +
       `ℹ️ <i>Monitoreo en tiempo real 24/7. ¡Gestiona tu riesgo responsablemente!</i>`;

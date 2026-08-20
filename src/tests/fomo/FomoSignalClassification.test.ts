@@ -56,7 +56,7 @@ function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: st
     timestamp: new Date(),
     tokenMint: opts.mint || TOKEN_X,
     tokenSymbol: 'TOKEN',
-    marketCap: opts.marketCap ?? 50000,
+    marketCap: opts.marketCap ?? 25000,
     baseAmount: opts.baseAmount ?? 1,
     tokenAmount: 100,
     tiers: ['VERIFIED'] as FomoTier[],
@@ -105,12 +105,12 @@ async function runTests() {
       ConvergenceDetector.firstBuyFilter = new FomoFirstBuyFilter(new InMemoryFirstBuyStore());
     };
     ConvergenceDetector.tokenInfoFetcher = async () => ({
-      marketCap: 50000,
+      marketCap: 25000,
       symbol: 'TOKEN',
       liquidityUsd: 12345,
       volume24h: 67890,
       holders: 123,
-      source: 'dexscreener',
+      source: 'pump.fun',
     });
 
     // ── Test 1: single FOMO buyer, no smart money → class FOMO ─────────────
@@ -121,11 +121,11 @@ async function runTests() {
     assert.strictEqual(lastIntelligence.smartMoneyWallets, 0, 'no smart money wallets');
     console.log('✅ Test 1 - single FOMO buyer → class FOMO');
 
-    // ── Test 2: single SMART MONEY buyer (ELITE) → class SMART_MONEY ───────
     reset(); freshFilter();
     CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
-    await ConvergenceDetector.registerFomoBuy(mkEvent('bob', { smart: 'ELITE' }));
-    assert.strictEqual(lastIntelligence.signalClass, 'SMART_MONEY', 'single ELITE buyer → SMART_MONEY');
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 100000, source: 'dexscreener' });
+    await ConvergenceDetector.registerFomoBuy(mkEvent('bob', { smart: 'ELITE', marketCap: 100000 }));
+    assert.strictEqual(lastIntelligence.signalClass, 'SMART_MONEY', 'single ELITE buyer on >$55K token → SMART_MONEY');
     assert.strictEqual(lastIntelligence.smartMoneyWallets, 1, '1 smart money wallet');
     console.log('✅ Test 2 - single ELITE buyer → class SMART_MONEY');
 
@@ -140,13 +140,14 @@ async function runTests() {
     assert.strictEqual(lastIntelligence.fomoVerifiedWallets, 3, '3 verified wallets');
     console.log('✅ Test 3 - 3 buyers no SM → class CONVERGENCE');
 
-    // ── Test 4: 3 buyers, 2 smart → class FOMO_SMART_MONEY ─────────────────
+    // ── Test 4: 3 buyers, 2 smart on >$55K token → class FOMO_SMART_MONEY ──
     reset(); freshFilter();
     CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
-    await ConvergenceDetector.registerFomoBuy(mkEvent('alice', { smart: 'ELITE', sig: 'a1' }));
-    await ConvergenceDetector.registerFomoBuy(mkEvent('bob', { smart: 'TRUSTED', sig: 'b1' }));
-    await ConvergenceDetector.registerFomoBuy(mkEvent('charlie', { sig: 'c1' }));
-    assert.strictEqual(lastIntelligence.signalClass, 'FOMO_SMART_MONEY', '3 buyers + 2 SM → FOMO_SMART_MONEY');
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 100000, source: 'dexscreener' });
+    await ConvergenceDetector.registerFomoBuy(mkEvent('alice', { smart: 'ELITE', sig: 'a1', marketCap: 100000 }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('bob', { smart: 'TRUSTED', sig: 'b1', marketCap: 100000 }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('charlie', { sig: 'c1', marketCap: 100000 }));
+    assert.strictEqual(lastIntelligence.signalClass, 'FOMO_SMART_MONEY', '3 buyers + 2 SM on >$55K token → FOMO_SMART_MONEY');
     assert.strictEqual(lastIntelligence.smartMoneyWallets, 2, '2 smart money wallets');
     console.log('✅ Test 4 - 3 buyers, 2 SM → class FOMO_SMART_MONEY');
 
@@ -232,29 +233,38 @@ async function runTests() {
     assert.strictEqual((lastIntelligence as any)?.signalClass, 'SUPER_MOON', '2nd Top Trader arrives → promoted to SUPER_MOON');
     console.log('✅ Test 10 - 2 Top Traders co-invest → class SUPER_MOON');
 
-    // ── Test 11: FOMO class ceiling gate (> $65K MC dropped, <= $65K alerts) ──
+    // ── Test 11: FOMO ceiling ($45K) and SMART_MONEY ceiling ($200K) gates ──
     reset(); freshFilter();
-    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 75000, source: 'dexscreener' });
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 50000, source: 'pump.fun' });
     stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
     stubObj(signalSourceModeService, 'getBlacklist', async () => [] as string[]);
     CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
     (lastIntelligence as any) = null;
-    // Solo standard buyer on $75K token -> dropped by FOMO ceiling gate
-    await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj1', marketCap: 75000 }));
-    assert.strictEqual(lastIntelligence, null, 'solo standard FOMO buy on > $65K token dropped');
+    // Solo standard buyer on $50K token -> dropped by FOMO ceiling gate (> $45K)
+    await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj1', marketCap: 50000 }));
+    assert.strictEqual(lastIntelligence, null, 'solo standard FOMO buy on > $45K token dropped');
 
     // Solo standard buyer on $40K token -> alerted as FOMO
     ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 40000, source: 'pump.fun' });
     CacheManager.analysisLockCache.set(`safety_${TOKEN_Y}`, true);
     await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj2', mint: TOKEN_Y, marketCap: 40000 }));
-    assert.strictEqual((lastIntelligence as any)?.signalClass, 'FOMO', 'solo standard FOMO buy on <= $65K token alerted');
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'FOMO', 'solo standard FOMO buy on <= $45K token alerted');
 
-    // Solo Smart Money on $200K token -> alerted as SMART_MONEY (unaffected by FOMO ceiling)
-    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 200000, source: 'dexscreener' });
+    // Solo Smart Money on $150K token -> alerted as SMART_MONEY (within <= $200K ceiling)
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 150000, source: 'dexscreener' });
     CacheManager.analysisLockCache.set(`safety_${TOKEN_Z}`, true);
-    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', sig: 'sm1', mint: TOKEN_Z, marketCap: 200000 }));
-    assert.strictEqual((lastIntelligence as any)?.signalClass, 'SMART_MONEY', 'smart money on > $65K token passes');
-    console.log('✅ Test 11 - FOMO ceiling gate (> $65K MC dropped, <= $65K alerts, SM unaffected)');
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', sig: 'sm1', mint: TOKEN_Z, marketCap: 150000 }));
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'SMART_MONEY', 'smart money on <= $200K token passes');
+
+    // Solo Smart Money on $250K token -> dropped by SMART_MONEY ceiling gate (> $200K)
+    const TOKEN_W = '4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM4';
+    (lastIntelligence as any) = null;
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 250000, source: 'dexscreener' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_W}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('frank', { smart: 'ELITE', sig: 'sm2', mint: TOKEN_W, marketCap: 250000 }));
+    assert.strictEqual(lastIntelligence, null, 'smart money on > $200K token dropped by ceiling gate');
+
+    console.log('✅ Test 11 - Ceiling gates (FOMO <= $45K, SMART_MONEY <= $200K)');
 
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {
