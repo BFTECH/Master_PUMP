@@ -26,6 +26,7 @@ import { signalClassesGuideCron } from '../workers/SignalClassesGuideCron';
 import { dailySignalTipCron } from '../workers/DailySignalTipCron';
 import { dailyClassReportCron } from '../workers/DailyClassReportCron';
 import { dailyTopTraderCron } from '../workers/DailyTopTraderCron';
+import { topTradersAutoCalibrationCron } from '../workers/TopTradersAutoCalibrationCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -53,6 +54,9 @@ async function startCrons() {
 
   // Start Smart Wallet Performance Tracker cron (every 30 min)
   smartWalletPerformanceTrackerCron.start();
+
+  // Start Top Traders Hourly Auto-Calibration Cron (runs every hour, strict >= 4 wins, 100% WR)
+  topTradersAutoCalibrationCron.start();
 
   // Start Daily Signal Guide cron (once per day at 12:00 UTC)
   dailyGuideCron.start();
