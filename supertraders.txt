@@ -1,16 +1,16 @@
-Audita la base de datos de Master PUMP (colecciones `smartwallets` y `fomoidentities`) para identificar a los mejores "Super Traders" con alto rendimiento estadístico comprobado y actualiza la lista de Top Traders en MongoDB (`signalsourcemodeconfigs`).
+Audita la base de datos de Master PUMP (colecciones `smartwallets` y `fomoidentities`) para identificar a los mejores "Super Traders" con 100.0% de Win Rate puro (0 pérdidas) y actualiza la lista de Top Traders en MongoDB (`signalsourcemodeconfigs`).
 
 ### Criterios de Selección Rigurosos:
-1. **Muestra Estadística Mínima:** El trader DEBE tener al menos 5 o más trades observados (`tradesObserved >= 5` o `wins + losses >= 5`) para descartar el sesgo de suerte de cuentas nuevas con 1 o 2 trades.
-2. **Alta Efectividad:** Win Rate $\ge 65\%$ (o 0 pérdidas con $\ge 5$ trades).
-3. **Rentabilidad:** ROI promedio (`avgROI`) y mediano estrictamente positivos.
-4. **Reputación:** Priorizar traders clasificados como `ELITE` o `TRUSTED`.
+1. **Récord Impecable:** Win Rate estrictamente del 100.0% (`losses === 0` y `winRate === 1.0`).
+2. **Muestra Estadística Mínima:** El trader DEBE tener al menos 4 o más operaciones ganadoras (`wins >= 4`) registradas para descartar compras aisladas por azar.
+3. **Rentabilidad:** ROI promedio (`avgROI`) positivo.
+4. **Identidad Válida:** Cuenta activa y verificada en el scraper de FOMO (`fomoidentities`).
 
 ### Acciones que debes ejecutar:
-1. Analiza todas las cuentas activas en MongoDB y genera una tabla con los Top 10-20 mejores traders ordenados por consistencia (Win Rate descendente, volumen de aciertos y ROI promedio).
+1. Analiza todas las cuentas activas en MongoDB y genera una tabla con los Top 15 mejores traders ordenados por número de victorias consecutivas sin derrotas.
 2. Actualiza el documento singleton en MongoDB:
    - Colección: `signalsourcemodeconfigs`
    - Query: `{ key: 'signal_source_mode' }`
-   - Campo: `topTraders` (reemplazar con el array de los handles seleccionados, máximo 20).
+   - Campo: `topTraders` (reemplazar con el array de los 15 handles seleccionados con 100% WR).
    - Metadatos: `updatedBy: 'antigravity_admin'`, `updatedAt: new Date()`.
-3. Muestra en el chat el reporte final con el desglose de cada trader seleccionado (Handle, Win Rate, Wins/Losses, ROI promedio y Reputación).
+3. Muestra en el chat el reporte final con el desglose de cada trader seleccionado (Handle, Win Rate, Victorias, Derrotas y Reputación).
