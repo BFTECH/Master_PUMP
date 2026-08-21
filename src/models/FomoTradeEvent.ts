@@ -119,4 +119,7 @@ FomoTradeEventSchema.index({ processed: 1 });
 // scan + in-memory sort on the 50k+ event collection (audit point 7).
 FomoTradeEventSchema.index({ feedSignaledAt: 1, createdAt: -1 });
 
+// TTL Index: Auto-expire raw swap events after 14 days to keep collection bounded
+FomoTradeEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 14 });
+
 export default mongoose.model<IFomoTradeEvent>('FomoTradeEvent', FomoTradeEventSchema);
