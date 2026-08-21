@@ -182,40 +182,13 @@ export class DailyClassReportCron {
     const signaledTokens = Array.from(tokens.values()).filter(t => t.signaled);
 
     const classesOrder = [
-      { key: 'SUPER_MOON', label: '1. SUPER_MOON', icon: '🚨💎' },
-      { key: 'MOON_TOKEN', label: '2. MOON_TOKEN', icon: '🚀🌙' },
-      { key: 'FOMO_SMART_MONEY', label: '3. FOMO_SMART_MONEY', icon: '🌟' },
-      { key: 'CONVERGENCE', label: '4. CONVERGENCE', icon: '👥' },
-      { key: 'SMART_MONEY', label: '5. SMART_MONEY (Individual)', icon: '🧠' },
-      { key: 'FOMO', label: '6. FOMO (Individual)', icon: '⚡' },
+      { key: 'SUPER_MOON', label: 'SUPER_MOON', icon: '🚨💎' },
+      { key: 'MOON_TOKEN', label: 'MOON_TOKEN', icon: '🚀🌙' },
+      { key: 'FOMO_SMART_MONEY', label: 'FOMO_SMART_MONEY', icon: '🌟' },
+      { key: 'CONVERGENCE', label: 'CONVERGENCE', icon: '👥' },
+      { key: 'SMART_MONEY', label: 'SMART_MONEY (Individual)', icon: '🧠' },
+      { key: 'FOMO', label: 'FOMO (Individual)', icon: '⚡' },
     ];
-
-    const statsByClass: any = {};
-    for (const c of classesOrder) {
-      const list = signaledTokens.filter(t => t.signalClass === c.key);
-      const withRoi = list.filter(t => t.maxRoi !== null);
-      const winners = withRoi.filter(t => t.maxRoi > 0);
-      const superWinners = withRoi.filter(t => t.maxRoi >= 50);
-      const wr = withRoi.length > 0 ? (winners.length / withRoi.length) * 100 : null;
-      const avgRoi = withRoi.length > 0 ? withRoi.reduce((s, t) => s + t.maxRoi, 0) / withRoi.length : null;
-
-      // Ordenar grandes ganadores por ROI descendente
-      superWinners.sort((a, b) => (b.maxRoi ?? 0) - (a.maxRoi ?? 0));
-      const winnersStr = superWinners.length > 0
-        ? superWinners.slice(0, 3).map(w => `$${w.symbol} (+${Math.round(w.maxRoi)}%)`).join(', ')
-        : '—';
-
-      statsByClass[c.key] = {
-        label: c.label,
-        icon: c.icon,
-        count: list.length,
-        wr,
-        avgRoi,
-        winnersStr,
-        superWinnersCount: superWinners.length,
-        superWinners,
-      };
-    }
 
     // Totales Generales
     const totalSignals = signaledTokens.length;
@@ -234,22 +207,48 @@ export class DailyClassReportCron {
       year: 'numeric'
     }).format(now);
 
-    // 5. Construcción del Mensaje HTML
-    let msg = `📊 <b>Tabla Consolidada de Señales de Hoy</b> (${dateStr})\n\n`;
+    // 5. Construcción del Mensaje HTML con Formato Visual Estructurado
+    let msg = `📊 <b>TABLA CONSOLIDADA DE SEÑALES DE HOY</b>\n`;
+    msg += `🗓️ <i>${dateStr} • 7:00 PM VET</i>\n`;
+    msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-    for (const c of classesOrder) {
-      const st = statsByClass[c.key];
-      const countStr = `${st.count}`;
-      const wrStr = st.wr !== null ? `${st.wr.toFixed(1)}%` : '—';
-      const avgRoiStr = st.avgRoi !== null ? `${st.avgRoi >= 0 ? '+' : ''}${st.avgRoi.toFixed(1)}%` : '—';
+    for (let i = 0; i < classesOrder.length; i++) {
+      const c = classesOrder[i];
+      const list = signaledTokens.filter(t => t.signalClass === c.key);
+      const withRoi = list.filter(t => t.maxRoi !== null);
+      const winners = withRoi.filter(t => t.maxRoi > 0);
+      const superWinners = withRoi.filter(t => t.maxRoi >= 50);
+      const wr = withRoi.length > 0 ? (winners.length / withRoi.length) * 100 : null;
+      const avgRoi = withRoi.length > 0 ? withRoi.reduce((s, t) => s + t.maxRoi, 0) / withRoi.length : null;
 
-      msg += `${st.icon} <b>${st.label}:</b> ${countStr} · ${wrStr} · ${avgRoiStr} · <i>${st.winnersStr}</i>\n`;
+      superWinners.sort((a, b) => (b.maxRoi ?? 0) - (a.maxRoi ?? 0));
+      const winnersStr = superWinners.length > 0
+        ? superWinners.slice(0, 3).map(w => `$${w.symbol} (+${Math.round(w.maxRoi)}%)`).join(', ')
+        : null;
+
+      const numIcon = `${i + 1}️⃣`;
+      msg += `${numIcon} ${c.icon} <b>${c.label}</b>\n`;
+
+      if (list.length === 0) {
+        msg += `└ <i>0 señales emitidas hoy</i>\n\n`;
+      } else {
+        const wrStr = wr !== null ? `<b>${wr.toFixed(1)}%</b> WR` : '—';
+        const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(1)}%</b> ROI` : '—';
+
+        if (winnersStr) {
+          msg += `├ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr}\n`;
+          msg += `└ 🏆 <i>${winnersStr}</i>\n\n`;
+        } else {
+          msg += `└ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr} · <i>(Sin 2x+)</i>\n\n`;
+        }
+      }
     }
 
-    msg += `\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
-    msg += `🔥 <b>TOTAL GENERAL:</b> ${totalSignals} señales · <b>${globalWr.toFixed(1)}% Win Rate</b> · <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}% ROI Prom.</b>\n`;
-    msg += `🏆 <b>${allSuperWinners.length} Super Ganadores</b> (≥50%${highestRoi >= 50 ? ` a +${Math.round(highestRoi)}%` : ''})\n\n`;
-    msg += `🤖 <i>Master PUMP Bot • Reporte Diario 7:00 PM VET</i>`;
+    msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+    msg += `🔥 <b>TOTAL GENERAL:</b> <b>${totalSignals} señales</b>\n`;
+    msg += `📈 <b>Win Rate:</b> <b>${globalWr.toFixed(1)}%</b>   │   💰 <b>ROI Prom:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>\n`;
+    msg += `🏆 <b>Super Ganadores (≥50%):</b> <b>${allSuperWinners.length} tokens</b> (hasta +${Math.round(highestRoi)}%)\n\n`;
+    msg += `🤖 <i>Master PUMP Bot • Reporte Diario 7:00 PM</i>`;
 
     logger.info(`[DAILY_CLASS_REPORT] Sending report to channel ${channelId} (${totalSignals} signals)`);
 
