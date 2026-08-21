@@ -24,6 +24,7 @@ import { resolverApiHealthCron } from '../workers/ResolverApiHealthCron';
 import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
 import { signalClassesGuideCron } from '../workers/SignalClassesGuideCron';
 import { dailySignalTipCron } from '../workers/DailySignalTipCron';
+import { dailyClassReportCron } from '../workers/DailyClassReportCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -60,6 +61,9 @@ async function startCrons() {
 
   // Start Daily Signal Tip cron (daily at 10:30 AM VET / America/Caracas)
   dailySignalTipCron.start();
+
+  // Start Daily Consolidated Class Report cron (daily at 7:00 PM VET / America/Caracas)
+  dailyClassReportCron.start();
 
   // Start FOMO scraper health cron (alerts if the headless scraper goes down or loses session)
   scraperHealthCron.start();

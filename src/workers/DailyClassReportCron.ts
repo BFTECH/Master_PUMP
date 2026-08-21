@@ -1,0 +1,265 @@
+import cron from 'node-cron';
+import { Telegram } from 'telegraf';
+import FomoBuyRecord from '../models/FomoBuyRecord';
+import FomoSignalRoi from '../models/FomoSignalRoi';
+import SignalSourceModeConfig from '../models/SignalSourceModeConfig';
+import SmartWallet from '../models/SmartWallet';
+import { getSystemConfig } from '../models/SystemConfig';
+import { config } from '../shared/config';
+import { logger } from '../shared/logger';
+
+export class DailyClassReportCron {
+  private isRunning = false;
+  private telegramClient: Telegram | null = null;
+
+  constructor() {
+    if (config.telegramToken) {
+      this.telegramClient = new Telegram(config.telegramToken);
+    } else {
+      logger.warn('[DAILY_CLASS_REPORT] TELEGRAM_TOKEN is missing. Report cannot be sent.');
+    }
+  }
+
+  public start() {
+    // Programar diariamente a las 7:00 PM hora de Venezuela (America/Caracas / UTC-4)
+    cron.schedule(
+      '0 19 * * *',
+      async () => {
+        if (this.isRunning) return;
+        this.isRunning = true;
+
+        try {
+          await this.sendDailyReport();
+        } catch (error: any) {
+          logger.error('[DAILY_CLASS_REPORT] Error sending daily class report:', error.message);
+        } finally {
+          this.isRunning = false;
+        }
+      },
+      {
+        timezone: 'America/Caracas',
+      }
+    );
+
+    logger.info('[DAILY_CLASS_REPORT] Daily Class Report Cron initialized (runs daily at 7:00 PM VET / America/Caracas).');
+  }
+
+  public async sendDailyReport(): Promise<void> {
+    const sysConfig = await getSystemConfig();
+    const channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
+
+    if (!channelId || !this.telegramClient) {
+      logger.warn('[DAILY_CLASS_REPORT] Telegram credentials or channel ID missing. Skipping.');
+      return;
+    }
+
+    logger.info('[DAILY_CLASS_REPORT] Generating daily consolidated class report...');
+
+    // Inicio del día en hora de Venezuela (00:00 VET = 04:00 UTC) o últimas 24h
+    const now = new Date();
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    // 1. Cargar Top Traders y SmartWallets
+    const configDoc = await SignalSourceModeConfig.findOne({ key: 'signal_source_mode' }).lean();
+    const topTraders = (configDoc?.topTraders || []).map((h: string) => String(h).toLowerCase().replace(/^@+/, '').trim());
+    const topTradersSet = new Set(topTraders);
+
+    const smartWallets = await SmartWallet.find({}).lean();
+    const swByAddress = new Map();
+    const swByHandle = new Map();
+    for (const sw of smartWallets as any[]) {
+      if (sw.address) swByAddress.set(sw.address, sw);
+      if (sw.fomoHandle) swByHandle.set(String(sw.fomoHandle).toLowerCase().replace(/^@+/, ''), sw);
+    }
+
+    // 2. Cargar compras de feed de las últimas 24h
+    const buys = await FomoBuyRecord.find({
+      source: 'fomo_feed_signal',
+      detectedAt: { $gte: oneDayAgo }
+    }).sort({ detectedAt: 1 }).lean();
+
+    const distinctMints = [...new Set((buys as any[]).map((b) => b.tokenMint).filter(Boolean))];
+    const rois = await FomoSignalRoi.find({ mint: { $in: distinctMints } }).lean();
+    const roiByMint = new Map((rois as any[]).map((r) => [r.mint, r]));
+
+    // 3. Simular agregación y clasificación idéntica a ConvergenceDetector
+    const seenTraderToken = new Set();
+    const tokens = new Map<string, any>();
+
+    for (const buy of buys as any[]) {
+      const handle = String(buy.handle || '').toLowerCase().replace(/^@+/, '');
+      const mint = buy.tokenMint;
+      if (!handle || !mint) continue;
+
+      const firstBuyKey = `${handle}:${mint}`;
+      if (seenTraderToken.has(firstBuyKey)) continue;
+      seenTraderToken.add(firstBuyKey);
+
+      const buyTime = new Date(buy.detectedAt).getTime();
+      let item = tokens.get(mint);
+
+      if (!item || (buyTime - item.firstBuyAt > 300000)) {
+        item = {
+          mint,
+          firstBuyAt: buyTime,
+          uniqueBuyers: new Map(),
+          signaled: false,
+          signalClass: '',
+          symbol: roiByMint.get(mint)?.symbol || buy.tokenSymbol || '?',
+          initialMc: roiByMint.get(mint)?.initialMarketCap || buy.marketCap || 0,
+          maxRoi: typeof roiByMint.get(mint)?.maxRoi === 'number' ? roiByMint.get(mint)!.maxRoi : null,
+          latestRoi: typeof roiByMint.get(mint)?.latestRoi === 'number' ? roiByMint.get(mint)!.latestRoi : null,
+        };
+        tokens.set(mint, item);
+      }
+
+      const sw = swByHandle.get(handle) || swByAddress.get(buy.wallet);
+      const isTop = topTradersSet.has(handle);
+      const rep = sw?.reputation || buy.smartWalletReputation || 'OBSERVED';
+      const isSmart = rep === 'ELITE' || rep === 'TRUSTED';
+      const winRate = sw?.winRate !== undefined ? Number(sw.winRate) : undefined;
+      const tradesObserved = sw?.tradesObserved ?? 0;
+
+      item.uniqueBuyers.set(handle, {
+        handle,
+        wallet: buy.wallet,
+        isTop,
+        isSmart,
+        reputation: rep,
+        winRate,
+        tradesObserved,
+        solSpent: buy.solSpent || 0,
+        timestamp: buyTime
+      });
+
+      if (!item.signaled) {
+        const buyersList = Array.from(item.uniqueBuyers.values()) as any[];
+        const uniqueWallets = buyersList.length;
+        const isSoloBuyer = uniqueWallets === 1;
+
+        const smartMoneyWallets = buyersList.filter(b => b.isSmart).length;
+        const topTraderBuyers = buyersList.filter(b => b.isTop);
+        const hasTopTrader = topTraderBuyers.length > 0;
+        const authorityBuyers = buyersList.filter(b => b.isTop || b.isSmart);
+        const hasAuthorityBuyer = authorityBuyers.length > 0;
+        const maxAuthoritySpend = authorityBuyers.reduce((max, b) => Math.max(max, b.solSpent || 0), 0);
+        const isEarlyBondingCurve = item.initialMc > 0 && item.initialMc <= 55000;
+        const hasConvictionCapital = maxAuthoritySpend >= 0.5 || maxAuthoritySpend === 0;
+
+        const isSuperMoon = uniqueWallets >= 2 && (topTraderBuyers.length >= 2 || (hasTopTrader && smartMoneyWallets >= 1));
+        const isMoonEligible = isEarlyBondingCurve && hasAuthorityBuyer && (uniqueWallets >= 2 || hasConvictionCapital);
+
+        let sClass = 'FOMO';
+        if (isSuperMoon) sClass = 'SUPER_MOON';
+        else if (isMoonEligible) sClass = 'MOON_TOKEN';
+        else if (uniqueWallets >= 2 && smartMoneyWallets >= 1) sClass = 'FOMO_SMART_MONEY';
+        else if (uniqueWallets >= 2) sClass = 'CONVERGENCE';
+        else if (smartMoneyWallets >= 1 || hasTopTrader) sClass = 'SMART_MONEY';
+        else sClass = 'FOMO';
+
+        // Ceiling Gates
+        const FOMO_CLASS_MAX_MC = 45000;
+        const SMART_MONEY_MAX_MC = 200000;
+        if (sClass === 'FOMO' && item.initialMc > FOMO_CLASS_MAX_MC) continue;
+        if (sClass === 'SMART_MONEY' && item.initialMc > SMART_MONEY_MAX_MC) continue;
+
+        // Balanced Anti-Dump Gates (Single Buyers)
+        if (isSoloBuyer) {
+          const solo = buyersList[0];
+          const hasBadHistory = typeof solo.winRate === 'number' && solo.winRate < 0.20 && solo.tradesObserved >= 10;
+          const isGradZone = item.initialMc >= 35000 && item.initialMc <= 55000;
+
+          if (hasBadHistory) continue;
+          if (isGradZone && (!solo.isSmart || hasBadHistory)) continue;
+        }
+
+        item.signaled = true;
+        item.signalClass = sClass;
+      }
+    }
+
+    // 4. Agrupar por clase
+    const signaledTokens = Array.from(tokens.values()).filter(t => t.signaled);
+
+    const classesOrder = [
+      { key: 'SUPER_MOON', label: '1. SUPER_MOON', icon: '🚨💎' },
+      { key: 'MOON_TOKEN', label: '2. MOON_TOKEN', icon: '🚀🌙' },
+      { key: 'FOMO_SMART_MONEY', label: '3. FOMO_SMART_MONEY', icon: '🌟' },
+      { key: 'CONVERGENCE', label: '4. CONVERGENCE', icon: '👥' },
+      { key: 'SMART_MONEY', label: '5. SMART_MONEY (Individual)', icon: '🧠' },
+      { key: 'FOMO', label: '6. FOMO (Individual)', icon: '⚡' },
+    ];
+
+    const statsByClass: any = {};
+    for (const c of classesOrder) {
+      const list = signaledTokens.filter(t => t.signalClass === c.key);
+      const withRoi = list.filter(t => t.maxRoi !== null);
+      const winners = withRoi.filter(t => t.maxRoi > 0);
+      const superWinners = withRoi.filter(t => t.maxRoi >= 50);
+      const wr = withRoi.length > 0 ? (winners.length / withRoi.length) * 100 : null;
+      const avgRoi = withRoi.length > 0 ? withRoi.reduce((s, t) => s + t.maxRoi, 0) / withRoi.length : null;
+
+      // Ordenar grandes ganadores por ROI descendente
+      superWinners.sort((a, b) => (b.maxRoi ?? 0) - (a.maxRoi ?? 0));
+      const winnersStr = superWinners.length > 0
+        ? superWinners.slice(0, 3).map(w => `$${w.symbol} (+${Math.round(w.maxRoi)}%)`).join(', ')
+        : '—';
+
+      statsByClass[c.key] = {
+        label: c.label,
+        icon: c.icon,
+        count: list.length,
+        wr,
+        avgRoi,
+        winnersStr,
+        superWinnersCount: superWinners.length,
+        superWinners,
+      };
+    }
+
+    // Totales Generales
+    const totalSignals = signaledTokens.length;
+    const allWithRoi = signaledTokens.filter(t => t.maxRoi !== null);
+    const allWinners = allWithRoi.filter(t => t.maxRoi > 0);
+    const allSuperWinners = allWithRoi.filter(t => t.maxRoi >= 50);
+    const globalWr = allWithRoi.length > 0 ? (allWinners.length / allWithRoi.length) * 100 : 0;
+    const globalAvgRoi = allWithRoi.length > 0 ? allWithRoi.reduce((s, t) => s + t.maxRoi, 0) / allWithRoi.length : 0;
+    const highestRoi = allWithRoi.length > 0 ? Math.max(...allWithRoi.map(t => t.maxRoi ?? 0)) : 0;
+
+    // Formato de fecha en hora local de Venezuela
+    const dateStr = new Intl.DateTimeFormat('es-VE', {
+      timeZone: 'America/Caracas',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    }).format(now);
+
+    // 5. Construcción del Mensaje HTML
+    let msg = `📊 <b>Tabla Consolidada de Señales de Hoy</b> (${dateStr})\n\n`;
+
+    for (const c of classesOrder) {
+      const st = statsByClass[c.key];
+      const countStr = `${st.count}`;
+      const wrStr = st.wr !== null ? `${st.wr.toFixed(1)}%` : '—';
+      const avgRoiStr = st.avgRoi !== null ? `${st.avgRoi >= 0 ? '+' : ''}${st.avgRoi.toFixed(1)}%` : '—';
+
+      msg += `${st.icon} <b>${st.label}:</b> ${countStr} · ${wrStr} · ${avgRoiStr} · <i>${st.winnersStr}</i>\n`;
+    }
+
+    msg += `\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+    msg += `🔥 <b>TOTAL GENERAL:</b> ${totalSignals} señales · <b>${globalWr.toFixed(1)}% Win Rate</b> · <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}% ROI Prom.</b>\n`;
+    msg += `🏆 <b>${allSuperWinners.length} Super Ganadores</b> (≥50%${highestRoi >= 50 ? ` a +${Math.round(highestRoi)}%` : ''})\n\n`;
+    msg += `🤖 <i>Master PUMP Bot • Reporte Diario 7:00 PM VET</i>`;
+
+    logger.info(`[DAILY_CLASS_REPORT] Sending report to channel ${channelId} (${totalSignals} signals)`);
+
+    await this.telegramClient.sendMessage(channelId, msg, {
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true }
+    });
+
+    logger.info('[DAILY_CLASS_REPORT] Daily class report sent successfully.');
+  }
+}
+
+export const dailyClassReportCron = new DailyClassReportCron();
