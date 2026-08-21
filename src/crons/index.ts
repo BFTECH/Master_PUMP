@@ -25,6 +25,7 @@ import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
 import { signalClassesGuideCron } from '../workers/SignalClassesGuideCron';
 import { dailySignalTipCron } from '../workers/DailySignalTipCron';
 import { dailyClassReportCron } from '../workers/DailyClassReportCron';
+import { dailyTopTraderCron } from '../workers/DailyTopTraderCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -61,6 +62,9 @@ async function startCrons() {
 
   // Start Daily Signal Tip cron (daily at 10:30 AM VET / America/Caracas)
   dailySignalTipCron.start();
+
+  // Start Daily Top Elite Trader Highlight cron (daily at 1:00 PM VET / America/Caracas)
+  dailyTopTraderCron.start();
 
   // Start Daily Consolidated Class Report cron (daily at 7:00 PM VET / America/Caracas)
   dailyClassReportCron.start();
