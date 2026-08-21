@@ -45,6 +45,7 @@ export interface BuyerInfo {
   fomoVerified?: boolean;
   followers?: number;
   winRate?: number;
+  tradesObserved?: number;
   roi7d?: number;
   roi30d?: number;
   dataQuality: 'PROFILED' | 'UNPROFILED';
@@ -262,6 +263,7 @@ export class ConvergenceDetectorService {
         fomoVerified: event.fomoVerified,
         followers: event.followers,
         winRate: event.winRate,
+        tradesObserved: event.tradesObserved,
         roi7d: event.roi7d,
         roi30d: event.roi30d,
         dataQuality: event.qualityScore !== undefined ? 'PROFILED' : 'UNPROFILED'
@@ -421,6 +423,39 @@ export class ConvergenceDetectorService {
       if (liqUsd < MIN_POST_CURVE_LIQUIDITY_USD || liqRatio < MIN_POST_CURVE_LIQ_RATIO) {
         logger.info(
           `[LIQUIDITY_DEPTH_GATE] Dropped solo SMART_MONEY alert for ${item.mint} (Liquidity $${Math.round(liqUsd).toLocaleString()} is ${(liqRatio * 100).toFixed(1)}% of MC < ${(MIN_POST_CURVE_LIQ_RATIO * 100).toFixed(0)}% min depth)`
+        );
+        return;
+      }
+    }
+
+    // 5. BALANCED ANTI-DUMP & RISK GATES (HOLD_FOR_CONVERGENCE for Single Buyers)
+    // When a single buyer triggers the token, evaluate risk factors.
+    // If risky, HOLD the alert (return without dropConvergence) — if a 2nd buyer
+    // arrives in the 5-min convergence window, uniqueBuyers >= 2 will trigger it.
+    if (isSoloBuyer) {
+      const soloBuyer = buyers[0];
+      const isSmartMoneyTrader = soloBuyer.smartWalletReputation === 'ELITE' ||
+                                 soloBuyer.smartWalletReputation === 'TRUSTED' ||
+                                 (soloBuyer.tiers && soloBuyer.tiers.includes('SMART_MONEY'));
+      const hasBadHistory = typeof soloBuyer.winRate === 'number' &&
+                            soloBuyer.winRate < 0.20 &&
+                            (soloBuyer.tradesObserved ?? 0) >= 10;
+
+      // Gate A: Low WinRate Solo Buyer (<20% WinRate over >=10 trades)
+      if (hasBadHistory) {
+        logger.info(
+          `[SOLO_LOW_WINRATE_GATE] HOLD alert for ${item.mint} (@${soloBuyer.handle} has ${(soloBuyer.winRate! * 100).toFixed(1)}% WR over ${soloBuyer.tradesObserved} trades — holding for convergence)`
+        );
+        return;
+      }
+
+      // Gate B: Pump.fun Graduation Dump Zone ($35K - $55K MC)
+      // Techo de curva pump.fun where creators/snipers dump upon Raydium migration.
+      // Requires confirmed Smart Money with good track record or multi-buyer convergence.
+      const isGraduationZone = mcAtTrigger >= 35000 && mcAtTrigger <= 55000;
+      if (isGraduationZone && (!isSmartMoneyTrader || hasBadHistory)) {
+        logger.info(
+          `[GRADUATION_CURVE_SOLO_GATE] HOLD alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} in $35K-$55K graduation dump zone with single buyer @${soloBuyer.handle} — holding for convergence)`
         );
         return;
       }

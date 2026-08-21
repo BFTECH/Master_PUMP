@@ -35,6 +35,7 @@ interface IdentityMeta {
   // (undefined) when SmartWallet has no record — never a fabricated false.
   smartWalletReputation?: string;
   winRate?: number;
+  tradesObserved?: number;
   roi7d?: number;
   roi30d?: number;
   qualityScore?: number;
@@ -95,6 +96,7 @@ class FomoFeedSignalSource extends EventEmitter {
           followers: Number(i.followers) || 0,
           smartWalletReputation: sw?.reputation || undefined,
           winRate: sw?.winRate !== undefined ? Number(sw.winRate) : undefined,
+          tradesObserved: sw?.tradesObserved !== undefined ? Number(sw.tradesObserved) : undefined,
           roi7d: sw?.roi7d !== undefined ? Number(sw.roi7d) : undefined,
           roi30d: sw?.roi30d !== undefined ? Number(sw.roi30d) : undefined,
           qualityScore: sw?.qualityScore !== undefined ? Number(sw.qualityScore) : undefined,
@@ -190,6 +192,7 @@ class FomoFeedSignalSource extends EventEmitter {
       // Smart Money evidence (UNKNOWN/undefined when SmartWallet has no record).
       smartWalletReputation: ident.smartWalletReputation,
       winRate: ident.winRate,
+      tradesObserved: ident.tradesObserved,
       roi7d: ident.roi7d,
       roi30d: ident.roi30d,
       qualityScore: ident.qualityScore,

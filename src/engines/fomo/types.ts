@@ -77,6 +77,7 @@ export interface FomoBuyEvent {
   qualityScore?: number;
   walletConfidence?: number;
   winRate?: number;
+  tradesObserved?: number;
   roi7d?: number;
   roi30d?: number;
 

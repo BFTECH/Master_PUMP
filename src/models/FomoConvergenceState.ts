@@ -34,6 +34,7 @@ const BuyerInfoSchema = new Schema({
   smartWalletReputation: { type: String },
   fomoVerified: { type: Boolean },
   winRate: { type: Number },
+  tradesObserved: { type: Number },
   roi7d: { type: Number },
   roi30d: { type: Number },
   dataQuality: { type: String, enum: ['PROFILED', 'UNPROFILED'], required: true }
