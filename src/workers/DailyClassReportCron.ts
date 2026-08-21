@@ -210,7 +210,7 @@ export class DailyClassReportCron {
     // 5. Construcción del Mensaje HTML con Formato Visual Estructurado
     let msg = `📊 <b>TABLA CONSOLIDADA DE SEÑALES DE HOY</b>\n`;
     msg += `🗓️ <i>${dateStr} • 7:00 PM VET</i>\n`;
-    msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+    msg += `━━━━━━━━━━━━━━\n\n`;
 
     for (let i = 0; i < classesOrder.length; i++) {
       const c = classesOrder[i];
@@ -244,7 +244,7 @@ export class DailyClassReportCron {
       }
     }
 
-    msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+    msg += `━━━━━━━━━━━━━━\n`;
     msg += `🔥 <b>TOTAL GENERAL:</b> <b>${totalSignals} señales</b>\n`;
     msg += `📈 <b>Win Rate:</b> <b>${globalWr.toFixed(1)}%</b>   │   💰 <b>ROI Prom:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>\n`;
     msg += `🏆 <b>Super Ganadores (≥50%):</b> <b>${allSuperWinners.length} tokens</b> (hasta +${Math.round(highestRoi)}%)\n\n`;
