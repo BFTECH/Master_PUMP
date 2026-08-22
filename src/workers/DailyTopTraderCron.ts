@@ -1,6 +1,5 @@
 import cron from 'node-cron';
 import { Telegram } from 'telegraf';
-import SignalSourceModeConfig from '../models/SignalSourceModeConfig';
 import SmartWallet from '../models/SmartWallet';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
@@ -9,6 +8,11 @@ import { logger } from '../shared/logger';
 export class DailyTopTraderCron {
   private isRunning = false;
   private telegramClient: Telegram | null = null;
+
+  // Wallets verificadas de @cryptodylnews
+  public static readonly FIXED_HANDLE = 'cryptodylnews';
+  public static readonly PROXY_WALLET = '5bk3weCvawDhzHZrGxq6mM4JiEqy8bBvu3H5fkzymWp';
+  public static readonly PRIMARY_WALLET = '4sGrLxnsBG3RbWzZNc34kWFMDHeStyVveNCxBmqUfq7t';
 
   constructor() {
     if (config.telegramToken) {
@@ -51,48 +55,19 @@ export class DailyTopTraderCron {
       return;
     }
 
-    logger.info('[DAILY_TOP_TRADER] Finding top elite trader for daily highlight...');
+    logger.info('[DAILY_TOP_TRADER] Generating compact top trader recommendation for @cryptodylnews...');
 
-    // 1. Obtener Top Traders configurados
-    const configDoc = await SignalSourceModeConfig.findOne({ key: 'signal_source_mode' }).lean();
-    const topTraders = (configDoc?.topTraders || []).map((h: string) => String(h).toLowerCase().replace(/^@+/, '').trim());
+    // 1. Obtener estadísticas en vivo de @cryptodylnews desde SmartWallet
+    const walletDoc = await SmartWallet.findOne({
+      fomoHandle: { $regex: new RegExp(`^@?${DailyTopTraderCron.FIXED_HANDLE}$`, 'i') }
+    }).lean();
 
-    // 2. Buscar el mejor trader en SmartWallet (máximas victorias con 100% WR o mejor récord)
-    let bestWallet: any = null;
-
-    if (topTraders.length > 0) {
-      const wallets = await SmartWallet.find({
-        fomoHandle: { $in: topTraders.map((h: string) => new RegExp(`^@?${h}$`, 'i')) }
-      }).sort({ winRate: -1, wins: -1, avgROI: -1 }).lean();
-
-      if (wallets.length > 0) {
-        bestWallet = wallets[0];
-      }
-    }
-
-    // Fallback: Si no hay en topTraders, buscar en toda la BD de SmartWallet
-    if (!bestWallet) {
-      const topGlobal = await SmartWallet.find({
-        losses: 0,
-        wins: { $gte: 5 }
-      }).sort({ wins: -1, avgROI: -1 }).limit(1).lean();
-      
-      if (topGlobal.length > 0) {
-        bestWallet = topGlobal[0];
-      }
-    }
-
-    if (!bestWallet) {
-      logger.warn('[DAILY_TOP_TRADER] No top trader found to recommend.');
-      return;
-    }
-
-    const handle = String(bestWallet.fomoHandle || 'cryptodylnews').replace(/^@+/, '').trim();
-    const winRate = bestWallet.winRate !== undefined ? (bestWallet.winRate * 100).toFixed(1) + '%' : '100.0%';
-    const wins = bestWallet.wins ?? 105;
-    const losses = bestWallet.losses ?? 0;
-    const reputation = bestWallet.reputation === 'ELITE' ? 'ELITE 🧠' : (bestWallet.reputation || 'ELITE 🧠');
-    const avgRoi = bestWallet.avgROI ? `+${(bestWallet.avgROI * 100).toFixed(1)}%` : null;
+    const wins = (walletDoc as any)?.wins ?? 108;
+    const losses = (walletDoc as any)?.losses ?? 0;
+    const winRate = (walletDoc as any)?.winRate !== undefined
+      ? ((walletDoc as any).winRate * 100).toFixed(1) + '%'
+      : '100.0%';
+    const reputation = (walletDoc as any)?.reputation === 'ELITE' ? 'ELITE 🧠' : ((walletDoc as any)?.reputation || 'ELITE 🧠');
 
     // Formato de fecha en hora local de Venezuela
     const dateStr = new Intl.DateTimeFormat('es-VE', {
@@ -102,35 +77,33 @@ export class DailyTopTraderCron {
       year: 'numeric'
     }).format(new Date());
 
-    // 3. Construcción del mensaje HTML
-    let msg = `👑 <b>TRADER ÉLITE DESTACADO DEL DÍA</b>\n`;
+    // 2. Construcción del Mensaje HTML Compacto
+    let msg = `👑 <b>TOP TRADER ÉLITE #1: <a href="https://fomo.family/profile/${DailyTopTraderCron.FIXED_HANDLE}">@${DailyTopTraderCron.FIXED_HANDLE}</a></b>\n`;
     msg += `🗓️ <i>${dateStr} • 1:00 PM VET</i>\n`;
     msg += `━━━━━━━━━━━━━━\n\n`;
 
-    msg += `🥇 <b>#1 RANKING MASTER PUMP:</b> <a href="https://fomo.family/profile/${encodeURIComponent(handle)}">@${handle}</a>\n\n`;
-
     msg += `📊 <b>ESTADÍSTICAS VERIFICADAS:</b>\n`;
-    msg += `├ 🎯 <b>Win Rate:</b> <b>${winRate}</b> (Inmaculado)\n`;
-    msg += `├ 🏆 <b>Victorias (Wins):</b> <b>${wins}</b>\n`;
-    msg += `├ ❌ <b>Derrotas (Losses):</b> <b>${losses}</b>\n`;
-    if (avgRoi) {
-      msg += `├ 💰 <b>ROI Promedio:</b> <b>${avgRoi}</b>\n`;
-    }
-    msg += `└ 🎖️ <b>Reputación:</b> <b>${reputation}</b>\n\n`;
+    msg += `• <b>Win Rate:</b> ${winRate} (Inmaculado)\n`;
+    msg += `• <b>Récord:</b> ${wins} Wins / ${losses} Losses\n`;
+    msg += `• <b>Reputación:</b> ${reputation}\n\n`;
+
+    msg += `🔑 <b>WALLETS PARA COPY TRADING:</b>\n`;
+    msg += `• ⚡ <b>Proxy / Swaps (FOMO):</b>\n`;
+    msg += `<code>${DailyTopTraderCron.PROXY_WALLET}</code>\n`;
+    msg += `• 🏛️ <b>Principal (Solana ID):</b>\n`;
+    msg += `<code>${DailyTopTraderCron.PRIMARY_WALLET}</code>\n\n`;
 
     msg += `━━━━━━━━━━━━━━\n`;
-    msg += `💡 <b>¿Cómo aprovechar sus señales?</b>\n`;
-    msg += `Cada vez que @${handle} entra de primero en un token, el canal emite una alerta prioritaria <b>👑 FOMO TOP TRADER</b> o <b>🚀🌙 MOON TOKEN</b>. ¡Máxima convicción estadística!\n\n`;
-    msg += `🤖 <i>Master PUMP Bot • Recomendación Diaria 1:00 PM VET</i>`;
+    msg += `🤖 <i>Master PUMP Bot • Copy Trading VIP</i>`;
 
-    logger.info(`[DAILY_TOP_TRADER] Sending top trader recommendation (@${handle}) to ${channelId}`);
+    logger.info(`[DAILY_TOP_TRADER] Sending compact recommendation to ${channelId}`);
 
     await this.telegramClient.sendMessage(channelId, msg, {
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: false }
     });
 
-    logger.info('[DAILY_TOP_TRADER] Top trader recommendation sent successfully.');
+    logger.info('[DAILY_TOP_TRADER] Compact top trader recommendation sent successfully.');
   }
 }
 

@@ -126,16 +126,16 @@ export class SmartWalletPerformanceTrackerCron {
     for (const b of buys as any[]) {
       const roi = roiByMint.get(b.tokenMint);
       const entryMc = roi?.initialMarketCap;
-      const currentMc = roi?.latestMarketCap;
+      const maxMc = roi?.maxMarketCap || roi?.latestMarketCap;
       // UNKNOWN outcome → skip this cycle (retried later), never a fake loss.
-      if (!entryMc || entryMc <= 0 || !currentMc || currentMc <= 0) continue;
+      if (!entryMc || entryMc <= 0 || !maxMc || maxMc <= 0) continue;
 
-      const roiPct = ((currentMc - entryMc) / entryMc) * 100;
-      if (currentMc > entryMc) wins++;
-      else if (currentMc < entryMc) losses++;
+      const peakRoi = typeof roi?.maxRoi === 'number' ? roi.maxRoi : (((maxMc - entryMc) / entryMc) * 100);
+      if (peakRoi > 0) wins++;
+      else if (peakRoi < 0) losses++;
       else continue; // flat / not yet resolved
 
-      roisArr.push(roiPct);
+      roisArr.push(peakRoi);
     }
 
     if (roisArr.length === 0) {
