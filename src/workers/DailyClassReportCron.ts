@@ -201,14 +201,33 @@ export class DailyClassReportCron {
       { key: 'FOMO', label: 'FOMO (Individual)', icon: '⚡' },
     ];
 
+    // Helper to compute median
+    const computeMedian = (values: number[]): number => {
+      if (values.length === 0) return 0;
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 !== 0
+        ? sorted[mid]
+        : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+
     // Totales Generales
     const totalSignals = signaledTokens.length;
     const allWithRoi = signaledTokens.filter(t => t.maxRoi !== null);
     const allWinners = allWithRoi.filter(t => t.maxRoi > 0);
-    const allSuperWinners = allWithRoi.filter(t => t.maxRoi >= 50);
     const globalWr = allWithRoi.length > 0 ? (allWinners.length / allWithRoi.length) * 100 : 0;
     const globalAvgRoi = allWithRoi.length > 0 ? allWithRoi.reduce((s, t) => s + t.maxRoi, 0) / allWithRoi.length : 0;
+    const globalMedianRoi = computeMedian(allWithRoi.map(t => t.maxRoi as number));
     const highestRoi = allWithRoi.length > 0 ? Math.max(...allWithRoi.map(t => t.maxRoi ?? 0)) : 0;
+
+    // Realistic Target Hit Rates
+    const tp25Count = allWithRoi.filter(t => t.maxRoi >= 25).length;
+    const tp50Count = allWithRoi.filter(t => t.maxRoi >= 50).length;
+    const tp100Count = allWithRoi.filter(t => t.maxRoi >= 100).length;
+
+    const tp25Pct = allWithRoi.length > 0 ? ((tp25Count / allWithRoi.length) * 100).toFixed(0) : '0';
+    const tp50Pct = allWithRoi.length > 0 ? ((tp50Count / allWithRoi.length) * 100).toFixed(0) : '0';
+    const tp100Pct = allWithRoi.length > 0 ? ((tp100Count / allWithRoi.length) * 100).toFixed(0) : '0';
 
     // Formato de fecha en hora local de Venezuela
     const dateStr = new Intl.DateTimeFormat('es-VE', {
@@ -218,9 +237,9 @@ export class DailyClassReportCron {
       year: 'numeric'
     }).format(now);
 
-    // 5. Construcción del Mensaje HTML con Formato Visual Estructurado
+    // 5. Construcción del Mensaje HTML con Formato Visual Cuantitativo
     let msg = `📊 <b>TABLA CONSOLIDADA DE SEÑALES DE HOY</b>\n`;
-    msg += `🗓️ <i>${dateStr} • 7:00 PM VET</i>\n`;
+    msg += `🗓️ <i>${dateStr} • Reporte Cuantitativo</i>\n`;
     msg += `━━━━━━━━━━━━━━\n\n`;
 
     for (let i = 0; i < classesOrder.length; i++) {
@@ -231,6 +250,7 @@ export class DailyClassReportCron {
       const superWinners = withRoi.filter(t => t.maxRoi >= 50);
       const wr = withRoi.length > 0 ? (winners.length / withRoi.length) * 100 : null;
       const avgRoi = withRoi.length > 0 ? withRoi.reduce((s, t) => s + t.maxRoi, 0) / withRoi.length : null;
+      const medianRoi = computeMedian(withRoi.map(t => t.maxRoi as number));
 
       superWinners.sort((a, b) => (b.maxRoi ?? 0) - (a.maxRoi ?? 0));
       const winnersStr = superWinners.length > 0
@@ -241,25 +261,34 @@ export class DailyClassReportCron {
       msg += `${numIcon} ${c.icon} <b>${c.label}</b>\n`;
 
       if (list.length === 0) {
-        msg += `└ <i>0 señales emitidas hoy</i>\n\n`;
+        msg += `└ <i>0 señales emitidas en la ventana</i>\n\n`;
       } else {
-        const wrStr = wr !== null ? `<b>${wr.toFixed(1)}%</b> WR` : '—';
-        const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(1)}%</b> ROI` : '—';
+        const wrStr = list.length >= 3 && wr !== null 
+          ? `<b>${wr.toFixed(1)}%</b> WR` 
+          : `<b>${winners.length}W / ${withRoi.length - winners.length}L</b>`;
+        const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(0)}%</b> Prom` : '—';
+        const medRoiStr = avgRoi !== null ? `<b>${medianRoi >= 0 ? '+' : ''}${medianRoi.toFixed(0)}%</b> Med` : '—';
 
         if (winnersStr) {
-          msg += `├ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr}\n`;
+          msg += `├ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n`;
           msg += `└ 🏆 <i>${winnersStr}</i>\n\n`;
         } else {
-          msg += `└ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr} · <i>(Sin 2x+)</i>\n\n`;
+          msg += `└ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n\n`;
         }
       }
     }
 
     msg += `━━━━━━━━━━━━━━\n`;
-    msg += `🔥 <b>TOTAL GENERAL:</b> <b>${totalSignals} señales</b>\n`;
-    msg += `📈 <b>Win Rate:</b> <b>${globalWr.toFixed(1)}%</b>   │   💰 <b>ROI Prom:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>\n`;
-    msg += `🏆 <b>Super Ganadores (≥50%):</b> <b>${allSuperWinners.length} tokens</b> (hasta +${Math.round(highestRoi)}%)\n\n`;
-    msg += `🤖 <i>Master PUMP Bot • Reporte Diario 7:00 PM</i>`;
+    msg += `🔥 <b>RESUMEN CUANTITATIVO GENERAL:</b>\n`;
+    msg += `• <b>Señales Validadas:</b> <b>${totalSignals}</b>\n`;
+    msg += `• <b>Win Rate Global:</b> <b>${globalWr.toFixed(1)}%</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
+    msg += `• <b>ROI Promedio:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>   │   <b>Mediana:</b> <b>${globalMedianRoi >= 0 ? '+' : ''}${globalMedianRoi.toFixed(1)}%</b>\n\n`;
+    msg += `🎯 <b>CUMPLIMIENTO DE TARGETS (TP Realista):</b>\n`;
+    msg += `• 🎯 <b>TP 1 (+25%):</b> <b>${tp25Pct}%</b> alcanzado (${tp25Count}/${allWithRoi.length})\n`;
+    msg += `• 🎯 <b>TP 2 (+50%):</b> <b>${tp50Pct}%</b> alcanzado (${tp50Count}/${allWithRoi.length})\n`;
+    msg += `• 🚀 <b>TP 3 (+100% / 2x+):</b> <b>${tp100Pct}%</b> alcanzado (${tp100Count}/${allWithRoi.length})\n\n`;
+    msg += `🏆 <b>Pico Máximo de Ganancia:</b> +${Math.round(highestRoi)}%\n`;
+    msg += `📌 <i>Métricas calculadas sobre transacciones on-chain verificadas. Ajusta tus salidas a los targets recomendados.</i>`;
 
     logger.info(`[DAILY_CLASS_REPORT] Sending report to channel ${channelId} (${totalSignals} signals)`);
 
