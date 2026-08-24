@@ -34,7 +34,10 @@ export class FomoRoiTrackerCron {
     const rows = await FomoSignalRoi.find({
       initialMarketCap: { $gt: 0 },
       firstSeenAt: { $gte: oneDayAgo },
-    }).limit(200).lean();
+    })
+      .sort({ updatedAt: 1 })
+      .limit(200)
+      .lean();
 
     if (rows.length === 0) return;
 

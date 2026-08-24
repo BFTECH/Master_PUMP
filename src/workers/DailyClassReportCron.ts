@@ -128,6 +128,7 @@ export class DailyClassReportCron {
         reputation: rep,
         winRate,
         tradesObserved,
+        qualityScore: sw?.qualityScore,
         solSpent: buy.solSpent || 0,
         timestamp: buyTime
       });
@@ -145,6 +146,7 @@ export class DailyClassReportCron {
         const maxAuthoritySpend = authorityBuyers.reduce((max, b) => Math.max(max, b.solSpent || 0), 0);
         const isEarlyBondingCurve = item.initialMc > 0 && item.initialMc <= 55000;
         const hasConvictionCapital = maxAuthoritySpend >= 0.5 || maxAuthoritySpend === 0;
+        const hasSuperAlpha = buyersList.some(b => b.isTop || (b.qualityScore !== undefined && b.qualityScore >= 95));
 
         const isSuperMoon = uniqueWallets >= 2 && (topTraderBuyers.length >= 2 || (hasTopTrader && smartMoneyWallets >= 1));
         const isMoonEligible = isEarlyBondingCurve && hasAuthorityBuyer && (uniqueWallets >= 2 || hasConvictionCapital);
@@ -160,8 +162,10 @@ export class DailyClassReportCron {
         // Ceiling Gates
         const FOMO_CLASS_MAX_MC = 45000;
         const SMART_MONEY_MAX_MC = 200000;
+        const CONVERGENCE_MAX_MC = 400000;
         if (sClass === 'FOMO' && item.initialMc > FOMO_CLASS_MAX_MC) continue;
         if (sClass === 'SMART_MONEY' && item.initialMc > SMART_MONEY_MAX_MC) continue;
+        if (sClass === 'CONVERGENCE' && item.initialMc > CONVERGENCE_MAX_MC && !hasSuperAlpha) continue;
 
         // Balanced Anti-Dump Gates (Single Buyers)
         if (isSoloBuyer) {
@@ -170,6 +174,13 @@ export class DailyClassReportCron {
           const isGradZone = item.initialMc >= 35000 && item.initialMc <= 55000;
 
           if (hasBadHistory) continue;
+
+          // Solo SMART_MONEY Super Alpha Quality Gate (QS >= 95 or Top Trader)
+          if (sClass === 'SMART_MONEY' && !hasTopTrader) {
+            const soloQuality = solo.qualityScore ?? 0;
+            if (soloQuality < 95) continue;
+          }
+
           if (isGradZone && (!solo.isSmart || hasBadHistory)) continue;
         }
 
