@@ -22,7 +22,6 @@ import { dailyGuideCron } from '../workers/DailyGuideCron';
 import { scraperHealthCron } from '../workers/ScraperHealthCron';
 import { resolverApiHealthCron } from '../workers/ResolverApiHealthCron';
 import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
-import { signalClassesGuideCron } from '../workers/SignalClassesGuideCron';
 import { dailySignalTipCron } from '../workers/DailySignalTipCron';
 import { dailyClassReportCron } from '../workers/DailyClassReportCron';
 import { dailyTopTraderCron } from '../workers/DailyTopTraderCron';
@@ -60,9 +59,6 @@ async function startCrons() {
 
   // Start Daily Signal Guide cron (once per day at 12:00 UTC)
   dailyGuideCron.start();
-
-  // Start Daily Signal Classes Guide cron (daily at 10:00 AM VET / America/Caracas)
-  signalClassesGuideCron.start();
 
   // Start Daily Signal Tip cron (daily at 10:30 AM VET / America/Caracas)
   dailySignalTipCron.start();
