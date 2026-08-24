@@ -322,6 +322,34 @@ async function runTests() {
 
     console.log('✅ Test 13 - Solo SMART_MONEY Super Alpha Quality Gate (QS >= 95) passed');
 
+    // ── Test 14: Extended Anti-Zombie (> 72h) & Convergence Ceiling ($400K) ───
+    const TOKEN_MASSIVE = '8uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofMV';
+    const TOKEN_ANCIENT = '2uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofAN';
+    reset(); freshFilter();
+
+    // 2 standard buyers on $500K token without Super Alpha -> dropped by Convergence Ceiling ($400K)
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 500000, source: 'dexscreener' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_MASSIVE}`, true);
+    (lastIntelligence as any) = null;
+    await ConvergenceDetector.registerFomoBuy(mkEvent('buyer_a', { sig: 'ba1', mint: TOKEN_MASSIVE, marketCap: 500000, qualityScore: 70 }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('buyer_b', { sig: 'bb1', mint: TOKEN_MASSIVE, marketCap: 500000, qualityScore: 70 }));
+    assert.strictEqual(lastIntelligence, null, 'multi-buyer convergence on > $400K token without Super Alpha dropped');
+
+    // 2 buyers on 100h old token without Super Alpha -> dropped by Extended Anti-Zombie Gate (> 72h)
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({
+      marketCap: 100000,
+      ageMs: 100 * 3600 * 1000, // 100 hours old
+      source: 'dexscreener'
+    });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_ANCIENT}`, true);
+    (lastIntelligence as any) = null;
+    await ConvergenceDetector.registerFomoBuy(mkEvent('buyer_c', { sig: 'bc1', mint: TOKEN_ANCIENT, marketCap: 100000, qualityScore: 80 }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('buyer_d', { sig: 'bd1', mint: TOKEN_ANCIENT, marketCap: 100000, qualityScore: 80 }));
+    assert.strictEqual(lastIntelligence, null, 'multi-buyer on > 72h ancient token without Super Alpha dropped');
+
+    console.log('✅ Test 14 - Convergence Ceiling ($400K) and Extended Anti-Zombie (> 72h) gates passed');
+
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {
     restoreStubs();

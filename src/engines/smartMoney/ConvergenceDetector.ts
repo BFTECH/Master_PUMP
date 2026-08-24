@@ -377,15 +377,22 @@ export class ConvergenceDetectorService {
     //    are filtered out (late FOMO / exit liquidity with negative expected value).
     // 2. SMART_MONEY signals (solo authority buyer) on tokens > $200K are filtered out
     //    (post-migration saturated tokens where upside is capped and max loss risk is high).
-    // 3. ANTI-ZOMBIE GATE (Solo buyer on > 48h old token):
+    // 3. CONVERGENCE signals on tokens > $400K without Super Alpha / Top Trader are filtered out
+    //    (overextended post-curve tokens requiring massive volume to move).
+    // 4. ANTI-ZOMBIE GATE (Solo buyer on > 48h old token):
     //    Single-buyer entries on stale/abandoned tokens (> 48h old) suffer from dormant
-    //    bagholders dumping into thin liquidity. Multi-buyer convergences are exempt.
-    // 4. LIQUIDITY DEPTH GATE (Solo SMART_MONEY on post-curve Raydium tokens > $65K):
+    //    bagholders dumping into thin liquidity.
+    // 5. EXTENDED ANTI-ZOMBIE GATE (Tokens > 72h old without Super Alpha / Top Trader):
+    //    Multi-buyer entries on stale tokens (> 3 days old) suffer from bagholder exit dumping
+    //    unless confirmed by an active Super Alpha (QS >= 95) or Top Trader.
+    // 6. LIQUIDITY DEPTH GATE (Solo SMART_MONEY on post-curve Raydium tokens > $65K):
     //    Requires at least $15,000 USD liquidity or >= 15% Liquidity/MC ratio to prevent
     //    slippage traps on fragile orderbooks (e.g. $CHOLITO).
     const FOMO_CLASS_MAX_MC = 45000;
     const SMART_MONEY_MAX_MC = 200000;
+    const CONVERGENCE_MAX_MC = 400000;
     const MAX_SOLO_TOKEN_AGE_MS = 48 * 60 * 60 * 1000; // 48 hours
+    const MAX_ZOMBIE_TOKEN_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours (3 days)
     const MIN_POST_CURVE_LIQUIDITY_USD = 15000;
     const MIN_POST_CURVE_LIQ_RATIO = 0.15; // 15% of MC
 
@@ -393,6 +400,10 @@ export class ConvergenceDetectorService {
     const ageMs = item.tokenIntelligence?.ageMs;
     const liqUsd = item.tokenIntelligence?.liquidityUsd;
     const isSoloBuyer = buyers.length === 1;
+    const hasSuperAlpha = buyers.some(b => 
+      evidence.hasTopTrader || 
+      (b.qualityScore !== undefined && b.qualityScore >= 95)
+    );
 
     if (effectiveClass === 'FOMO' && mcAtTrigger > FOMO_CLASS_MAX_MC) {
       logger.info(
@@ -408,11 +419,28 @@ export class ConvergenceDetectorService {
       return;
     }
 
+    // Convergence Ceiling Gate: Drop standard multi-buyer convergence on > $400K tokens without Super Alpha
+    if (effectiveClass === 'CONVERGENCE' && mcAtTrigger > CONVERGENCE_MAX_MC && !hasSuperAlpha) {
+      logger.info(
+        `[CONVERGENCE_CEILING_GATE] Dropped CONVERGENCE alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} > $${CONVERGENCE_MAX_MC.toLocaleString()} ceiling without Super Alpha)`
+      );
+      return;
+    }
+
     // Anti-Zombie Age Gate: Drop solo entries on tokens older than 48 hours
     if (isSoloBuyer && (effectiveClass === 'SMART_MONEY' || effectiveClass === 'FOMO') && typeof ageMs === 'number' && ageMs > MAX_SOLO_TOKEN_AGE_MS) {
       const ageHours = (ageMs / (3600 * 1000)).toFixed(1);
       logger.info(
         `[ANTI_ZOMBIE_GATE] Dropped solo ${effectiveClass} alert for ${item.mint} (Token age ${ageHours}h > 48h ceiling — stale token trap)`
+      );
+      return;
+    }
+
+    // Extended Anti-Zombie Gate: Drop any alert on tokens older than 72 hours unless confirmed by Super Alpha / Top Trader
+    if (typeof ageMs === 'number' && ageMs > MAX_ZOMBIE_TOKEN_AGE_MS && !hasSuperAlpha) {
+      const ageHours = (ageMs / (3600 * 1000)).toFixed(1);
+      logger.info(
+        `[ANTI_ZOMBIE_EXTENDED_GATE] Dropped ${effectiveClass} alert for ${item.mint} (Token age ${ageHours}h > 72h ceiling without Super Alpha — zombie token dump)`
       );
       return;
     }
