@@ -57,8 +57,8 @@ export async function buildDashboardMenu(): Promise<{ text: string; keyboard: an
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('🪙 Tokens', 'nav:tokens'), Markup.button.callback('👑 Top Traders', 'nav:top')],
-    [Markup.button.callback('🚫 Blacklist', 'nav:blacklist'), Markup.button.callback('📊 Status', 'nav:status')],
-    [Markup.button.callback('⚙️ Settings', 'nav:settings')]
+    [Markup.button.callback('📈 Track Record', 'nav:trackrecord'), Markup.button.callback('📊 Status', 'nav:status')],
+    [Markup.button.callback('🚫 Blacklist', 'nav:blacklist'), Markup.button.callback('⚙️ Settings', 'nav:settings')]
   ]);
 
   return { text, keyboard };
@@ -439,6 +439,23 @@ export function registerFomoWatchlistHandlers(bot: Telegraf): void {
   bot.action('nav:status', async (ctx) => {
     await ctx.answerCbQuery().catch(() => {});
     await renderStatus(ctx, true);
+  });
+
+  bot.action('nav:trackrecord', async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    try {
+      const { WeeklyClassReportCron } = require('../../workers/WeeklyClassReportCron');
+      const cronInstance = new WeeklyClassReportCron();
+      const text = await cronInstance.generateReportText(7);
+      const keyboard = Markup.inlineKeyboard([
+        [Markup.button.callback('🔄 Refresh', 'nav:trackrecord'), Markup.button.callback('🏠 Home', 'nav:home')]
+      ]);
+      await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard });
+    } catch (err: any) {
+      await ctx.editMessageText(`⚠️ Error al generar el track record: ${err.message}`, {
+        ...Markup.inlineKeyboard([[Markup.button.callback('🏠 Home', 'nav:home')]])
+      });
+    }
   });
 
   bot.action('status:refresh', async (ctx) => {

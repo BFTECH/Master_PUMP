@@ -349,6 +349,18 @@ bot.command('status', async (ctx) => {
   await renderStatus(ctx, false);
 });
 
+bot.command(['trackrecord', 'stats'], async (ctx) => {
+  await ctx.deleteMessage().catch(() => {});
+  try {
+    const { WeeklyClassReportCron } = require('../workers/WeeklyClassReportCron');
+    const cronInstance = new WeeklyClassReportCron();
+    const text = await cronInstance.generateReportText(7);
+    await ctx.reply(text, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  } catch (err: any) {
+    await ctx.reply(`⚠️ Error al generar el track record: ${err.message}`);
+  }
+});
+
 // ─── FOMO WATCHLIST HANDLERS ────────────────────────────────────────────────
 registerFomoWatchlistHandlers(bot);
 

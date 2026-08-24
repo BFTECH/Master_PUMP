@@ -24,6 +24,7 @@ import { resolverApiHealthCron } from '../workers/ResolverApiHealthCron';
 import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
 import { dailySignalTipCron } from '../workers/DailySignalTipCron';
 import { dailyClassReportCron } from '../workers/DailyClassReportCron';
+import { weeklyClassReportCron } from '../workers/WeeklyClassReportCron';
 import { dailyTopTraderCron } from '../workers/DailyTopTraderCron';
 import { topTradersAutoCalibrationCron } from '../workers/TopTradersAutoCalibrationCron';
 
@@ -68,6 +69,9 @@ async function startCrons() {
 
   // Start Daily Consolidated Class Report cron (daily at 7:00 PM VET / America/Caracas)
   dailyClassReportCron.start();
+
+  // Start Weekly Consolidated Class Report cron (Sundays at 7:30 PM VET / America/Caracas)
+  weeklyClassReportCron.start();
 
   // Start FOMO scraper health cron (alerts if the headless scraper goes down or loses session)
   scraperHealthCron.start();
