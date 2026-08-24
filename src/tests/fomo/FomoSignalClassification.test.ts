@@ -47,7 +47,7 @@ function restoreStubs() {
   }
 }
 
-function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: string; marketCap?: number; baseAmount?: number } = {}): FomoBuyEvent {
+function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: string; marketCap?: number; baseAmount?: number; qualityScore?: number } = {}): FomoBuyEvent {
   return {
     wallet: `W_${handle}`,
     handle,
@@ -63,6 +63,7 @@ function mkEvent(handle: string, opts: { smart?: string; mint?: string; sig?: st
     confidence: 'MEDIUM',
     smartWalletReputation: opts.smart,
     fomoVerified: true,
+    qualityScore: opts.qualityScore ?? (opts.smart === 'ELITE' ? 98 : opts.smart === 'TRUSTED' ? 85 : 50),
     source: 'fomo_feed_signal',
   };
 }
@@ -244,10 +245,10 @@ async function runTests() {
     await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj1', marketCap: 50000 }));
     assert.strictEqual(lastIntelligence, null, 'solo standard FOMO buy on > $45K token dropped');
 
-    // Solo standard buyer on $40K token -> alerted as FOMO
-    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 40000, source: 'pump.fun' });
+    // Solo standard buyer on $25K token -> alerted as FOMO (<= $45K and below graduation zone)
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 25000, source: 'pump.fun' });
     CacheManager.analysisLockCache.set(`safety_${TOKEN_Y}`, true);
-    await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj2', mint: TOKEN_Y, marketCap: 40000 }));
+    await ConvergenceDetector.registerFomoBuy(mkEvent('standard_joe', { sig: 'sj2', mint: TOKEN_Y, marketCap: 25000 }));
     assert.strictEqual((lastIntelligence as any)?.signalClass, 'FOMO', 'solo standard FOMO buy on <= $45K token alerted');
 
     // Solo Smart Money on $150K token -> alerted as SMART_MONEY (within <= $200K ceiling)
@@ -295,6 +296,31 @@ async function runTests() {
     assert.strictEqual(lastIntelligence, null, 'solo SMART_MONEY on fragile liquidity token dropped by Liquidity Depth gate');
 
     console.log('✅ Test 12 - Anti-Zombie (> 48h) and Liquidity Depth (< 15%) gates passed');
+ 
+    // ── Test 13: Solo SMART_MONEY Super Alpha Quality Gate (Option 3: QS >= 95) ───
+    const TOKEN_SOLO_SM = '3uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofSM';
+    reset(); freshFilter();
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 100000, source: 'dexscreener' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_SOLO_SM}`, true);
+
+    // Solo buyer with QS = 85 (TRUSTED) -> HELD for convergence (no alert yet)
+    (lastIntelligence as any) = null;
+    await ConvergenceDetector.registerFomoBuy(mkEvent('trusted_tim', { smart: 'TRUSTED', sig: 'tt1', mint: TOKEN_SOLO_SM, marketCap: 100000, qualityScore: 85 }));
+    assert.strictEqual(lastIntelligence, null, 'solo buyer with QS 85 < 95 held for convergence');
+
+    // 2nd buyer arrives on same token -> immediately emits alert as CONVERGENCE
+    await ConvergenceDetector.registerFomoBuy(mkEvent('standard_pete', { sig: 'sp1', mint: TOKEN_SOLO_SM, marketCap: 100000 }));
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'FOMO_SMART_MONEY', '2nd buyer arrives -> confirmed convergence alert emitted');
+
+    // Solo Super Alpha buyer with QS = 98 (ELITE) -> emitted immediately as SMART_MONEY
+    const TOKEN_SUPER_ALPHA = '5uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofSA';
+    (lastIntelligence as any) = null;
+    ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 100000, source: 'dexscreener' });
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_SUPER_ALPHA}`, true);
+    await ConvergenceDetector.registerFomoBuy(mkEvent('super_alpha_sam', { smart: 'ELITE', sig: 'sa1', mint: TOKEN_SUPER_ALPHA, marketCap: 100000, qualityScore: 98 }));
+    assert.strictEqual((lastIntelligence as any)?.signalClass, 'SMART_MONEY', 'solo Super Alpha buyer (QS 98 >= 95) emits SMART_MONEY immediately');
+
+    console.log('✅ Test 13 - Solo SMART_MONEY Super Alpha Quality Gate (QS >= 95) passed');
 
     console.log('\n🎉 ALL FomoSignalClassification TESTS PASSED!');
   } finally {

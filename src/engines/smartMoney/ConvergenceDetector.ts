@@ -449,7 +449,22 @@ export class ConvergenceDetectorService {
         return;
       }
 
-      // Gate B: Pump.fun Graduation Dump Zone ($35K - $55K MC)
+      // Gate B: Solo SMART_MONEY Super Alpha Quality Gate (Option 3: QS >= 95 or Top Trader)
+      // When a single buyer generates a SMART_MONEY signal without group convergence,
+      // require Super Alpha caliber (QualityScore >= 95 or Top Trader status) to ensure
+      // an 80%+ solo WinRate. Standard/mid-tier traders (QS < 95) are held for 2nd buyer confirmation.
+      if (effectiveClass === 'SMART_MONEY' && !evidence.hasTopTrader) {
+        const soloQuality = soloBuyer.qualityScore ?? 0;
+        const MIN_SOLO_SMART_MONEY_QS = 95;
+        if (soloQuality < MIN_SOLO_SMART_MONEY_QS) {
+          logger.info(
+            `[SOLO_SMART_MONEY_SUPER_ALPHA_GATE] HOLD alert for ${item.mint} (@${soloBuyer.handle} QS ${soloQuality.toFixed(0)} < ${MIN_SOLO_SMART_MONEY_QS} Super Alpha floor — holding for convergence)`
+          );
+          return;
+        }
+      }
+
+      // Gate C: Pump.fun Graduation Dump Zone ($35K - $55K MC)
       // Techo de curva pump.fun where creators/snipers dump upon Raydium migration.
       // Requires confirmed Smart Money with good track record or multi-buyer convergence.
       const isGraduationZone = mcAtTrigger >= 35000 && mcAtTrigger <= 55000;
