@@ -156,6 +156,29 @@ export class SmartWalletPerformanceTrackerCron {
     const mid = Math.floor(roisArr.length / 2);
     wallet.medianROI = roisArr.length % 2 !== 0 ? roisArr[mid] : (roisArr[mid - 1] + roisArr[mid]) / 2;
 
+    // ── Time-windowed ROI (roi7d / roi30d) ──────────────────────────────
+    // Uses latestRoi (current ROI since signal entry) rather than peakRoi
+    // to reflect actual returns, not hypothetical best-case exits.
+    const nowMs = Date.now();
+    const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+    const rois7d: number[] = [];
+    const rois30d: number[] = [];
+    for (const b of buys as any[]) {
+      const roi = roiByMint.get(b.tokenMint);
+      const latestRoi = roi?.latestRoi;
+      if (typeof latestRoi !== 'number') continue;
+      const ageMs = nowMs - new Date(b.detectedAt).getTime();
+      if (ageMs <= THIRTY_DAYS_MS) rois30d.push(latestRoi);
+      if (ageMs <= SEVEN_DAYS_MS) rois7d.push(latestRoi);
+    }
+    if (rois7d.length > 0) {
+      wallet.roi7d = rois7d.reduce((s, v) => s + v, 0) / rois7d.length;
+    }
+    if (rois30d.length > 0) {
+      wallet.roi30d = rois30d.reduce((s, v) => s + v, 0) / rois30d.length;
+    }
+
     wallet.lastEvaluatedAt = new Date();
     await wallet.save();
 
