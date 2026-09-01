@@ -33,7 +33,14 @@ fomo-scraper  →  fomo-resolver-api  →  FomoFeedSignalSource  →  Convergenc
 
 > **REGLA #1 — RPCs EN FREETIER:** Todos los endpoints RPC de Solana operan bajo planes **Free Tier** (Helius, Alchemy, Shyft/GetBlock, QuickNode, ValidationCloud). Cada uno tiene límites durísimos: 10 req/s en Helius, créditos diarios limitados en el resto. **NUNCA** introduzcas bucles de polling intensivos, consultas paralelas masivas, ni modifiques los valores de rate-limiting (`RPC_MAX_TOKENS`, `RPC_REFILL_RATE`) sin autorización explícita. Siempre usa `RpcPoolManager` y respeta las cuarentenas de 60s por 429. Esto aplica SOLO a las conexiones RPC — otros servicios (MongoDB, Redis, VPS) no están limitados por Free Tier.
 
-> **REGLA #2 — JAMÁS BUILD LOCAL (no emitir `dist/`):** El código TypeScript **NO se compila a `dist/` localmente**. No ejecutes `npm run build` ni `tsc` (sin `--noEmit`). Todo el build ocurre remotamente vía **GitHub Actions** (`.github/workflows/deploy.yml`). Escribe TypeScript correcto, haz commit, y empuja. El CI/CD se encarga del resto. (Puedes ejecutar `npx tsc --noEmit` como *typecheck* — eso no emite archivos.)
+> **REGLA #2 — PROHIBIDO EL BUILD LOCAL (NO EMITIR `dist/` NI COMPILAR EN EL SERVIDOR):**
+> ⛔ **NO SE HACE BUILD LOCALMENTE.**
+> ⛔ **ESTÁ ESTRICTAMENTE PROHIBIDO EJECUTAR `npm run build` o `tsc` (sin `--noEmit`) EN ESTA INSTANCIA / VPS.**
+> 🚀 **TODO EL DESPLIEGUE SE HACE EXCLUSIVAMENTE A TRAVÉS DEL WORKFLOW DE GITHUB ACTIONS (`.github/workflows/deploy.yml`).**
+> Cuando un desarrollador o agente IA realiza cambios en el código TypeScript:
+> 1. Solo se permite verificar tipos con `npx tsc --noEmit` (sin emitir archivos).
+> 2. Se hace `git add .`, `git commit` y `git push origin main`.
+> 3. El runner de GitHub Actions compila el proyecto en sus propios servidores y sincroniza los artefactos vía SSH a la instancia para reiniciar PM2.
 
 > **REGLA #3 — RAM LIMITADA (VPS DE BAJO PERFIL):** El VPS tiene memoria RAM **extremadamente limitada**. Los procesos PM2 están configurados con límites estrictos (ver `ecosystem.config.js`): `pulse-fomo` (128MB heap, 192MB restart), `pulse-crons` (128MB heap, 192MB restart), `pulse-bot` (96MB heap, 160MB restart), `fomo-resolver-api` (96MB heap, 160MB restart). **NUNCA** introduzcas dependencias pesadas, cargues datasets grandes en memoria, ejecutes múltiples procesos hijo simultáneos, ni uses `--max-old-space-size` por encima de los valores actuales. Si necesitas procesar datos grandes, usa streams, cursores de MongoDB con `batchSize`, o procesamiento por lotes. Optimiza siempre para el perfil más bajo de RAM posible.
 
@@ -54,9 +61,15 @@ fomo-scraper  →  fomo-resolver-api  →  FomoFeedSignalSource  →  Convergenc
 
 ---
 
-## 3. Deployment Workflow (REGLA GLOBAL #2)
+## 3. Deployment Workflow (REGLA GLOBAL #2 INQUEBRANTABLE)
 
-*   **NO LOCAL BUILDS — USE GITHUB ACTIONS:** The TypeScript codebase compiles and builds exclusively via GitHub Actions (`.github/workflows/deploy.yml`). **NEVER** run `npm run build` or bare `tsc` (use `npx tsc --noEmit` only to typecheck). Write correct TypeScript, stage the files, commit, and push to `main`. The remote CI/CD pipeline handles compilation and PM2 restart automatically.
+*   ⛔ **CERO BUILDS LOCALES EN EL VPS / SERVIDOR:**
+    *   **NUNCA** ejecutes `npm run build` ni `tsc` dentro de este servidor.
+    *   Cualquier comando que genere o sobreescriba `dist/` localmente ensucia el entorno e invalida el ciclo de vida gestionado por CI/CD.
+    *   La única validación local permitida es: `npx tsc --noEmit` (solo chequeo estático de tipos, no emite código ni consume disco).
+*   🚀 **TODO EL DESPLIEGUE SE HACE A TRAVÉS DEL WORKFLOW DE GITHUB ACTIONS:**
+    *   Todo cambio se envía con `git commit` y `git push origin main`.
+    *   El archivo `.github/workflows/deploy.yml` es el único responsable de compilar el código TypeScript en los runners de GitHub, limpiar remotamente `dist/`, transferir los binarios compilados y reiniciar los procesos PM2 con `--env production`.
 
 ---
 
