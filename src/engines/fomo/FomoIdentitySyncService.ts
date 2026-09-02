@@ -106,6 +106,69 @@ class FomoIdentitySyncService {
   }
 
   /**
+   * Sync every active+verified identity into the SmartWallet collection so the
+   * reputation engine and the top-20 auto-calibration can SEE them.
+   *
+   * WHY: wallets only appear on top lists when a SmartWallet doc exists with a
+   * fomoHandle. Identities resolved after the one-time backfill never got a doc,
+   * so strong traders (e.g. 115 live wins) were invisible to the top-20.
+   *
+   * Only wallets that NEED sync are touched each run (no doc, or doc not linked
+   * to this handle) — FomoIdentity is canonical, so it wins on conflict.
+   */
+  public async syncActiveVerifiedIdentities(): Promise<{
+    total: number;
+    toSync: number;
+    synced: number;
+    failed: number;
+  }> {
+    const identities = await FomoIdentity.find({ isActive: true, verified: true })
+      .select('handle wallet followers')
+      .lean();
+
+    // Existing SmartWallet docs (address → doc), to only sync the gap.
+    const docs = await SmartWallet.find({}).select('address fomoHandle').lean();
+    const docByWallet = new Map((docs as any[]).map((d) => [d.address, d]));
+
+    const norm = (h: string) => String(h).toLowerCase().replace(/^@+/, '').trim();
+
+    // One wallet can be shared by several historical handles; keep the active
+    // identity with most followers as the canonical link for that wallet.
+    const walletToIdentity = new Map<string, any>();
+    for (const id of identities as any[]) {
+      const existing = docByWallet.get(id.wallet);
+      const handle = norm(id.handle);
+      const existingHandle = existing ? norm(existing.fomoHandle || '') : '';
+      const needsSync = !existing || !existingHandle || existingHandle !== handle;
+      if (!needsSync) continue;
+
+      const current = walletToIdentity.get(id.wallet);
+      if (!current || (id.followers || 0) > (current.followers || 0)) {
+        walletToIdentity.set(id.wallet, id);
+      }
+    }
+
+    let synced = 0;
+    let failed = 0;
+    for (const id of walletToIdentity.values()) {
+      try {
+        await this.syncIdentityToSmartWallet(id.handle, id.wallet);
+        synced++;
+      } catch (err: any) {
+        failed++;
+        logger.error(`[FOMO_SYNC] Error syncing active identity ${id.handle}→${id.wallet}: ${err.message}`);
+      }
+    }
+
+    logger.info(
+      `[FOMO_SYNC] Active-identity sync: ${identities.length} active verified, ` +
+      `${walletToIdentity.size} needed sync, ${synced} synced, ${failed} failed`
+    );
+
+    return { total: identities.length, toSync: walletToIdentity.size, synced, failed };
+  }
+
+  /**
    * Batch sync multiple identities. Used after bulk resolutions.
    */
   public async syncBatch(identities: Array<{ handle: string; wallet: string }>): Promise<void> {

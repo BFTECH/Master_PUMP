@@ -27,6 +27,7 @@ import { dailyClassReportCron } from '../workers/DailyClassReportCron';
 import { weeklyClassReportCron } from '../workers/WeeklyClassReportCron';
 import { dailyTopTraderCron } from '../workers/DailyTopTraderCron';
 import { topTradersAutoCalibrationCron } from '../workers/TopTradersAutoCalibrationCron';
+import { fomoIdentitySyncCron } from '../workers/FomoIdentitySyncCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -54,6 +55,10 @@ async function startCrons() {
 
   // Start Smart Wallet Performance Tracker cron (every 30 min)
   smartWalletPerformanceTrackerCron.start();
+
+  // Start FOMO Identity → SmartWallet sync cron (every 30 min) so newly
+  // resolved identities get SmartWallet docs and can qualify for top lists.
+  fomoIdentitySyncCron.start();
 
   // Start Top Traders Hourly Auto-Calibration Cron (runs every hour, strict >= 4 wins, 100% WR)
   topTradersAutoCalibrationCron.start();
