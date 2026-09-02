@@ -37,7 +37,7 @@ async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
       tokenMint: event.tokenMint,
       signature: event.signature,
       solSpent: event.quoteSymbol === 'USDC' || event.quoteSymbol === 'USDT'
-        ? (event.quoteSpent || event.baseAmount || 0) / 145
+        ? (event.quoteSpent || event.baseAmount || 0) / config.solUsdPrice
         : (event.baseAmount || 0),
       quoteSpent: event.quoteSpent ?? event.baseAmount ?? 0,
       quoteSymbol: event.quoteSymbol || 'SOL',

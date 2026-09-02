@@ -72,6 +72,11 @@ export const config = {
   pumpPortalApiKey: process.env.PUMPPORTAL_API_KEY || '',
   pumpPortalWsUrl: process.env.PUMPPORTAL_WS_URL || 'wss://pumpportal.fun/api/data',
   pumpDevApiKey: process.env.PUMPDEV_API_KEY || '',
+
+  // SOL price (USD) used to normalize USDC/USDT quote amounts into a
+  // SOL-equivalent for conviction gates and reports. Configurable so it can
+  // track the real market price without code changes.
+  solUsdPrice: parseFloat(process.env.SOL_USD_PRICE || '145') || 145,
   
   // FomoScan API
   fomoScanApiKey: process.env.FOMOSCAN_API_KEY || '',

@@ -109,6 +109,10 @@ export class SmartWalletPerformanceTrackerCron {
     }).sort({ detectedAt: -1 }).limit(200).lean();
 
     if (buys.length === 0) {
+      // No activity in the window → reset windowed ROIs so stale values from a
+      // previous cycle don't linger (BUG-5 fix).
+      wallet.roi7d = 0;
+      wallet.roi30d = 0;
       wallet.lastEvaluatedAt = new Date();
       await wallet.save();
       return false;
@@ -174,9 +178,14 @@ export class SmartWalletPerformanceTrackerCron {
     }
     if (rois7d.length > 0) {
       wallet.roi7d = rois7d.reduce((s, v) => s + v, 0) / rois7d.length;
+    } else {
+      // All buys aged out of the 7-day window on this cycle → no stale ROI.
+      wallet.roi7d = 0;
     }
     if (rois30d.length > 0) {
       wallet.roi30d = rois30d.reduce((s, v) => s + v, 0) / rois30d.length;
+    } else {
+      wallet.roi30d = 0;
     }
 
     wallet.lastEvaluatedAt = new Date();

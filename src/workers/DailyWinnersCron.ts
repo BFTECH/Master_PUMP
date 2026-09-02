@@ -73,7 +73,7 @@ export class DailyWinnersCron {
       const rawAmt = b.quoteSpent !== undefined
         ? b.quoteSpent
         : (sym === 'USDC' || sym === 'USDT'
-            ? (b.solSpent > 50 ? b.solSpent : b.solSpent * 145)
+            ? (b.solSpent > 50 ? b.solSpent : b.solSpent * config.solUsdPrice)
             : b.solSpent || 0);
 
       let solSpent = 0;

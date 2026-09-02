@@ -338,9 +338,11 @@ async function main() {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: true, handle, wallet: address }));
         } catch (e) {
-          console.error('[STANDALONE] /identity-resolve error:', e.message);
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+          // Report the REAL failure (e.g. duplicate-key / DB errors) instead of
+          // a misleading generic "Invalid JSON payload" — the scraper logs this.
+          console.error('[STANDALONE] /identity-resolve error:', e?.message || e);
+          res.writeHead(e && e.code === 11000 ? 409 : 400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: e && e.message ? e.message : 'Unknown error' }));
         }
       });
       return;

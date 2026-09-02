@@ -242,9 +242,9 @@ export class ConvergenceDetectorService {
     if (!item.uniqueBuyers.has(event.wallet)) {
       const quoteSymbol = event.quoteSymbol || 'SOL';
       const quoteSpent = event.quoteSpent ?? event.baseAmount ?? 0;
-      // If quote is USDC/USDT, normalize to SOL equivalent (using ~$145/SOL) for internal conviction logic
+      // If quote is USDC/USDT, normalize to SOL equivalent (config.solUsdPrice) for internal conviction logic
       const solSpent = (quoteSymbol === 'USDC' || quoteSymbol === 'USDT')
-        ? quoteSpent / 145
+        ? quoteSpent / config.solUsdPrice
         : (event.baseAmount || 0);
 
       item.uniqueBuyers.set(event.wallet, { 
