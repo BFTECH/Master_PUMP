@@ -5,6 +5,7 @@ import FomoSignalRoi from '../models/FomoSignalRoi';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
+import { getSolUsdPrice } from '../shared/solPrice';
 
 export class DailyWinnersCron {
   private isRunning = false;
@@ -73,7 +74,7 @@ export class DailyWinnersCron {
       const rawAmt = b.quoteSpent !== undefined
         ? b.quoteSpent
         : (sym === 'USDC' || sym === 'USDT'
-            ? (b.solSpent > 50 ? b.solSpent : b.solSpent * config.solUsdPrice)
+            ? (b.solSpent > 50 ? b.solSpent : b.solSpent * getSolUsdPrice())
             : b.solSpent || 0);
 
       let solSpent = 0;

@@ -1,5 +1,6 @@
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
+import { getSolUsdPrice } from '../../shared/solPrice';
 import { MetricsCollector } from '../../shared/metrics';
 import { FomoBuyEvent } from '../fomo/types';
 import { signalSourceGate } from '../fomo/SignalSourceGate';
@@ -242,9 +243,9 @@ export class ConvergenceDetectorService {
     if (!item.uniqueBuyers.has(event.wallet)) {
       const quoteSymbol = event.quoteSymbol || 'SOL';
       const quoteSpent = event.quoteSpent ?? event.baseAmount ?? 0;
-      // If quote is USDC/USDT, normalize to SOL equivalent (config.solUsdPrice) for internal conviction logic
+      // If quote is USDC/USDT, normalize to SOL equivalent (live SOL price) for internal conviction logic
       const solSpent = (quoteSymbol === 'USDC' || quoteSymbol === 'USDT')
-        ? quoteSpent / config.solUsdPrice
+        ? quoteSpent / getSolUsdPrice()
         : (event.baseAmount || 0);
 
       item.uniqueBuyers.set(event.wallet, { 

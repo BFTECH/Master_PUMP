@@ -14,6 +14,7 @@ dotenv.config();
 import { connectDB } from '../../utils/db';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
+import { getSolUsdPrice } from '../../shared/solPrice';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
 import { fomoFeedSignalSource } from './FomoFeedSignalSource';
 import { fomoAlertService } from './FomoAlertService';
@@ -37,7 +38,7 @@ async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
       tokenMint: event.tokenMint,
       signature: event.signature,
       solSpent: event.quoteSymbol === 'USDC' || event.quoteSymbol === 'USDT'
-        ? (event.quoteSpent || event.baseAmount || 0) / config.solUsdPrice
+        ? (event.quoteSpent || event.baseAmount || 0) / getSolUsdPrice()
         : (event.baseAmount || 0),
       quoteSpent: event.quoteSpent ?? event.baseAmount ?? 0,
       quoteSymbol: event.quoteSymbol || 'SOL',

@@ -74,9 +74,12 @@ export const config = {
   pumpDevApiKey: process.env.PUMPDEV_API_KEY || '',
 
   // SOL price (USD) used to normalize USDC/USDT quote amounts into a
-  // SOL-equivalent for conviction gates and reports. Configurable so it can
-  // track the real market price without code changes.
+  // SOL-equivalent for conviction gates and reports. This is only a
+  // bootstrap/fallback: src/shared/solPrice.ts refreshes the live price
+  // automatically (CoinGecko → Coinbase) every solPriceRefreshMs.
   solUsdPrice: parseFloat(process.env.SOL_USD_PRICE || '145') || 145,
+  // How often the live SOL/USD price is re-fetched from the free providers.
+  solPriceRefreshMs: parseInt(process.env.SOL_PRICE_REFRESH_MS || (10 * 60 * 1000).toString(), 10),
   
   // FomoScan API
   fomoScanApiKey: process.env.FOMOSCAN_API_KEY || '',
