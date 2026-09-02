@@ -10,6 +10,7 @@ import { logger } from '../../shared/logger';
 export interface TokenIntelligence {
   marketCap: number;
   symbol?: string;
+  name?: string;
   priceUsd?: number;
   liquidityUsd?: number;
   volume24h?: number;
@@ -23,6 +24,7 @@ export interface TokenIntelligence {
 export interface TokenInfo {
   marketCap: number;
   symbol?: string;
+  name?: string;
 }
 
 const PUMP_FUN_COIN_API = 'https://frontend-api-v3.pump.fun/coins';
@@ -77,11 +79,12 @@ export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
   // 3. Token collection (main pipeline fallback)
   try {
     const Token = require('../../models/Token').default;
-    const token = await Token.findOne({ mint }, { marketcap: 1, symbol: 1 }).lean();
+    const token = await Token.findOne({ mint }, { marketcap: 1, symbol: 1, name: 1 }).lean();
     if (token && token.marketcap && token.marketcap > 0) {
       return {
         marketCap: token.marketcap,
         symbol: token.symbol || undefined,
+        name: token.name || undefined,
         holders: rugHolders,
         source: 'token_collection',
       };
@@ -103,6 +106,7 @@ async function fetchFromPumpFun(mint: string): Promise<TokenIntelligence | null>
         return {
           marketCap: data.usd_market_cap,
           symbol: data.symbol || undefined,
+          name: data.name || undefined,
           priceUsd: Number(data.price_usd) || undefined,
           volume24h: Number(data.volume_24h) || undefined,
           holders: Number.isFinite(holders) && holders > 0 ? holders : undefined,
@@ -165,6 +169,7 @@ async function fetchFromDexScreener(mint: string): Promise<TokenIntelligence | n
     return {
       marketCap: mc,
       symbol: pair?.baseToken?.symbol || undefined,
+      name: pair?.baseToken?.name || undefined,
       priceUsd: Number(pair?.priceUsd) || undefined,
       liquidityUsd: Number(pair?.liquidity?.usd) || undefined,
       volume24h: Number(pair?.volume?.h24) || undefined,

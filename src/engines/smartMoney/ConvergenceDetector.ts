@@ -69,6 +69,7 @@ export interface SignalEvidence {
 export interface ConvergenceBufferItem {
   mint: string;
   tokenSymbol?: string;
+  tokenName?: string;
   uniqueBuyers: Map<string, BuyerInfo>; // wallet -> BuyerInfo
   firstBuyAt: number;
   lastBuyAt: number;
@@ -108,8 +109,7 @@ export class ConvergenceDetectorService {
     if (!this.cleanupTimer) {
       // Restore state from MongoDB
       try {
-        const now = new Date();
-        const storedStates = await FomoConvergenceState.find({ expiresAt: { $gt: now } }).lean();
+        const storedStates = await FomoConvergenceState.find({ expiresAt: { $gt: new Date() } }).lean();
         let restoredCount = 0;
         for (const state of storedStates) {
           const uniqueBuyersMap = new Map<string, BuyerInfo>();
@@ -120,6 +120,7 @@ export class ConvergenceDetectorService {
           this.buffer.set(state.mint, {
              mint: state.mint,
              tokenSymbol: state.tokenSymbol,
+             tokenName: (state as any).tokenName,
              firstBuyAt: state.firstBuyAt.getTime(),
              lastBuyAt: state.lastBuyAt.getTime(),
              secondBuyerAt: state.secondBuyerAt ? state.secondBuyerAt.getTime() : undefined,
@@ -202,6 +203,7 @@ export class ConvergenceDetectorService {
       item = {
         mint: event.tokenMint,
         tokenSymbol: event.tokenSymbol,
+        tokenName: event.tokenName,
         uniqueBuyers: new Map(),
         firstBuyAt: realBuyMs,
         lastBuyAt: realBuyMs,
@@ -212,7 +214,8 @@ export class ConvergenceDetectorService {
       // Window expired, reset it (or we could just ignore, but resetting allows re-entry)
       item = {
         mint: event.tokenMint,
-        tokenSymbol: event.tokenSymbol,
+        tokenSymbol: event.tokenSymbol || item.tokenSymbol,
+        tokenName: event.tokenName || item.tokenName,
         uniqueBuyers: new Map(),
         firstBuyAt: realBuyMs,
         lastBuyAt: realBuyMs,
@@ -230,6 +233,7 @@ export class ConvergenceDetectorService {
       try {
         item.tokenIntelligence = await this.tokenInfoFetcher(item.mint);
         if (item.tokenIntelligence.symbol && !item.tokenSymbol) item.tokenSymbol = item.tokenIntelligence.symbol;
+        if (item.tokenIntelligence.name && !item.tokenName) item.tokenName = item.tokenIntelligence.name;
         if (item.tokenIntelligence.marketCap > 0 && !item.marketCapAtTrigger) item.marketCapAtTrigger = item.tokenIntelligence.marketCap;
         MetricsCollector.incrementFomoTokenEnrichmentSuccess();
       } catch (e: any) {

@@ -164,6 +164,7 @@ class FomoAlertService {
     try {
       const context = item ? {
         mint,
+        name: item.tokenName || item.tokenIntelligence?.name,
         symbol: item.tokenSymbol || item.tokenIntelligence?.symbol,
         marketCap: item.marketCapAtTrigger || item.tokenIntelligence?.marketCap,
         liquidityUsd: item.tokenIntelligence?.liquidityUsd,
@@ -282,9 +283,9 @@ class FomoAlertService {
       ? `Liq: ${fmtUsd(ti.liquidityUsd)} · Vol24h: ${fmtUsd(ti.volume24h)} · Holders: ${ti.holders ?? 'N/A'}`
       : 'N/A';
 
-    // First Buy in Venezuela local time (America/Caracas, UTC-4, no DST).
-    const veTime = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Caracas',
+    // First Buy in Universal UTC time.
+    const utcTime = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
@@ -299,11 +300,17 @@ class FomoAlertService {
       ? `${Math.round(latencyMs / 60000)}m ago`
       : `${Math.round(latencyMs / 1000)}s ago`;
 
+    const tokenNameStr = item.tokenName || item.tokenIntelligence?.name;
+    const tokenSymbolStr = item.tokenSymbol || item.tokenIntelligence?.symbol || '???';
+    const tokenDisplay = tokenNameStr
+      ? `${tokenNameStr} ($${tokenSymbolStr})`
+      : `$${tokenSymbolStr}`;
+
     return `
 ${title}
 
 🟢 <b>BUY</b>
-Token: <a href="${dexToken}">$${item.tokenSymbol || '???'}</a>
+Token: <a href="${dexToken}">${tokenDisplay}</a>
 MC: ${mcStr}
 Score: ${intelligence.rawScore}/100
 Confidence: ${(intelligence.calibratedProb * 100).toFixed(1)}%
@@ -319,7 +326,7 @@ CONVERGENCE: ${uniqueWallets} wallet${uniqueWallets === 1 ? '' : 's'} / ${convSt
 TOKEN: ${tokenLine}
 
 💰 <b>Total Inflow:</b> ${totalInflowStr}
-⏱ <b>First Buy (UTC-4):</b> ${veTime} (${latencyStr})
+⏱ <b>First Buy:</b> ${utcTime} UTC (${latencyStr})
 `.trim();
   }
 }

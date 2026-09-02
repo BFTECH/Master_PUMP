@@ -229,9 +229,9 @@ export class DailyClassReportCron {
     const tp50Pct = allWithRoi.length > 0 ? ((tp50Count / allWithRoi.length) * 100).toFixed(0) : '0';
     const tp100Pct = allWithRoi.length > 0 ? ((tp100Count / allWithRoi.length) * 100).toFixed(0) : '0';
 
-    // Formato de fecha en hora local de Venezuela
-    const dateStr = new Intl.DateTimeFormat('es-VE', {
-      timeZone: 'America/Caracas',
+    // Date formatting (Universal UTC)
+    const dateStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
       day: 'numeric',
       month: 'long',
       year: 'numeric'

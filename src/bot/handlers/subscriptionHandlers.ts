@@ -33,25 +33,43 @@ export async function handlePublicStart(ctx: Context) {
   const firstName = ctx.from.first_name;
 
   try {
+    if (ctx.callbackQuery) {
+      await ctx.answerCbQuery().catch(() => {});
+    }
+
     const subscriber = await SubscriptionService.getOrCreateSubscriber(telegramId, username, firstName);
 
     // Case A: Active subscriber or existing trial / grace period
     if (subscriber.status === 'active' || subscriber.status === 'trial' || subscriber.status === 'grace_period') {
       const statusData = SubscriptionService.formatAccountStatus(subscriber);
-      await ctx.reply(statusData.body, {
-        parse_mode: 'HTML',
-        ...statusData.keyboard,
-      });
+      if (ctx.callbackQuery) {
+        await ctx.editMessageText(statusData.body, {
+          parse_mode: 'HTML',
+          ...statusData.keyboard,
+        }).catch(() => ctx.reply(statusData.body, { parse_mode: 'HTML', ...statusData.keyboard }));
+      } else {
+        await ctx.reply(statusData.body, {
+          parse_mode: 'HTML',
+          ...statusData.keyboard,
+        });
+      }
       return;
     }
 
     // Case B: User already used their trial and was kicked or expired
     if (subscriber.status === 'kicked' || subscriber.status === 'expired' || subscriber.trialStartedAt) {
       const statusData = SubscriptionService.formatAccountStatus(subscriber);
-      await ctx.reply(statusData.body, {
-        parse_mode: 'HTML',
-        ...statusData.keyboard,
-      });
+      if (ctx.callbackQuery) {
+        await ctx.editMessageText(statusData.body, {
+          parse_mode: 'HTML',
+          ...statusData.keyboard,
+        }).catch(() => ctx.reply(statusData.body, { parse_mode: 'HTML', ...statusData.keyboard }));
+      } else {
+        await ctx.reply(statusData.body, {
+          parse_mode: 'HTML',
+          ...statusData.keyboard,
+        });
+      }
       return;
     }
 
@@ -83,12 +101,25 @@ export async function handlePublicStart(ctx: Context) {
       Markup.button.callback('✅ I already joined', 'sub:check_joined'),
       Markup.button.callback('📊 My Account', 'sub:my_status'),
     ]);
-    buttons.push([Markup.button.callback('💳 View Payment Options', 'sub:pay_options')]);
+    buttons.push([
+      Markup.button.callback('💳 View Payment Options', 'sub:pay_options'),
+      Markup.button.callback('❓ Help & Support', 'sub:help'),
+    ]);
 
-    await ctx.reply(welcomeText, {
-      parse_mode: 'HTML',
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
-    });
+    if (ctx.callbackQuery) {
+      await ctx.editMessageText(welcomeText, {
+        parse_mode: 'HTML',
+        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      }).catch(() => ctx.reply(welcomeText, {
+        parse_mode: 'HTML',
+        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      }));
+    } else {
+      await ctx.reply(welcomeText, {
+        parse_mode: 'HTML',
+        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      });
+    }
   } catch (err: any) {
     logger.error(`[SUBSCRIPTION_HANDLER] Error in /start for ${telegramId}: ${err?.message || err}`);
     await ctx.reply('⚠️ An error occurred while processing your request. Please try again with /start.');
@@ -156,8 +187,8 @@ export async function handlePayOptions(ctx: Context) {
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('💵 USDC (Solana)', 'sub:pay_usdc'), Markup.button.callback('◎ SOL (Solana)', 'sub:pay_sol')],
-    [Markup.button.callback('❓ How it works', 'sub:help')],
-    [Markup.button.callback('⬅️ Back to My Account', 'sub:my_status')],
+    [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('📊 My Account', 'sub:my_status')],
+    [Markup.button.callback('❓ Help & Support', 'sub:help')],
   ]);
 
   if (ctx.callbackQuery) {
@@ -192,7 +223,11 @@ export async function handlePayUsdc(ctx: Context) {
       buttons.push([Markup.button.url('📱 Pay with Phantom / Wallet', quote.phantomDeepLink)]);
     }
     buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_usdc')]);
-    buttons.push([Markup.button.callback('⬅️ Choose another currency', 'sub:pay_options')]);
+    buttons.push([
+      Markup.button.callback('🏠 Home', 'sub:home'),
+      Markup.button.callback('⬅️ Payment Options', 'sub:pay_options'),
+    ]);
+    buttons.push([Markup.button.callback('❓ Help & Support', 'sub:help')]);
 
     if (ctx.callbackQuery) {
       await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: Markup.inlineKeyboard(buttons).reply_markup }).catch(() => {});
@@ -225,7 +260,7 @@ export async function handlePaySol(ctx: Context) {
       `<b>Treasury Wallet:</b>\n` +
       `<code>${quote.treasuryWallet}</code>\n\n` +
       `⚠️ <i>Amount calculated using live price ($${quote.priceUsd.toFixed(2)} USD/SOL) with a 2% tolerance.\n` +
-      `Quote valid for 15 minutes.</i>\n\n` +
+      `Quote valid for 10 minutes.</i>\n\n` +
       `After sending payment:`;
 
     const buttons: any[] = [];
@@ -233,7 +268,11 @@ export async function handlePaySol(ctx: Context) {
       buttons.push([Markup.button.url('📱 Pay with Phantom / Wallet', quote.phantomDeepLink)]);
     }
     buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_sol')]);
-    buttons.push([Markup.button.callback('⬅️ Choose another currency', 'sub:pay_options')]);
+    buttons.push([
+      Markup.button.callback('🏠 Home', 'sub:home'),
+      Markup.button.callback('⬅️ Payment Options', 'sub:pay_options'),
+    ]);
+    buttons.push([Markup.button.callback('❓ Help & Support', 'sub:help')]);
 
     if (ctx.callbackQuery) {
       await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: Markup.inlineKeyboard(buttons).reply_markup }).catch(() => {});
@@ -257,7 +296,10 @@ export async function handlePromptTx(ctx: Context, method: 'USDC' | 'SOL') {
     `<i>Example: 4uQeV8j4...</i>\n\n` +
     `Our system will verify the transaction directly on-chain in seconds.`;
 
-  const keyboard = Markup.inlineKeyboard([[Markup.button.callback('⬅️ Cancel', 'sub:pay_options')]]);
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('⬅️ Cancel', 'sub:pay_options')],
+    [Markup.button.callback('❓ Help & Support', 'sub:help')],
+  ]);
 
   if (ctx.callbackQuery) {
     await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard }).catch(() => {});
@@ -407,8 +449,8 @@ export async function handlePublicHelp(ctx: Context) {
     `You get a 2-hour grace period to renew before being automatically removed.`;
 
   const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('📊 My Account', 'sub:my_status')],
     [Markup.button.callback('💳 View Payment Options', 'sub:pay_options')],
-    [Markup.button.callback('📊 My Account', 'sub:my_status')],
   ]);
 
   if (ctx.callbackQuery) {
@@ -424,6 +466,7 @@ export async function handlePublicHelp(ctx: Context) {
  */
 export function registerSubscriptionHandlers(bot: Telegraf) {
   // Navigation callbacks
+  bot.action('sub:home', handlePublicStart);
   bot.action('sub:my_status', handlePublicStatus);
   bot.action('sub:pay_options', handlePayOptions);
   bot.action('sub:pay_usdc', handlePayUsdc);

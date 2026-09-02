@@ -74,9 +74,9 @@ export class DailyTopTraderCron {
     const reputation = topTrader.reputation === 'ELITE' ? 'ELITE 🧠' : (topTrader.reputation || 'N/A');
     const walletAddress = topTrader.walletAddress || 'N/A';
 
-    // Date formatting (America/Caracas / UTC-4)
+    // Date formatting (UTC)
     const dateStr = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Caracas',
+      timeZone: 'UTC',
       day: 'numeric',
       month: 'short',
       year: 'numeric'
@@ -84,7 +84,7 @@ export class DailyTopTraderCron {
 
     // 2. Build HTML message
     let msg = `👑 <b>ELITE TOP TRADER #1: <a href="https://fomo.family/profile/${handle}">@${handle}</a></b>\n`;
-    msg += `🗓️ <i>${dateStr} • 1:00 PM VET</i>\n`;
+    msg += `🗓️ <i>${dateStr} • 17:00 UTC</i>\n`;
     msg += `━━━━━━━━━━━━━━\n\n`;
 
     msg += `📊 <b>VERIFIED STATS (Live ROI):</b>\n`;

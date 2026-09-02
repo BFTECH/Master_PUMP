@@ -211,7 +211,7 @@ export class WeeklyClassReportCron {
     const tp100Pct = allWithRoi.length > 0 ? ((tp100Count / allWithRoi.length) * 100).toFixed(0) : '0';
 
     const dateStr = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Caracas',
+      timeZone: 'UTC',
       day: 'numeric',
       month: 'short',
       year: 'numeric'

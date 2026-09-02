@@ -130,8 +130,9 @@ export class SubscriptionService {
         `You can renew early at any time; your remaining days will be preserved.`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('🔄 Renew Membership', 'sub:pay_options')],
-        [Markup.button.callback('❓ Help / Support', 'sub:help')],
+        [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
+        [Markup.button.callback('💎 Renew Membership', 'sub:pay_options')],
+        [Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
 
       return { title: '🟢 YOUR ACCESS', body, hasAccess: true, keyboard };
@@ -156,8 +157,9 @@ export class SubscriptionService {
         `200 USDC / 30 days`;
 
       const keyboard = Markup.inlineKeyboard([
+        [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
         [Markup.button.callback('💳 View Payment Options', 'sub:pay_options')],
-        [Markup.button.callback('🔄 Refresh', 'sub:my_status')],
+        [Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
 
       return { title: '🟢 YOUR ACCESS', body, hasAccess: true, keyboard };
@@ -182,7 +184,8 @@ export class SubscriptionService {
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('💳 Pay Now (200 USDC)', 'sub:pay_options')],
-        [Markup.button.callback('🔄 Refresh', 'sub:my_status')],
+        [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
+        [Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
 
       return { title: '🔴 GRACE PERIOD', body, hasAccess: true, keyboard };
@@ -198,7 +201,7 @@ export class SubscriptionService {
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('💳 Reactivate Access', 'sub:pay_options')],
-        [Markup.button.callback('❓ Support', 'sub:help')],
+        [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
 
       return { title: '🔴 ACCESS EXPIRED', body, hasAccess: false, keyboard };
@@ -215,6 +218,7 @@ export class SubscriptionService {
         ? [Markup.button.url('🚀 Enter Group', subscriber.lastInviteLink)]
         : [Markup.button.callback('🚀 Get Link', 'sub:get_invite')],
       [Markup.button.callback('🔄 Already joined, verify', 'sub:check_joined')],
+      [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('❓ Help & Support', 'sub:help')],
     ]);
 
     return { title: '⏳ PENDING', body, hasAccess: false, keyboard };
