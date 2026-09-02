@@ -138,8 +138,23 @@ class FomoIdentitySyncService {
 
     const norm = (h: string) => String(h).toLowerCase().replace(/^@+/, '').trim();
 
-    // One wallet can be shared by several historical handles; keep the active
-    // identity with most followers as the canonical link for that wallet.
+    // One wallet can be claimed by several active handles (a rename, or a shared
+    // wallet seen under two usernames). Attribute the SmartWallet to the handle
+    // FOMO is CURRENTLY resolving — freshest lastUpdated — never to a stale
+    // identity that was resolved hours/days ago: that one is not the trader the
+    // scraper is crawling today, and linking the doc to it would make the real
+    // handle invisible to top lists. Followers break ties; handle is the final
+    // deterministic tiebreak.
+    const isMoreCanonical = (a: any, b: any): boolean => {
+      const aT = new Date(a.lastUpdated || 0).getTime();
+      const bT = new Date(b.lastUpdated || 0).getTime();
+      if (aT !== bT) return aT > bT;
+      const aF = a.followers || 0;
+      const bF = b.followers || 0;
+      if (aF !== bF) return aF > bF;
+      return norm(a.handle) < norm(b.handle);
+    };
+
     const walletToIdentity = new Map<string, any>();
     for (const id of identities as any[]) {
       const existing = docByWallet.get(id.wallet);
@@ -149,7 +164,7 @@ class FomoIdentitySyncService {
       if (!needsSync) continue;
 
       const current = walletToIdentity.get(id.wallet);
-      if (!current || (id.followers || 0) > (current.followers || 0)) {
+      if (!current || isMoreCanonical(id, current)) {
         walletToIdentity.set(id.wallet, id);
       }
     }
