@@ -129,7 +129,7 @@ class FomoIdentitySyncService {
     failed: number;
   }> {
     const identities = await FomoIdentity.find({ isActive: true, verified: true })
-      .select('handle wallet followers')
+      .select('handle wallet followers lastUpdated')
       .lean();
 
     // Existing SmartWallet docs (address → doc), to only sync the gap.
