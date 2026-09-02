@@ -29,6 +29,15 @@ export interface ISmartWallet extends Document {
   wins: number;
   losses: number;
   winRate: number; // wins / (wins + losses)
+
+  // LIVE / honest metrics (current ROI, not historical peak)
+  winRateLive: number;
+  winsLive: number;
+  lossesLive: number;
+  avgRoiLive: number;
+  medianRoiLive: number;
+  evaluatedBuys: number;  // live wins + live losses
+  unresolvedBuys: number; // buys sin outcome de ROI en la ventana
   
   realizedPnL: number;
   avgROI: number;

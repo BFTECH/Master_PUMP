@@ -167,10 +167,7 @@ export class SmartWalletPerformanceTrackerCron {
         : (typeof latestMc === 'number' && latestMc > 0
             ? ((latestMc - entryMc) / entryMc) * 100
             : undefined);
-      if (liveRoi === undefined) {
-        unresolvedBuys++;
-        continue;
-      }
+      if (liveRoi === undefined) continue; // no live data → not a live win/loss, but NOT unresolved (peak resolved it)
       if (liveRoi > 0) winsLive++;
       else if (liveRoi < 0) lossesLive++;
       // exact 0% → resolved but flat: excluded from WR, included in ROI avg.
