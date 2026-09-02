@@ -5,6 +5,14 @@ import { connectDB } from '../utils/db';
 import { getRpcErrorsLast60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { RpcPoolManager, RpcEndpoint } from '../providers/RpcPoolManager';
 import { registerFomoWatchlistHandlers } from './handlers/fomoWatchlistHandlers';
+import {
+  handlePublicStart,
+  handlePublicStatus,
+  handlePayOptions,
+  handlePublicHelp,
+  handleIncomingTxText,
+  registerSubscriptionHandlers,
+} from './handlers/subscriptionHandlers';
 
 dotenv.config();
 
@@ -13,19 +21,11 @@ const bot = new Telegraf(process.env.TELEGRAM_TOKEN || '', {
 });
 // BUG-13 FIX: Removed debug console.log that leaked token metadata
 
-// ─── AUTH: ADMIN_IDS ─────────────────────────────────────────────────────────
-const ADMIN_IDS: number[] = (process.env.ADMIN_IDS || process.env.ADMIN_ID || '')
-  .split(',')
-  .map(s => parseInt(s.trim(), 10))
-  .filter(n => !isNaN(n));
+// ─── AUTH: STRICT MASTER ADMIN (1100961095) ──────────────────────────────────
+export const MASTER_ADMIN_ID = 1100961095;
 
-if (ADMIN_IDS.length === 0) {
-  console.warn('⚠️ ADVERTENCIA: ADMIN_IDS no está configurado. Ningún usuario podrá acceder al bot.');
-}
-
-const isAdmin = (ctx: Context): boolean => {
-  const userId = ctx.from?.id;
-  return !!userId && ADMIN_IDS.includes(userId);
+export const isMasterAdmin = (userId?: number): boolean => {
+  return userId === MASTER_ADMIN_ID;
 };
 
 const inviteLinkCache = new Map<number, { url: string, expiry: number }>();
@@ -34,21 +34,30 @@ const AUTH_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 // ─── AUTH MIDDLEWARE ──────────────────────────────────────────────────────────
 bot.use(async (ctx, next) => {
-  if (!ctx.from) return;
+  if (!ctx.from) return next();
   const userId = ctx.from.id;
 
-  const isHardcodedAdmin = ADMIN_IDS.includes(userId);
+  const isAdminUser = isMasterAdmin(userId);
 
-  if (!isHardcodedAdmin) {
-    if (ctx.callbackQuery && (ctx.callbackQuery as any).data === 'validate_access') {
-      await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true }).catch(() => {});
-      return;
-    }
+  // 1. Usuarios NO administradores: bifurcar hacia módulo de suscripciones
+  if (!isAdminUser) {
+    // Si intenta ejecutar cualquier callback query administrativo, bloquear de inmediato
     if (ctx.callbackQuery) {
-      await ctx.answerCbQuery().catch(() => {});
+      const data = (ctx.callbackQuery as any).data || '';
+      if (
+        data.startsWith('nav:') ||
+        data.startsWith('status:') ||
+        data.startsWith('fomo:') ||
+        data.startsWith('toggle:') ||
+        data.startsWith('settings:') ||
+        data === 'validate_access'
+      ) {
+        await ctx.answerCbQuery('🚫 Acceso Denegado.', { show_alert: true }).catch(() => {});
+        return;
+      }
     }
-    await ctx.reply(`🚫 *ACCESO DENEGADO*\n\nEste bot es privado y no estás autorizado.`, { parse_mode: 'Markdown' });
-    return;
+    // Permitir acceso a los comandos y callbacks de suscripción
+    return next();
   }
 
   let isAuthorized = false;
@@ -325,10 +334,14 @@ export async function sendOrEditDashboard(ctx: Context, isEdit: boolean = true) 
 }
 
 bot.start(async (ctx) => {
-  if (ctx.from) {
-    await ctx.deleteMessage().catch(() => {});
+  if (isMasterAdmin(ctx.from?.id)) {
+    if (ctx.from) {
+      await ctx.deleteMessage().catch(() => {});
+    }
+    await sendOrEditDashboard(ctx, false);
+  } else {
+    await handlePublicStart(ctx);
   }
-  await sendOrEditDashboard(ctx, false);
 });
 
 bot.command('id', (ctx) => {
@@ -339,17 +352,42 @@ bot.command('id', (ctx) => {
 });
 
 bot.command('menu', async (ctx) => {
-  await ctx.deleteMessage().catch(() => {});
-  await sendOrEditDashboard(ctx, false);
+  if (isMasterAdmin(ctx.from?.id)) {
+    await ctx.deleteMessage().catch(() => {});
+    await sendOrEditDashboard(ctx, false);
+  } else {
+    await handlePublicStart(ctx);
+  }
 });
 
 bot.command('status', async (ctx) => {
-  await ctx.deleteMessage().catch(() => {});
-  const { renderStatus } = require('./handlers/fomoWatchlistHandlers');
-  await renderStatus(ctx, false);
+  if (isMasterAdmin(ctx.from?.id)) {
+    await ctx.deleteMessage().catch(() => {});
+    const { renderStatus } = require('./handlers/fomoWatchlistHandlers');
+    await renderStatus(ctx, false);
+  } else {
+    await handlePublicStatus(ctx);
+  }
+});
+
+// Comandos públicos del módulo de suscripción
+bot.command('mi_cuenta', async (ctx) => {
+  await handlePublicStatus(ctx);
+});
+
+bot.command('pagar', async (ctx) => {
+  await handlePayOptions(ctx);
+});
+
+bot.command(['ayuda', 'soporte'], async (ctx) => {
+  await handlePublicHelp(ctx);
 });
 
 bot.command(['trackrecord', 'stats'], async (ctx) => {
+  if (!isMasterAdmin(ctx.from?.id)) {
+    await handlePublicStatus(ctx);
+    return;
+  }
   await ctx.deleteMessage().catch(() => {});
   try {
     const { WeeklyClassReportCron } = require('../workers/WeeklyClassReportCron');
@@ -361,7 +399,18 @@ bot.command(['trackrecord', 'stats'], async (ctx) => {
   }
 });
 
-// ─── FOMO WATCHLIST HANDLERS ────────────────────────────────────────────────
+// Listener de mensajes de texto para captura y verificación automática de firmas de pago Solana
+bot.on('text', async (ctx, next) => {
+  const handled = await handleIncomingTxText(ctx);
+  if (!handled) {
+    return next();
+  }
+});
+
+// ─── SUBSCRIPTION HANDLERS (PUBLIC) ─────────────────────────────────────────
+registerSubscriptionHandlers(bot);
+
+// ─── FOMO WATCHLIST HANDLERS (ADMIN ONLY) ───────────────────────────────────
 registerFomoWatchlistHandlers(bot);
 
 // ─── GLOBAL ERROR HANDLER ───────────────────────────────────────────────────

@@ -50,6 +50,19 @@ export const config = {
     .map(id => parseInt(id, 10)),
   pulseAlertChatId: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID || '',
 
+  // Subscription / Monetization System
+  masterAdminId: 1100961095,
+  subscriptionTreasuryWallet: process.env.SUBSCRIPTION_TREASURY_WALLET || '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R',
+  subscriptionPriceUsd: parseFloat(process.env.SUBSCRIPTION_PRICE_USD || '200'),
+  subscriptionDurationDays: parseInt(process.env.SUBSCRIPTION_DURATION_DAYS || '30', 10),
+  trialDurationHours: parseInt(process.env.TRIAL_DURATION_HOURS || '24', 10),
+  gracePeriodHours: parseInt(process.env.GRACE_PERIOD_HOURS || '2', 10),
+  trialReminder1Hours: parseInt(process.env.TRIAL_REMINDER_1_HOURS || '6', 10),
+  trialReminder2Hours: parseInt(process.env.TRIAL_REMINDER_2_HOURS || '1', 10),
+  trialReminder3Minutes: parseInt(process.env.TRIAL_REMINDER_3_MINUTES || '30', 10),
+  subscriptionRenewalReminderHours: parseInt(process.env.SUBSCRIPTION_RENEWAL_REMINDER_HOURS || '48', 10),
+  paymentPriceTolerancePercent: parseFloat(process.env.PAYMENT_PRICE_TOLERANCE_PERCENT || '2'),
+
   // RPCs — Primary (Helius) + Secondary/Fallback (Alchemy)
   heliusRpcUrl: process.env.HELIUS_RPC_URL_1 || process.env.HELIUS_RPC_URL || '',
   alchemyRpcUrl: process.env.ALCHEMY_RPC_URL || process.env.SOLANA_RPC_URL || '',   // Optional — system degrades gracefully without it

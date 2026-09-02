@@ -28,6 +28,7 @@ import { weeklyClassReportCron } from '../workers/WeeklyClassReportCron';
 import { dailyTopTraderCron } from '../workers/DailyTopTraderCron';
 import { topTradersAutoCalibrationCron } from '../workers/TopTradersAutoCalibrationCron';
 import { fomoIdentitySyncCron } from '../workers/FomoIdentitySyncCron';
+import { subscriptionLifecycleCron } from '../workers/SubscriptionLifecycleCron';
 
 async function startCrons() {
   startMemoryMonitoring('pulse-crons');
@@ -86,6 +87,9 @@ async function startCrons() {
 
   // Start FOMO ROI tracker cron (updates ROI since signal for the daily winners report)
   fomoRoiTrackerCron.start();
+
+  // Start Subscription Lifecycle cron (manages 24h trials, grace periods and renewal reminders)
+  subscriptionLifecycleCron.start();
 
   logger.info('Pulse CRONS initialized. All report & tracking crons active.');
 

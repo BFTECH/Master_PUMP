@@ -1,0 +1,214 @@
+import mongoose from 'mongoose';
+import { connectDB } from '../utils/db';
+import Subscriber from '../models/Subscriber';
+import SubscriptionPayment from '../models/SubscriptionPayment';
+import { SubscriptionService } from '../services/subscription/SubscriptionService';
+import { PaymentQuoteService } from '../services/subscription/PaymentQuoteService';
+import { PaymentVerificationService } from '../services/subscription/PaymentVerificationService';
+import { MASTER_ADMIN_ID, isMasterAdmin } from '../bot/pulseBot';
+import { config } from '../shared/config';
+
+async function runTestSuite() {
+  console.log('🧪 Iniciando Suite Completa de Tests para el Sistema de Suscripción...\n');
+  await connectDB();
+
+  const testTelegramId = 999888777;
+  const adminTestId = 1100961095;
+  const nonAdminId = 1068071475;
+
+  let passed = 0;
+  let failed = 0;
+
+  function assert(condition: boolean, desc: string) {
+    if (condition) {
+      console.log(`  ✅ [PASS] ${desc}`);
+      passed++;
+    } else {
+      console.error(`  ❌ [FAIL] ${desc}`);
+      failed++;
+    }
+  }
+
+  try {
+    // Limpieza previa del usuario de test
+    await Subscriber.deleteOne({ telegramId: testTelegramId });
+    await SubscriptionPayment.deleteMany({ telegramId: testTelegramId });
+
+    // =========================================================================
+    // 1. TESTS DE SEGURIDAD (ADMIN 1100961095)
+    // =========================================================================
+    console.log('🔒 1. Tests de Seguridad y Aislamiento de Administración:');
+    assert(isMasterAdmin(adminTestId) === true, 'Admin 1100961095 está estrictamente permitido');
+    assert(isMasterAdmin(nonAdminId) === false, 'Admin legacy 1068071475 es rechazado');
+    assert(isMasterAdmin(123456789) === false, 'Cualquier otro Telegram ID es rechazado del admin module');
+    assert(MASTER_ADMIN_ID === 1100961095, 'MASTER_ADMIN_ID es exactamente 1100961095');
+
+    // =========================================================================
+    // 2. TESTS DEL CICLO DE VIDA: TRIAL
+    // =========================================================================
+    console.log('\n🎁 2. Tests de Onboarding y Trial de 24 Horas:');
+    const newSub = await SubscriptionService.getOrCreateSubscriber(testTelegramId, 'testuser', 'Test');
+    assert(newSub.status === 'pending', 'Nuevo usuario se crea en estado pending');
+    assert(newSub.telegramId === testTelegramId, 'El telegramId se guarda correctamente');
+
+    // Iniciar trial
+    const trialSub = await SubscriptionService.activateTrial(testTelegramId);
+    assert(trialSub.status === 'trial', 'activateTrial cambia estado a trial');
+    assert(trialSub.trialStartedAt !== undefined, 'trialStartedAt queda registrado');
+    assert(trialSub.trialEndsAt !== undefined, 'trialEndsAt queda registrado');
+
+    const expectedHours = Math.round((trialSub.trialEndsAt!.getTime() - trialSub.trialStartedAt!.getTime()) / 3600000);
+    assert(expectedHours === config.trialDurationHours, `trialEndsAt dura exactamente ${config.trialDurationHours} horas`);
+
+    // Anti-Abuso: Intentar conceder un segundo trial
+    const duplicateTrial = await SubscriptionService.activateTrial(testTelegramId);
+    assert(
+      duplicateTrial.trialStartedAt?.getTime() === trialSub.trialStartedAt?.getTime(),
+      'Trial no duplicable: rechaza otorgar otro trial a quien ya lo inició'
+    );
+
+    // =========================================================================
+    // 3. TESTS DE ESTADO Y FORMATEO DINÁMICO
+    // =========================================================================
+    console.log('\n📊 3. Tests de Estado de Cuenta (/status, /mi_cuenta):');
+    const statusData = SubscriptionService.formatAccountStatus(trialSub);
+    assert(statusData.title === '🟢 TU ACCESO', 'Título correcto para estado trial');
+    assert(statusData.hasAccess === true, 'hasAccess es true durante el trial');
+    assert(statusData.body.includes('PRUEBA GRATUITA'), 'El cuerpo incluye indicador de PRUEBA GRATUITA');
+
+    // =========================================================================
+    // 4. TESTS DE TRANSICIÓN A PERÍODO DE GRACIA (2 HORAS)
+    // =========================================================================
+    console.log('\n⏳ 4. Tests de Período de Gracia (2 Horas):');
+    // Simular que el trial expiró hace 1 minuto
+    trialSub.trialEndsAt = new Date(Date.now() - 60000);
+    await trialSub.save();
+
+    // Transición a grace_period
+    const now = new Date();
+    trialSub.status = 'grace_period';
+    trialSub.gracePeriodStartedAt = now;
+    trialSub.gracePeriodEndsAt = new Date(now.getTime() + config.gracePeriodHours * 3600000);
+    await trialSub.save();
+
+    const graceSub = await Subscriber.findOne({ telegramId: testTelegramId });
+    assert(graceSub?.status === 'grace_period', 'Estado cambia correctamente a grace_period');
+
+    const graceDuration = Math.round((graceSub!.gracePeriodEndsAt!.getTime() - graceSub!.gracePeriodStartedAt!.getTime()) / 3600000);
+    assert(graceDuration === config.gracePeriodHours, `Período de gracia dura exactamente ${config.gracePeriodHours} horas`);
+
+    const graceStatusData = SubscriptionService.formatAccountStatus(graceSub!);
+    assert(graceStatusData.title === '🔴 PERÍODO DE GRACIA', 'Título correcto para período de gracia');
+    assert(graceStatusData.body.includes('200 USDC'), 'Informa del precio de 200 USDC para continuar');
+
+    // =========================================================================
+    // 5. TESTS DE EXPULSIÓN (SOFT KICK)
+    // =========================================================================
+    console.log('\n🚪 5. Tests de Expulsión (Soft-Kick):');
+    graceSub!.status = 'kicked';
+    graceSub!.kickedNotified = true;
+    await graceSub!.save();
+
+    const kickedSub = await Subscriber.findOne({ telegramId: testTelegramId });
+    assert(kickedSub?.status === 'kicked', 'Estado cambia a kicked tras vencer la gracia');
+
+    const kickedStatusData = SubscriptionService.formatAccountStatus(kickedSub!);
+    assert(kickedStatusData.hasAccess === false, 'hasAccess es false tras ser expulsado');
+    assert(kickedStatusData.body.includes('expirado'), 'Mensaje comercial sin lenguaje punitivo');
+
+    // =========================================================================
+    // 6. TESTS DE COTIZACIÓN Y PAGOS (USDC + SOL)
+    // =========================================================================
+    console.log('\n💳 6. Tests de Cotización y Pagos Multimoneda:');
+    const usdcQuote = PaymentQuoteService.getQuote('USDC', testTelegramId);
+    assert(usdcQuote.requiredAmount === 200, 'Cotización USDC es fija en 200 USDC');
+    assert(usdcQuote.tokenMint === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Token Mint de USDC es el oficial de Solana');
+
+    const solQuote = PaymentQuoteService.getQuote('SOL', testTelegramId);
+    assert(solQuote.requiredAmount > 0, 'Cotización SOL es mayor a 0');
+    assert(solQuote.priceUsd > 0, 'Precio de referencia SOL/USD es dinámico y mayor a 0');
+    assert(solQuote.minAcceptedAmount < solQuote.requiredAmount, 'Aplica tolerancia del 2% a la cotización de SOL');
+
+    // =========================================================================
+    // 7. TESTS DE ACTIVACIÓN DE MEMBRESÍA TRAS PAGO
+    // =========================================================================
+    console.log('\n✅ 7. Tests de Activación y Renovación de Membresía:');
+    const mockTxSig = '5VerifTestSignatureValidBase58StringForTestingPaymentSuccessAndAntiReplay11111';
+
+    // Mock bot para evitar llamadas reales a Telegram en el unit test
+    const mockBot: any = {
+      telegram: {
+        getChatMember: async () => ({ status: 'left' }),
+        createChatInviteLink: async () => ({ invite_link: 'https://t.me/+testlink123' }),
+      },
+    };
+
+    const paymentResult = {
+      valid: true,
+      txSignature: mockTxSig,
+      methodId: 'USDC',
+      symbol: 'USDC',
+      amountTransferred: 200,
+      amountUsd: 200,
+      payerAddress: 'PayerWallet1111111111111111111111111111111111',
+      treasuryWallet: config.subscriptionTreasuryWallet,
+    };
+
+    const { subscriber: activeSub, newInviteLink } = await SubscriptionService.applyVerifiedPayment(
+      testTelegramId,
+      paymentResult,
+      mockBot
+    );
+
+    assert(activeSub.status === 'active', 'applyVerifiedPayment cambia estado a active');
+    assert(activeSub.subscriptionExpiresAt !== undefined, 'Fecha de expiración de 30 días calculada');
+    assert(newInviteLink === 'https://t.me/+testlink123', 'Genera nuevo enlace de acceso para usuario que fue kicked');
+
+    const subDays = Math.round((activeSub.subscriptionExpiresAt!.getTime() - Date.now()) / (24 * 3600000));
+    assert(subDays >= 29 && subDays <= 30, 'Suscripción otorgada dura 30 días');
+
+    // Test de Anti-Replay: Comprobar que la TX quedó registrada y no puede reutilizarse
+    const replayCheck = await PaymentVerificationService.verifyPayment(mockTxSig, testTelegramId);
+    assert(replayCheck.valid === false, 'Anti-Replay: La misma TX es rechazada para evitar doble uso');
+    assert(replayCheck.errorMessage?.includes('ya fue utilizada') === true, 'Mensaje de error claro de TX ya utilizada');
+
+    // Test de Renovación Anticipada (Acumula días sin perder nada)
+    const mockTxSig2 = '5VerifTestSignatureRenewalValidBase58StringForTestingPayment22222222222222';
+    const priorExpiration = activeSub.subscriptionExpiresAt!.getTime();
+
+    const { subscriber: renewedSub } = await SubscriptionService.applyVerifiedPayment(
+      testTelegramId,
+      { ...paymentResult, txSignature: mockTxSig2 },
+      mockBot
+    );
+
+    const renewalDiffDays = Math.round((renewedSub.subscriptionExpiresAt!.getTime() - priorExpiration) / (24 * 3600000));
+    assert(renewalDiffDays === config.subscriptionDurationDays, 'Renovación anticipada suma 30 días a la fecha existente sin perder días');
+
+    // =========================================================================
+    // 8. TESTS DE FORMATOS INVÁLIDOS DE TX
+    // =========================================================================
+    console.log('\n🛡️ 8. Tests de Validación y Errores de Input:');
+    const invalidSig = await PaymentVerificationService.verifyPayment('not_a_solana_signature', testTelegramId);
+    assert(invalidSig.valid === false, 'Rechaza firmas que no cumplen el formato base58 de Solana');
+
+    // Limpieza final
+    await Subscriber.deleteOne({ telegramId: testTelegramId });
+    await SubscriptionPayment.deleteMany({ telegramId: testTelegramId });
+
+    console.log(`\n=========================================`);
+    console.log(`🎉 RESULTADOS: ${passed} PASARON, ${failed} FALLARON`);
+    console.log(`=========================================\n`);
+
+    if (failed > 0) {
+      process.exit(1);
+    }
+  } catch (err: any) {
+    console.error('Error fatal durante la ejecución de los tests:', err);
+    process.exit(1);
+  } finally {
+    await mongoose.disconnect();
+  }
+}
+
+runTestSuite();
