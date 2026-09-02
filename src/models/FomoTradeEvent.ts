@@ -39,6 +39,13 @@ export interface IFomoTradeEvent extends Document {
   // status above (the feed is the authoritative realtime activity source).
   feedSignaledAt?: Date;
 
+  // ── Ingestion timestamp (when OUR pipeline received it) ───────────────────
+  // createdAt is the trade's ORIGINAL timestamp from fomo (swap.createdAt), which
+  // can lag behind ingestion (relay latency / scraper re-crawl), causing the feed
+  // watermark to skip late-arriving events forever. ingestedAt is set at first
+  // insert by the trade-event endpoint and is the ONLY monotonic-safe cursor.
+  ingestedAt?: Date;
+
   // ── Full raw swap payload (forensic) ──────────────────────────────────────
   // The complete /v2/users/{id}/swaps responseObject.swaps[i] object as
   // received from fomo.family, preserved verbatim for offline forensic work
@@ -94,6 +101,7 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
   direction: { type: String, enum: ['BUY', 'SELL', 'UNKNOWN'] },
 
   feedSignaledAt: { type: Date },
+  ingestedAt: { type: Date },
   rawSwap: { type: Schema.Types.Mixed },
 
   gtSnapshot: {
@@ -114,10 +122,10 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
 // Indexes for fast lookup
 FomoTradeEventSchema.index({ fomoHandle: 1, createdAt: -1 });
 FomoTradeEventSchema.index({ processed: 1 });
-// Serves the feed poll query ({ feedSignaledAt: { $exists: false }, createdAt: { $gte } }
-// sorted by createdAt) that runs every FEED_SIGNAL_POLL_MS — avoids a full collection
+// Serves the feed poll query ({ feedSignaledAt: { $exists: false }, ingestedAt: { $gte } }
+// sorted by ingestedAt) that runs every FEED_SIGNAL_POLL_MS — avoids a full collection
 // scan + in-memory sort on the 50k+ event collection (audit point 7).
-FomoTradeEventSchema.index({ feedSignaledAt: 1, createdAt: -1 });
+FomoTradeEventSchema.index({ feedSignaledAt: 1, ingestedAt: -1 });
 
 // TTL Index: Auto-expire raw swap events after 14 days to keep collection bounded
 FomoTradeEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 14 });

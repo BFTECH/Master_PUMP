@@ -407,6 +407,13 @@ async function main() {
                                   outNetworkId: swap.outNetworkId,
                                   rawSwap: swap,
                               },
+                              // ingestedAt = when OUR scraper first received it
+                              // (monotonic-safe cursor for the feed signal loop;
+                              // createdAt is fomo's own trade time and can arrive
+                              // out of order → late events were skipped forever).
+                              $setOnInsert: {
+                                  ingestedAt: new Date(),
+                              },
                           },
                           upsert: true,
                       },

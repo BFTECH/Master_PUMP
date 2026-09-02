@@ -115,14 +115,24 @@ class FomoFeedSignalSource extends EventEmitter {
         await this.refreshIdentities();
       }
 
+      // Cursor seguro: ingestedAt (momento en que NUESTRO scraper recibió el
+      // swap) es monotónico; createdAt es el timestamp del swap según fomo y
+      // puede llegar desordenado (relay / re-crawl), dejando eventos tardíos
+      // detrás del watermark para siempre. Eventos pre-fix sin ingestedAt
+      // caen por createdAt (mismo comportamiento anterior).
       const events = await FomoTradeEvent.find({
         feedSignaledAt: { $exists: false },
-        createdAt: { $gte: new Date(this.watermarkMs) },
-      }).sort({ createdAt: 1 }).limit(100).lean();
+        $or: [
+          { ingestedAt: { $gte: new Date(this.watermarkMs) } },
+          { ingestedAt: { $exists: false }, createdAt: { $gte: new Date(this.watermarkMs) } },
+        ],
+      }).sort({ ingestedAt: 1, createdAt: 1 }).limit(100).lean();
 
       let emitted = 0;
       for (const ev of events as any[]) {
-        const evTime = new Date(ev.createdAt).getTime();
+        // El watermark avanza con el cursor monotónico real (ingestedAt); para
+        // eventos legacy sin ingestedAt se usa createdAt como aproximación.
+        const evTime = new Date(ev.ingestedAt || ev.createdAt).getTime();
         if (evTime > this.watermarkMs) this.watermarkMs = evTime;
 
         if (await this.processEvent(ev)) emitted++;
