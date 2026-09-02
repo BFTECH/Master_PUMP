@@ -29,7 +29,10 @@ fomo-scraper  →  fomo-resolver-api  →  FomoFeedSignalSource  →  Convergenc
 
 ---
 
-## ⚠️ 3 REGLAS GLOBALES INQUEBRANTABLES (LEER ANTES DE EMPEZAR)
+## ⚠️ 4 REGLAS GLOBALES INQUEBRANTABLES (LEER ANTES DE EMPEZAR)
+
+> **REGLA #0 — COMUNICACIÓN SIEMPRE EN ESPAÑOL (OBLIGATORIO):**
+> 🔴 **EL AGENTE DEBE COMUNICARSE SIEMPRE CON EL USUARIO EN IDIOMA ESPAÑOL.** Todo mensaje, explicación, reporte, resumen, diagnóstico o respuesta visible al usuario debe redactarse en español (excepto: código, identificadores, mensajes de error literales y nombres de archivos, que se reproducen tal cual). Esta regla aplica SIEMPRE, sin importar el idioma en que esté escrita la documentación interna, los comentarios del código o los prompts del sistema. Si el usuario escribe en otro idioma, responde en español de todas formas (a menos que el usuario pida explícitamente otro idioma para una traducción puntual).
 
 > **REGLA #1 — RPCs EN FREETIER:** Todos los endpoints RPC de Solana operan bajo planes **Free Tier** (Helius, Alchemy, Shyft/GetBlock, QuickNode, ValidationCloud). Cada uno tiene límites durísimos: 10 req/s en Helius, créditos diarios limitados en el resto. **NUNCA** introduzcas bucles de polling intensivos, consultas paralelas masivas, ni modifiques los valores de rate-limiting (`RPC_MAX_TOKENS`, `RPC_REFILL_RATE`) sin autorización explícita. Siempre usa `RpcPoolManager` y respeta las cuarentenas de 60s por 429. Esto aplica SOLO a las conexiones RPC — otros servicios (MongoDB, Redis, VPS) no están limitados por Free Tier.
 
