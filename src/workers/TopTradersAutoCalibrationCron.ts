@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import FomoIdentity from '../models/FomoIdentity';
 import SignalSourceModeConfig from '../models/SignalSourceModeConfig';
-import SmartWallet from '../models/SmartWallet';
+import { selectQualifiedTopTraders } from '../engines/smartMoney/liveReputation';
 import { logger } from '../shared/logger';
 
 export class TopTradersAutoCalibrationCron {
@@ -30,32 +30,25 @@ export class TopTradersAutoCalibrationCron {
   }
 
   /**
-   * Audita la base de datos y calibra la lista de Top Traders
-   * Umbral estricto: wins >= 4, losses === 0, winRate === 1.0 (100% puro)
-   * Capacidad: hasta 20 traders (o los que cumplan estrictamente: 16, 17, 18...)
+   * Audita la base de datos y calibra la lista de Top Traders.
+   * Criterio HONESTO (compartido con la reputación — liveReputation.ts):
+   *   winsLive >= 4, lossesLive === 0, winRateLive ~= 100% + guardia de datos
+   *   (evaluatedBuys >= minTradesForTrusted y cobertura >= 30%).
+   * Capacidad: hasta 20 traders (o los que cumplan estrictamente — nunca rellena
+   * con wallets sin probar).
    */
   public async calibrateTopTraders(): Promise<string[]> {
-    logger.info('[TOP_TRADERS_CALIBRATION] Calibrating Top Traders (strict threshold: >= 4 wins, 0 losses, 100% WR)...');
+    logger.info('[TOP_TRADERS_CALIBRATION] Calibrating Top Traders (honest live criterion: >= 4 live wins, 0 live losses, ~100% live WR, coverage >= 30%)...');
 
-    // 1. Identidades activas en FOMO
+    // 1. Identidades activas en FOMO (los top traders deben tener identidad verificada).
     const activeIdentities = await FomoIdentity.find({ isActive: true }).select('handle').lean();
     const identityHandles = new Set(
       activeIdentities.map((id: any) => String(id.handle).toLowerCase().replace(/^@+/, '').trim())
     );
 
-    // 2. Consultar SmartWallets que cumplan estrictamente >= 4 victorias y 0 derrotas
-    const qualifiedWallets = await SmartWallet.find({
-      winRate: { $gte: 0.999 },
-      losses: 0,
-      wins: { $gte: 4 },
-    })
-      .sort({ wins: -1, avgROI: -1 })
-      .lean();
-
-    const selectedHandles = qualifiedWallets
-      .map((sw: any) => String(sw.fomoHandle || '').toLowerCase().replace(/^@+/, '').trim())
-      .filter((h: string) => h && identityHandles.has(h))
-      .slice(0, 20);
+    // 2. Selección con el criterio live + guardia (misma fuente que la reputación).
+    const selected = await selectQualifiedTopTraders(identityHandles, 20);
+    const selectedHandles = selected.map((s) => s.handle);
 
     // 3. Comparar con la configuración actual
     const currentDoc = await SignalSourceModeConfig.findOne({ key: 'signal_source_mode' }).lean();

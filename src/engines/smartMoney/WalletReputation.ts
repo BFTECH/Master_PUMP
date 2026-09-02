@@ -2,17 +2,15 @@ import SmartWallet, { ISmartWallet, SmartWalletReputation, FomoClassification } 
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { WalletIntelligence } from './WalletIntelligence';
+import { getLiveMetrics, hasEnoughLiveData } from './liveReputation';
 
 export class WalletReputationEngine {
   private static readonly MIN_WIN_RATE_TRUSTED = 0.60;
   private static readonly MIN_WIN_RATE_ELITE = 0.75;
 
-  // Honest live-metric data guard: LIVE win rate only drives tiers when the
-  // evaluated sample is large enough AND representative of the wallet's real
-  // volume. Without it a wallet like @jebbas (273 buys, only 4 trackable = 1.5%)
-  // would be tiered on a meaningless 4-trade sample. Below the guard the tier
-  // is FROZEN (no data ≠ bad performance) to avoid unfair data-driven demotions.
-  private static readonly MIN_LIVE_COVERAGE = 0.30; // evaluated/(evaluated+unresolved)
+  // NOTE: the data-quality guard (MIN_LIVE_COVERAGE + min evaluated sample) is
+  // defined once in liveReputation.ts and shared with the top-20 / top-trader
+  // selections so every list is coherent.
 
   /**
    * Recalculates and upgrades/downgrades a wallet's reputation based solely on its metrics.
@@ -40,25 +38,10 @@ export class WalletReputationEngine {
       // Never auto-change blacklisted wallets.
       wallet.reputation = newReputation;
     } else {
-      const liveWins = Number(wallet.winsLive) || 0;
-      const liveLosses = Number(wallet.lossesLive) || 0;
-      const evaluatedRaw = wallet.evaluatedBuys;
-      const evaluated = (typeof evaluatedRaw === 'number' && Number.isFinite(evaluatedRaw))
-        ? evaluatedRaw
-        : liveWins + liveLosses;
-      const unresolved = Number(wallet.unresolvedBuys) || 0;
-      const totalBuys = evaluated + unresolved;
-      const coverage = totalBuys > 0 ? evaluated / totalBuys : 0;
-      const liveTrades = liveWins + liveLosses;
-      const winRateLive = liveTrades > 0 ? liveWins / liveTrades : 0;
-      wallet.winRateLive = winRateLive; // keep in sync with stored value
+      const m = getLiveMetrics(wallet);
+      wallet.winRateLive = m.winRateLive; // keep in sync with stored value
 
-      const hasEnoughLiveData =
-        evaluated >= config.minTradesForTrusted &&
-        coverage >= this.MIN_LIVE_COVERAGE &&
-        liveTrades === evaluated; // evaluatedBuys must equal wins+losses (integrity)
-
-      if (!hasEnoughLiveData) {
+      if (!hasEnoughLiveData(wallet)) {
         // Data-quality guard: freeze tiers that need more (or more
         // representative) live evidence; untiered wallets stay OBSERVED.
         if (oldReputation === 'ELITE' || oldReputation === 'TRUSTED' || oldReputation === 'WATCH') {
@@ -66,13 +49,13 @@ export class WalletReputationEngine {
         } else {
           newReputation = 'OBSERVED';
         }
-      } else if (liveTrades < config.minTradesForWatch) {
+      } else if (m.liveTrades < config.minTradesForWatch) {
         newReputation = 'OBSERVED';
-      } else if (liveTrades >= config.minTradesForElite && winRateLive >= this.MIN_WIN_RATE_ELITE) {
+      } else if (m.liveTrades >= config.minTradesForElite && m.winRateLive >= this.MIN_WIN_RATE_ELITE) {
         newReputation = 'ELITE';
-      } else if (liveTrades >= config.minTradesForTrusted && winRateLive >= this.MIN_WIN_RATE_TRUSTED) {
+      } else if (m.liveTrades >= config.minTradesForTrusted && m.winRateLive >= this.MIN_WIN_RATE_TRUSTED) {
         newReputation = 'TRUSTED';
-      } else if (winRateLive >= 0.4) {
+      } else if (m.winRateLive >= 0.4) {
         newReputation = 'WATCH';
       } else {
         // Performance dropped below WATCH → downgrade to OBSERVED.

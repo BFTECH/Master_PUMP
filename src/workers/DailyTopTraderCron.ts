@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { Telegram } from 'telegraf';
-import SmartWallet from '../models/SmartWallet';
+import FomoIdentity from '../models/FomoIdentity';
+import { selectQualifiedTopTraders } from '../engines/smartMoney/liveReputation';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
@@ -50,31 +51,28 @@ export class DailyTopTraderCron {
       return;
     }
 
-    logger.info('[DAILY_TOP_TRADER] Querying real #1 Top Trader from SmartWallet (100% WR, >= 4 wins, most wins)...');
+    logger.info('[DAILY_TOP_TRADER] Querying real #1 Top Trader (honest live criterion: >= 4 live wins, 0 live losses, ~100% live WR + data guard)...');
 
-    // 1. Obtener el #1 real: trader con más wins, 0 losses, 100% WR, >= 4 wins
-    const topTrader = await SmartWallet.findOne({
-      winRate: { $gte: 0.999 },
-      losses: 0,
-      wins: { $gte: 4 },
-      fomoHandle: { $exists: true, $ne: '' },
-    })
-      .sort({ wins: -1, avgROI: -1 })
-      .lean() as any;
+    // 1. Obtener el #1 real con el MISMO criterio honesto de las demás listas
+    //    (identidad activa + métrica live + guardia de datos).
+    const activeIdentities = await FomoIdentity.find({ isActive: true }).select('handle').lean();
+    const identityHandles = new Set(
+      activeIdentities.map((id: any) => String(id.handle).toLowerCase().replace(/^@+/, '').trim())
+    );
+    const topTraders = await selectQualifiedTopTraders(identityHandles, 1);
+    const topTrader = topTraders[0];
 
-    if (!topTrader || !topTrader.fomoHandle) {
-      logger.warn('[DAILY_TOP_TRADER] No qualified Top Trader found (100% WR, >= 4 wins). Skipping daily message.');
+    if (!topTrader) {
+      logger.warn('[DAILY_TOP_TRADER] No qualified Top Trader found (live criterion: >= 4 live wins, 0 live losses, ~100% live WR, coverage >= 30%). Skipping daily message.');
       return;
     }
 
-    const handle = String(topTrader.fomoHandle).replace(/^@+/, '').trim().toLowerCase();
-    const wins = topTrader.wins ?? 0;
-    const losses = topTrader.losses ?? 0;
-    const winRate = topTrader.winRate !== undefined
-      ? (topTrader.winRate * 100).toFixed(1) + '%'
-      : '100.0%';
+    const handle = topTrader.handle;
+    const wins = topTrader.wins;
+    const losses = topTrader.losses;
+    const winRate = (topTrader.winRate * 100).toFixed(1) + '%';
     const reputation = topTrader.reputation === 'ELITE' ? 'ELITE 🧠' : (topTrader.reputation || 'N/A');
-    const walletAddress = topTrader.address || 'N/A';
+    const walletAddress = topTrader.walletAddress || 'N/A';
 
     // Formato de fecha en hora local de Venezuela
     const dateStr = new Intl.DateTimeFormat('es-VE', {
@@ -89,8 +87,8 @@ export class DailyTopTraderCron {
     msg += `🗓️ <i>${dateStr} • 1:00 PM VET</i>\n`;
     msg += `━━━━━━━━━━━━━━\n\n`;
 
-    msg += `📊 <b>ESTADÍSTICAS VERIFICADAS:</b>\n`;
-    msg += `• <b>Win Rate:</b> ${winRate} (Inmaculado)\n`;
+    msg += `📊 <b>ESTADÍSTICAS VERIFICADAS (ROI actual):</b>\n`;
+    msg += `• <b>Win Rate:</b> ${winRate} (0 derrotas actuales)\n`;
     msg += `• <b>Récord:</b> ${wins} Wins / ${losses} Losses\n`;
     msg += `• <b>Reputación:</b> ${reputation}\n\n`;
 
