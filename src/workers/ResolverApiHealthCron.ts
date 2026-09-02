@@ -173,7 +173,7 @@ class ResolverApiHealthCron {
     const shouldRealert = actualState !== 'healthy' && now - this.lastAlertAt > RE_ALERT_MS;
 
     if (actualState === 'healthy') {
-      if (changed && this.lastState !== 'healthy') {
+      if (changed && ['down', 'critical', 'warn'].includes(this.lastState)) {
         await this.send(
           `✅ <b>fomo-resolver-api RECUPERADO</b>\n\n` +
             `VmHWM: ${hwmMb !== null ? `${hwmMb.toFixed(0)} MB` : '?'} · VmRSS: ${rssMb !== null ? `${rssMb.toFixed(0)} MB` : '?'}\n` +
