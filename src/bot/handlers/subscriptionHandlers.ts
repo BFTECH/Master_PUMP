@@ -215,12 +215,19 @@ export async function handlePayUsdc(ctx: Context) {
       `Solana (SPL Token)\n\n` +
       `<b>Treasury Wallet:</b>\n` +
       `<code>${quote.treasuryWallet}</code>\n\n` +
+      `💡 <i>Tip: Tap the address or amount above to copy it with one click.</i>\n\n` +
       `Send exactly <b>${quote.requiredAmount} USDC</b> to the address above.\n\n` +
-      `<i>After sending payment, tap the button below or send the transaction signature (TX hash) in this chat.</i>`;
+      `<i>📱 On mobile: Tap "Pay with Phantom App" below.\n` +
+      `💻 On desktop: Copy the address, send from your Phantom extension, and paste the transaction signature (TX hash) here.</i>`;
 
     const buttons: any[] = [];
     if (quote.phantomDeepLink) {
-      buttons.push([Markup.button.url('📱 Pay with Phantom / Wallet', quote.phantomDeepLink)]);
+      buttons.push([
+        Markup.button.url('📱 Pay with Phantom App (Mobile)', quote.phantomDeepLink),
+        Markup.button.callback('📷 Show QR Code', 'sub:qr_usdc'),
+      ]);
+    } else {
+      buttons.push([Markup.button.callback('📷 Show QR Code', 'sub:qr_usdc')]);
     }
     buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_usdc')]);
     buttons.push([
@@ -259,13 +266,20 @@ export async function handlePaySol(ctx: Context) {
       `Solana\n\n` +
       `<b>Treasury Wallet:</b>\n` +
       `<code>${quote.treasuryWallet}</code>\n\n` +
+      `💡 <i>Tip: Tap the address or amount above to copy it with one click.</i>\n\n` +
       `⚠️ <i>Amount calculated using live price ($${quote.priceUsd.toFixed(2)} USD/SOL) with a 2% tolerance.\n` +
       `Quote valid for 10 minutes.</i>\n\n` +
-      `After sending payment:`;
+      `<i>📱 On mobile: Tap "Pay with Phantom App" below.\n` +
+      `💻 On desktop: Copy the address, send from your Phantom extension, and paste the transaction signature (TX hash) here.</i>`;
 
     const buttons: any[] = [];
     if (quote.phantomDeepLink) {
-      buttons.push([Markup.button.url('📱 Pay with Phantom / Wallet', quote.phantomDeepLink)]);
+      buttons.push([
+        Markup.button.url('📱 Pay with Phantom App (Mobile)', quote.phantomDeepLink),
+        Markup.button.callback('📷 Show QR Code', 'sub:qr_sol'),
+      ]);
+    } else {
+      buttons.push([Markup.button.callback('📷 Show QR Code', 'sub:qr_sol')]);
     }
     buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_sol')]);
     buttons.push([
@@ -441,8 +455,21 @@ export async function handlePublicHelp(ctx: Context) {
     `$${config.subscriptionPriceUsd} USD for ${config.subscriptionDurationDays} days of continuous access to all FOMO Radar signals.\n\n` +
     `<b>Which tokens are accepted?</b>\n` +
     `We accept USDC (SPL Token on Solana) and native SOL.\n\n` +
+    `<b>How do I pay using my mobile phone?</b>\n` +
+    `• Tap <b>"Pay with Phantom App"</b> from your phone to open Phantom directly.\n` +
+    `• Or tap the Treasury Wallet address to copy it, open your Phantom/Solflare app, send the exact amount, and paste the transaction signature (TX hash) here.\n\n` +
+    `<b>How do I pay from a desktop computer / browser extension?</b>\n` +
+    `Click the Treasury Wallet address on screen (it copies to your clipboard with one click). Open your Phantom extension in Chrome/Brave, select Send, paste the address, enter the amount, and confirm the transfer.\n\n` +
+    `<b>Can I pay by scanning a QR Code?</b>\n` +
+    `Yes! In the payment screen, tap <b>"📷 Show QR Code"</b>. Then open Phantom on your phone, tap the QR scanner icon, point your camera at the screen, and approve the transfer in seconds.\n\n` +
+    `<b>Where do I find my Transaction Signature (TX Hash)?</b>\n` +
+    `In your Phantom or Solflare wallet app:\n` +
+    `1. Go to the <b>Activity</b> tab (lightning/clock icon).\n` +
+    `2. Click on the transfer you just made.\n` +
+    `3. Tap or copy the <b>Signature</b>.\n` +
+    `4. Paste it into this bot chat to activate your access instantly.\n\n` +
     `<b>How long does activation take?</b>\n` +
-    `Activation is instant once the transaction is verified on the Solana blockchain.\n\n` +
+    `Activation is instant (typically 3 to 10 seconds) once your transaction signature is verified on Solana.\n\n` +
     `<b>Do I lose days if I renew early?</b>\n` +
     `No, ${config.subscriptionDurationDays} days are appended to your current expiration date.\n\n` +
     `<b>What happens when the 24 hours end?</b>\n` +
@@ -472,6 +499,54 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
   bot.action('sub:pay_usdc', handlePayUsdc);
   bot.action('sub:pay_sol', handlePaySol);
   bot.action('sub:help', handlePublicHelp);
+
+  bot.action('sub:qr_usdc', async (ctx) => {
+    if (!ctx.from) return;
+    try {
+      const quote = PaymentQuoteService.getQuote('USDC', ctx.from.id);
+      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(quote.solanaPayUrl || '')}`;
+      await ctx.replyWithPhoto(qrUrl, {
+        caption:
+          `📷 <b>SOLANA PAY QR CODE (USDC)</b>\n\n` +
+          `Scan with your Phantom app on your phone:\n\n` +
+          `<b>Amount:</b> <code>${quote.requiredAmountFormatted}</code>\n` +
+          `<b>Treasury:</b> <code>${quote.treasuryWallet}</code>\n\n` +
+          `<i>After scanning and sending, submit your transaction signature below.</i>`,
+        parse_mode: 'HTML',
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_usdc')],
+          [Markup.button.callback('⬅️ Back to Payment', 'sub:pay_usdc')],
+        ]).reply_markup,
+      });
+      await ctx.answerCbQuery().catch(() => {});
+    } catch (e) {
+      await ctx.answerCbQuery('Error displaying QR code.').catch(() => {});
+    }
+  });
+
+  bot.action('sub:qr_sol', async (ctx) => {
+    if (!ctx.from) return;
+    try {
+      const quote = PaymentQuoteService.getQuote('SOL', ctx.from.id);
+      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(quote.solanaPayUrl || '')}`;
+      await ctx.replyWithPhoto(qrUrl, {
+        caption:
+          `📷 <b>SOLANA PAY QR CODE (SOL)</b>\n\n` +
+          `Scan with your Phantom app on your phone:\n\n` +
+          `<b>Amount:</b> <code>${quote.requiredAmountFormatted}</code>\n` +
+          `<b>Treasury:</b> <code>${quote.treasuryWallet}</code>\n\n` +
+          `<i>After scanning and sending, submit your transaction signature below.</i>`,
+        parse_mode: 'HTML',
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_sol')],
+          [Markup.button.callback('⬅️ Back to Payment', 'sub:pay_sol')],
+        ]).reply_markup,
+      });
+      await ctx.answerCbQuery().catch(() => {});
+    } catch (e) {
+      await ctx.answerCbQuery('Error displaying QR code.').catch(() => {});
+    }
+  });
 
   bot.action('sub:prompt_tx_usdc', async (ctx) => handlePromptTx(ctx, 'USDC'));
   bot.action('sub:prompt_tx_sol', async (ctx) => handlePromptTx(ctx, 'SOL'));
