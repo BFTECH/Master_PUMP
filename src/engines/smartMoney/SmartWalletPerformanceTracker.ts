@@ -109,10 +109,17 @@ export class SmartWalletPerformanceTrackerCron {
     }).sort({ detectedAt: -1 }).limit(200).lean();
 
     if (buys.length === 0) {
-      // No activity in the window → reset windowed ROIs so stale values from a
-      // previous cycle don't linger (BUG-5 fix).
+      // No activity in the window → reset windowed/live ROIs so stale values
+      // from a previous cycle don't linger (BUG-5 fix).
       wallet.roi7d = 0;
       wallet.roi30d = 0;
+      wallet.winRateLive = 0;
+      wallet.winsLive = 0;
+      wallet.lossesLive = 0;
+      wallet.avgRoiLive = 0;
+      wallet.medianRoiLive = 0;
+      wallet.evaluatedBuys = 0;
+      wallet.unresolvedBuys = 0;
       wallet.lastEvaluatedAt = new Date();
       await wallet.save();
       return false;
@@ -127,22 +134,50 @@ export class SmartWalletPerformanceTrackerCron {
     let losses = 0;
     const roisArr: number[] = [];
 
+    // LIVE (honest) counters — judged by CURRENT ROI since entry (latestRoi),
+    // not historical peak: a token that spiked +300% and is now -90% counts as
+    // a LOSS here (it would be a "win" in the legacy peak-based metric).
+    let winsLive = 0;
+    let lossesLive = 0;
+    let unresolvedBuys = 0;
+    const roisLiveArr: number[] = [];
+
     for (const b of buys as any[]) {
       const roi = roiByMint.get(b.tokenMint);
       const entryMc = roi?.initialMarketCap;
       const maxMc = roi?.maxMarketCap || roi?.latestMarketCap;
       // UNKNOWN outcome → skip this cycle (retried later), never a fake loss.
-      if (!entryMc || entryMc <= 0 || !maxMc || maxMc <= 0) continue;
+      if (!entryMc || entryMc <= 0 || !maxMc || maxMc <= 0) {
+        unresolvedBuys++;
+        continue;
+      }
 
+      // Legacy peak-based classification (unchanged behavior).
       const peakRoi = typeof roi?.maxRoi === 'number' ? roi.maxRoi : (((maxMc - entryMc) / entryMc) * 100);
       if (peakRoi > 0) wins++;
       else if (peakRoi < 0) losses++;
       else continue; // flat / not yet resolved
 
       roisArr.push(peakRoi);
+
+      // Honest current-state classification (latestRoi, refreshed every 15 min).
+      const latestMc = roi?.latestMarketCap;
+      const liveRoi = typeof roi?.latestRoi === 'number'
+        ? roi.latestRoi
+        : (typeof latestMc === 'number' && latestMc > 0
+            ? ((latestMc - entryMc) / entryMc) * 100
+            : undefined);
+      if (liveRoi === undefined) {
+        unresolvedBuys++;
+        continue;
+      }
+      if (liveRoi > 0) winsLive++;
+      else if (liveRoi < 0) lossesLive++;
+      // exact 0% → resolved but flat: excluded from WR, included in ROI avg.
+      roisLiveArr.push(liveRoi);
     }
 
-    if (roisArr.length === 0) {
+    if (roisArr.length === 0 && roisLiveArr.length === 0) {
       // Buys exist but no resolved outcome yet — mark evaluated so it retries
       // on the next 30-min cycle once FomoRoiTrackerCron has fresh MCs.
       wallet.lastEvaluatedAt = new Date();
@@ -150,15 +185,34 @@ export class SmartWalletPerformanceTrackerCron {
       return false;
     }
 
-    wallet.wins = wins;
-    wallet.losses = losses;
-    wallet.tradesObserved = wins + losses;
-    wallet.winRate = (wins + losses) > 0 ? wins / (wins + losses) : 0;
-    wallet.avgROI = roisArr.reduce((s, v) => s + v, 0) / roisArr.length;
+    // Legacy peak-based reputation fields (only when peak outcomes resolved).
+    if (roisArr.length > 0) {
+      wallet.wins = wins;
+      wallet.losses = losses;
+      wallet.tradesObserved = wins + losses;
+      wallet.winRate = (wins + losses) > 0 ? wins / (wins + losses) : 0;
+      wallet.avgROI = roisArr.reduce((s, v) => s + v, 0) / roisArr.length;
 
-    roisArr.sort((a, b) => a - b);
-    const mid = Math.floor(roisArr.length / 2);
-    wallet.medianROI = roisArr.length % 2 !== 0 ? roisArr[mid] : (roisArr[mid - 1] + roisArr[mid]) / 2;
+      roisArr.sort((a, b) => a - b);
+      const mid = Math.floor(roisArr.length / 2);
+      wallet.medianROI = roisArr.length % 2 !== 0 ? roisArr[mid] : (roisArr[mid - 1] + roisArr[mid]) / 2;
+    }
+
+    // Honest live fields — always updated when any buy has current ROI data.
+    const liveEvaluated = winsLive + lossesLive;
+    wallet.winsLive = winsLive;
+    wallet.lossesLive = lossesLive;
+    wallet.evaluatedBuys = liveEvaluated;
+    wallet.unresolvedBuys = unresolvedBuys;
+    wallet.winRateLive = liveEvaluated > 0 ? winsLive / liveEvaluated : 0;
+    if (roisLiveArr.length > 0) {
+      wallet.avgRoiLive = roisLiveArr.reduce((s, v) => s + v, 0) / roisLiveArr.length;
+      roisLiveArr.sort((a, b) => a - b);
+      const midLive = Math.floor(roisLiveArr.length / 2);
+      wallet.medianRoiLive = roisLiveArr.length % 2 !== 0
+        ? roisLiveArr[midLive]
+        : (roisLiveArr[midLive - 1] + roisLiveArr[midLive]) / 2;
+    }
 
     // ── Time-windowed ROI (roi7d / roi30d) ──────────────────────────────
     // Uses latestRoi (current ROI since signal entry) rather than peakRoi

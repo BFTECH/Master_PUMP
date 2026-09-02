@@ -89,6 +89,17 @@ const SmartWalletSchema: Schema = new Schema({
   wins: { type: Number, default: 0 },
   losses: { type: Number, default: 0 },
   winRate: { type: Number, default: 0 },
+
+  // LIVE / honest metrics — win/loss judged by CURRENT ROI (latestRoi), not
+  // historical peak. A token that spiked then collapsed -90% is a LOSS here,
+  // while legacy wins/losses (peak-based) still count it as a win.
+  winRateLive: { type: Number, default: 0 },
+  winsLive: { type: Number, default: 0 },
+  lossesLive: { type: Number, default: 0 },
+  avgRoiLive: { type: Number, default: 0 },
+  medianRoiLive: { type: Number, default: 0 },
+  evaluatedBuys: { type: Number, default: 0 },   // live wins + live losses
+  unresolvedBuys: { type: Number, default: 0 },  // buys sin outcome de ROI en la ventana
   
   realizedPnL: { type: Number, default: 0 },
   avgROI: { type: Number, default: 0 },
