@@ -155,18 +155,28 @@ class FomoIdentitySyncService {
       return norm(a.handle) < norm(b.handle);
     };
 
-    const walletToIdentity = new Map<string, any>();
+    // Group ALL active identities by wallet first: when two handles claim the
+    // same wallet, the canonical pick must compare every identity of that wallet
+    // — a per-row needsSync check would let a stale handle kick out the fresh
+    // one (stale sees the doc attributed to fresh → overwrites; fresh sees it
+    // already matches → skips). Canonical order never depends on doc state.
+    const byWallet = new Map<string, any[]>();
     for (const id of identities as any[]) {
-      const existing = docByWallet.get(id.wallet);
-      const handle = norm(id.handle);
-      const existingHandle = existing ? norm(existing.fomoHandle || '') : '';
-      const needsSync = !existing || !existingHandle || existingHandle !== handle;
-      if (!needsSync) continue;
+      const w = String(id.wallet);
+      if (!byWallet.has(w)) byWallet.set(w, []);
+      byWallet.get(w)!.push(id);
+    }
 
-      const current = walletToIdentity.get(id.wallet);
-      if (!current || isMoreCanonical(id, current)) {
-        walletToIdentity.set(id.wallet, id);
+    const walletToIdentity = new Map<string, any>();
+    for (const [wallet, ids] of byWallet) {
+      let best = ids[0];
+      for (const id of ids.slice(1)) {
+        if (isMoreCanonical(id, best)) best = id;
       }
+      const existing = docByWallet.get(wallet);
+      const existingHandle = existing ? norm(existing.fomoHandle || '') : '';
+      const needsSync = !existing || !existingHandle || existingHandle !== norm(best.handle);
+      if (needsSync) walletToIdentity.set(wallet, best);
     }
 
     let synced = 0;
