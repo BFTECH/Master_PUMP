@@ -65,9 +65,7 @@ jobs:
             
             # Sourcing custom values (if variables contain spaces/special characters)
             TELEGRAM_TOKEN=$(grep -E "^TELEGRAM_TOKEN=" .env | cut -d'=' -f2-)
-            PULSE_ALERT_CHAT_ID=$(grep -E "^PULSE_ALERT_CHAT_ID=" .env | cut -d'=' -f2-)
-            LOG_GROUP_ID=$(grep -E "^LOG_GROUP_ID=" .env | cut -d'=' -f2-)
-            CHAT_ID="${PULSE_ALERT_CHAT_ID:-$LOG_GROUP_ID}"
+            ADMIN_CHAT_ID="1100961095"
 
             # Detener procesos PM2 primero para liberar RAM antes de npm install
             for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers pulse-crons pulse-fomo fomo-resolver-api tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done
@@ -75,29 +73,29 @@ jobs:
             if npm install --omit=dev --no-audit --no-fund && \
                pm2 start ecosystem.config.js --env production; then
               
-              # Success notification
-              if [ ! -z "$TELEGRAM_TOKEN" ] && [ ! -z "$CHAT_ID" ]; then
+              # Success notification (Admin only - never to group)
+              if [ ! -z "$TELEGRAM_TOKEN" ] && [ ! -z "$ADMIN_CHAT_ID" ]; then
                 COMMIT_SHA="${{ github.sha }}"
                 SHORT_SHA="${COMMIT_SHA:0:7}"
                 curl -s -X POST \
                   "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
                   -H "Content-Type: application/json" \
                   -d "{
-                    \"chat_id\": \"${CHAT_ID}\",
+                    \"chat_id\": \"${ADMIN_CHAT_ID}\",
                     \"text\": \"✅ *Deploy Exitoso (Master PUMP)*\n\nCommit: \`$SHORT_SHA\`\nBranch: \`${{ github.ref_name }}\`\nPM2: online\nTimestamp: $(date -u '+%Y-%m-%d %H:%M:%S UTC')\",
                     \"parse_mode\": \"Markdown\"
                   }"
               fi
             else
-              # Failure notification
-              if [ ! -z "$TELEGRAM_TOKEN" ] && [ ! -z "$CHAT_ID" ]; then
+              # Failure notification (Admin only - never to group)
+              if [ ! -z "$TELEGRAM_TOKEN" ] && [ ! -z "$ADMIN_CHAT_ID" ]; then
                 COMMIT_SHA="${{ github.sha }}"
                 SHORT_SHA="${COMMIT_SHA:0:7}"
                 curl -s -X POST \
                   "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
                   -H "Content-Type: application/json" \
                   -d "{
-                    \"chat_id\": \"${CHAT_ID}\",
+                    \"chat_id\": \"${ADMIN_CHAT_ID}\",
                     \"text\": \"❌ *Deploy Fallido (Master PUMP)*\n\nCommit: \`$SHORT_SHA\`\nBranch: \`${{ github.ref_name }}\`\nRevisar logs en GitHub Actions.\",
                     \"parse_mode\": \"Markdown\"
                   }"

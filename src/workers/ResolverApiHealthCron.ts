@@ -102,10 +102,9 @@ class ResolverApiHealthCron {
 
   private async send(message: string): Promise<void> {
     try {
-      const sysConfig = await getSystemConfig();
-      const channelId = sysConfig.alertChannelId || config.pulseAlertChatId;
-      if (!channelId || !this.telegramClient) return;
-      await this.telegramClient.sendMessage(channelId, message, {
+      const adminId = config.masterAdminId || 1100961095;
+      if (!adminId || !this.telegramClient) return;
+      await this.telegramClient.sendMessage(adminId, message, {
         parse_mode: 'HTML',
         link_preview_options: { is_disabled: true },
       });
