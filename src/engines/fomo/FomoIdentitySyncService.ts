@@ -11,7 +11,7 @@ class FomoIdentitySyncService {
    *
    * If divergence is detected, FomoIdentity (canonical) WINS.
    */
-  public async syncIdentityToSmartWallet(handle: string, wallet: string): Promise<void> {
+  public async syncIdentityToSmartWallet(handle: string, wallet: string): Promise<boolean> {
     try {
       // Get canonical identity
       const identity = await FomoIdentity.findOne({
@@ -23,7 +23,7 @@ class FomoIdentitySyncService {
 
       if (!identity) {
         logger.warn(`[FOMO_SYNC] No active verified identity for ${handle}→${wallet}. Skipping sync.`);
-        return;
+        return false;
       }
 
       // Find or create SmartWallet
@@ -32,8 +32,12 @@ class FomoIdentitySyncService {
       if (!smartWallet) {
         // This FOMO trader hasn't been observed on-chain yet.
         // Create a minimal SmartWallet record so the monitor can track them.
+        // NOTE: `wallet` alias MUST mirror `address`: the legacy unique index
+        // wallet_1 on this collection indexes missing/null values, so a doc
+        // without `wallet` would collide (E11000 dup key {wallet: null}).
         smartWallet = new SmartWallet({
           address: wallet,
+          wallet,
           chain: 'solana',
           reputation: 'OBSERVED',
           firstSeenAt: new Date(),
@@ -99,9 +103,11 @@ class FomoIdentitySyncService {
 
       await smartWallet.save();
       logger.info(`[FOMO_SYNC] Synced ${handle} → ${wallet} (classification: ${smartWallet.fomoClassification})`);
+      return true;
 
     } catch (err: any) {
       logger.error(`[FOMO_SYNC] Error syncing ${handle}→${wallet}: ${err.message}`);
+      return false;
     }
   }
 
@@ -151,13 +157,9 @@ class FomoIdentitySyncService {
     let synced = 0;
     let failed = 0;
     for (const id of walletToIdentity.values()) {
-      try {
-        await this.syncIdentityToSmartWallet(id.handle, id.wallet);
-        synced++;
-      } catch (err: any) {
-        failed++;
-        logger.error(`[FOMO_SYNC] Error syncing active identity ${id.handle}→${id.wallet}: ${err.message}`);
-      }
+      const ok = await this.syncIdentityToSmartWallet(id.handle, id.wallet);
+      if (ok) synced++;
+      else failed++;
     }
 
     logger.info(
