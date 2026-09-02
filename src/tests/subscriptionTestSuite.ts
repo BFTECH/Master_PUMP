@@ -101,7 +101,7 @@ async function runTestSuite() {
 
     const graceStatusData = SubscriptionService.formatAccountStatus(graceSub!);
     assert(graceStatusData.title === '🔴 GRACE PERIOD', 'Título correcto para período de gracia');
-    assert(graceStatusData.body.includes('200 USDC'), 'Informa del precio de 200 USDC para continuar');
+    assert(graceStatusData.body.includes(`${config.subscriptionPriceUsd} USDC`), `Informa del precio de ${config.subscriptionPriceUsd} USDC para continuar`);
 
     // =========================================================================
     // 5. TESTS DE EXPULSIÓN (SOFT KICK)
@@ -123,7 +123,7 @@ async function runTestSuite() {
     // =========================================================================
     console.log('\n💳 6. Tests de Cotización y Pagos Multimoneda:');
     const usdcQuote = PaymentQuoteService.getQuote('USDC', testTelegramId);
-    assert(usdcQuote.requiredAmount === 200, 'Cotización USDC es fija en 200 USDC');
+    assert(usdcQuote.requiredAmount === config.subscriptionPriceUsd, `Cotización USDC es fija en ${config.subscriptionPriceUsd} USDC`);
     assert(usdcQuote.tokenMint === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Token Mint de USDC es el oficial de Solana');
 
     const solQuote = PaymentQuoteService.getQuote('SOL', testTelegramId);
@@ -150,8 +150,8 @@ async function runTestSuite() {
       txSignature: mockTxSig,
       methodId: 'USDC',
       symbol: 'USDC',
-      amountTransferred: 200,
-      amountUsd: 200,
+      amountTransferred: config.subscriptionPriceUsd,
+      amountUsd: config.subscriptionPriceUsd,
       payerAddress: 'PayerWallet1111111111111111111111111111111111',
       treasuryWallet: config.subscriptionTreasuryWallet,
     };
@@ -163,11 +163,11 @@ async function runTestSuite() {
     );
 
     assert(activeSub.status === 'active', 'applyVerifiedPayment cambia estado a active');
-    assert(activeSub.subscriptionExpiresAt !== undefined, 'Fecha de expiración de 30 días calculada');
+    assert(activeSub.subscriptionExpiresAt !== undefined, `Fecha de expiración de ${config.subscriptionDurationDays} días calculada`);
     assert(newInviteLink === 'https://t.me/+testlink123', 'Genera nuevo enlace de acceso para usuario que fue kicked');
 
     const subDays = Math.round((activeSub.subscriptionExpiresAt!.getTime() - Date.now()) / (24 * 3600000));
-    assert(subDays >= 29 && subDays <= 30, 'Suscripción otorgada dura 30 días');
+    assert(subDays >= config.subscriptionDurationDays - 1 && subDays <= config.subscriptionDurationDays, `Suscripción otorgada dura ${config.subscriptionDurationDays} días`);
 
     // Test de Anti-Replay: Comprobar que la TX quedó registrada y no puede reutilizarse por otro usuario
     const replayCheckOtherUser = await PaymentVerificationService.verifyPayment(mockTxSig, 888777666);
@@ -201,7 +201,7 @@ async function runTestSuite() {
     );
 
     const renewalDiffDays = Math.round((renewedSub.subscriptionExpiresAt!.getTime() - priorExpiration) / (24 * 3600000));
-    assert(renewalDiffDays === config.subscriptionDurationDays, 'Renovación anticipada suma 30 días a la fecha existente sin perder días');
+    assert(renewalDiffDays === config.subscriptionDurationDays, `Renovación anticipada suma ${config.subscriptionDurationDays} días a la fecha existente sin perder días`);
 
     // =========================================================================
     // 8. TESTS DE ROBUSTEZ: TTL DE COTIZACIONES, MINT ESTRICTO Y CONCURRENCIA

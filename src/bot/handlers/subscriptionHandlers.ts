@@ -180,9 +180,9 @@ export async function handlePublicStatus(ctx: Context) {
 export async function handlePayOptions(ctx: Context) {
   const text =
     `💎 <b>FOMO RADAR PRO</b>\n\n` +
-    `30 days of full access to the VIP signals channel.\n\n` +
+    `${config.subscriptionDurationDays} days of full access to the VIP signals channel.\n\n` +
     `<b>Price:</b>\n` +
-    `$${config.subscriptionPriceUsd} USD\n\n` +
+    `$${config.subscriptionPriceUsd} USD / ${config.subscriptionDurationDays} days\n\n` +
     `Select how you want to pay:`;
 
   const keyboard = Markup.inlineKeyboard([
@@ -390,7 +390,7 @@ export async function handleIncomingTxText(ctx: Context) {
         `${verification.errorMessage || 'Invalid or insufficient transaction.'}\n\n` +
         `<b>Possible causes:</b>\n` +
         `• Transaction is not confirmed yet on-chain.\n` +
-        `• Transferred amount is less than $200 USD.\n` +
+        `• Transferred amount is less than $${config.subscriptionPriceUsd} USD.\n` +
         `• Destination wallet does not match official treasury.\n` +
         `• Transaction was already used.\n\n` +
         `<i>If you just sent the payment, wait 15 seconds for confirmation and try again.</i>`;
@@ -438,13 +438,13 @@ export async function handlePublicHelp(ctx: Context) {
     `<b>How does the free trial work?</b>\n` +
     `You get 24 hours of full access to the signals group starting from the moment you join.\n\n` +
     `<b>How much does the subscription cost?</b>\n` +
-    `$200 USD for 30 days of continuous access to all FOMO Radar signals.\n\n` +
+    `$${config.subscriptionPriceUsd} USD for ${config.subscriptionDurationDays} days of continuous access to all FOMO Radar signals.\n\n` +
     `<b>Which tokens are accepted?</b>\n` +
     `We accept USDC (SPL Token on Solana) and native SOL.\n\n` +
     `<b>How long does activation take?</b>\n` +
     `Activation is instant once the transaction is verified on the Solana blockchain.\n\n` +
     `<b>Do I lose days if I renew early?</b>\n` +
-    `No, 30 days are appended to your current expiration date.\n\n` +
+    `No, ${config.subscriptionDurationDays} days are appended to your current expiration date.\n\n` +
     `<b>What happens when the 24 hours end?</b>\n` +
     `You get a 2-hour grace period to renew before being automatically removed.`;
 
@@ -566,7 +566,7 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
             {
               parse_mode: 'HTML',
               reply_markup: Markup.inlineKeyboard([
-                [Markup.button.callback('💳 Activate PRO (200 USDC)', 'sub:pay_options')],
+                [Markup.button.callback(`💳 Activate PRO (${config.subscriptionPriceUsd} USDC)`, 'sub:pay_options')],
                 [Markup.button.callback('❓ Support', 'sub:help')],
               ]).reply_markup,
             }

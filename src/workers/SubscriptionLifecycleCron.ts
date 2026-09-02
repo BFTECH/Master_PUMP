@@ -90,7 +90,7 @@ export class SubscriptionLifecycleCron {
             `Your access to the signals group is still protected for <b>${config.gracePeriodHours} hours</b>.\n\n` +
             `To continue receiving signals without interruption:\n` +
             `💎 <b>FOMO Radar PRO</b>\n` +
-            `200 USDC / 30 days\n\n` +
+            `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days\n\n` +
             `⏱ <b>Grace time remaining:</b> 1h 59m\n\n` +
             `<i>If payment is not confirmed within the next 2 hours, you will be automatically removed from the group.</i>`,
           {
@@ -138,7 +138,7 @@ export class SubscriptionLifecycleCron {
           sub.telegramId,
           `⏳ <b>Your trial ends in approximately 6 hours.</b>\n\n` +
             `To continue enjoying exclusive access to FOMO Radar:\n\n` +
-            `💎 <b>200 USDC / 30 days</b>`,
+            `💎 <b>${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days</b>`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
@@ -211,7 +211,7 @@ export class SubscriptionLifecycleCron {
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('💳 Pay 200 USDC', 'sub:pay_options')],
+              [Markup.button.callback(`💳 Pay ${config.subscriptionPriceUsd} USDC`, 'sub:pay_options')],
             ]).reply_markup,
           }
         );
@@ -262,7 +262,7 @@ export class SubscriptionLifecycleCron {
             `The 2-hour grace period has concluded without a confirmed payment.\n\n` +
             `You can reactivate your membership at any time. Upon payment, you will automatically receive a new link to re-enter the signals group.\n\n` +
             `💎 <b>FOMO Radar PRO</b>\n` +
-            `200 USDC / 30 days`,
+            `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
@@ -311,8 +311,8 @@ export class SubscriptionLifecycleCron {
           sub.telegramId,
           `💎 <b>RENEWAL NOTICE</b>\n\n` +
             `Your FOMO Radar PRO membership expires on <b>${expiresDateStr} UTC</b>.\n\n` +
-            `You can renew today; any remaining days will be preserved and added to your next 30-day period.\n\n` +
-            `💵 200 USDC / 30 days`,
+            `You can renew today; any remaining days will be preserved and added to your next ${config.subscriptionDurationDays}-day period.\n\n` +
+            `💵 ${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
@@ -355,7 +355,7 @@ export class SubscriptionLifecycleCron {
           `⚠️ <b>YOUR MEMBERSHIP HAS EXPIRED</b>\n\n` +
             `Your access is still active during a <b>${config.gracePeriodHours}-hour</b> grace period.\n\n` +
             `Renew your membership to maintain uninterrupted access to signals:\n` +
-            `💎 <b>200 USDC / 30 days</b>`,
+            `💎 <b>${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days</b>`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([

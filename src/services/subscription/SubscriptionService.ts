@@ -154,7 +154,7 @@ export class SubscriptionService {
         `Group access: ✅ <b>ACTIVE</b>\n\n` +
         `After your trial:\n` +
         `💎 <b>FOMO Radar PRO</b>\n` +
-        `200 USDC / 30 days`;
+        `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`;
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
@@ -180,10 +180,10 @@ export class SubscriptionService {
         `<b>${timeStr}</b>\n\n` +
         `⚠️ <i>If payment is not confirmed before the timer ends, you will be automatically removed from the signals group.</i>\n\n` +
         `💎 <b>FOMO Radar PRO</b>\n` +
-        `200 USDC / 30 days`;
+        `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('💳 Pay Now (200 USDC)', 'sub:pay_options')],
+        [Markup.button.callback(`💳 Pay Now (${config.subscriptionPriceUsd} USDC)`, 'sub:pay_options')],
         [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
         [Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
@@ -197,7 +197,7 @@ export class SubscriptionService {
         `Your access to FOMO Radar has expired.\n\n` +
         `You can reactivate your membership at any time. Once your payment is verified, you will immediately receive a new access link.\n\n` +
         `💎 <b>FOMO Radar PRO</b>\n` +
-        `200 USDC / 30 days`;
+        `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`;
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('💳 Reactivate Access', 'sub:pay_options')],

@@ -53,8 +53,8 @@ export const config = {
   // Subscription / Monetization System
   masterAdminId: 1100961095,
   subscriptionTreasuryWallet: process.env.SUBSCRIPTION_TREASURY_WALLET || 'AWESheF3kYjjJRWwF7wmNuxoDiDB9jiFPiRif8WiupuY',
-  subscriptionPriceUsd: parseFloat(process.env.SUBSCRIPTION_PRICE_USD || '200'),
-  subscriptionDurationDays: parseInt(process.env.SUBSCRIPTION_DURATION_DAYS || '30', 10),
+  subscriptionPriceUsd: parseFloat(process.env.SUBSCRIPTION_PRICE_USD || '500'),
+  subscriptionDurationDays: parseInt(process.env.SUBSCRIPTION_DURATION_DAYS || '7', 10),
   trialDurationHours: parseInt(process.env.TRIAL_DURATION_HOURS || '24', 10),
   gracePeriodHours: parseInt(process.env.GRACE_PERIOD_HOURS || '2', 10),
   trialReminder1Hours: parseInt(process.env.TRIAL_REMINDER_1_HOURS || '6', 10),
