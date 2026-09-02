@@ -49,10 +49,12 @@ export class SubscriptionLifecycleCron {
 
   /**
    * 1. Transition: Trial expired -> Grace period (2 hours)
+   * Concurrency Guard: Compare-And-Swap (CAS) via findOneAndUpdate
    */
   private async processTrialExpirations(): Promise<void> {
     if (!this.bot) return;
     const now = new Date();
+    const graceEnd = new Date(now.getTime() + config.gracePeriodHours * 3600 * 1000);
 
     // Small batch limit to protect RAM
     const expiredTrials = await Subscriber.find({
@@ -62,14 +64,23 @@ export class SubscriptionLifecycleCron {
       .limit(20)
       .exec();
 
-    for (const sub of expiredTrials) {
+    for (const candidate of expiredTrials) {
       try {
-        const graceEnd = new Date(now.getTime() + config.gracePeriodHours * 3600 * 1000);
-        sub.status = 'grace_period';
-        sub.gracePeriodStartedAt = now;
-        sub.gracePeriodEndsAt = graceEnd;
-        sub.gracePeriodNotified = true;
-        await sub.save();
+        // Atomic CAS transition: ensures only ONE worker can claim and transition this record
+        const sub = await Subscriber.findOneAndUpdate(
+          { _id: candidate._id, status: 'trial' },
+          {
+            $set: {
+              status: 'grace_period',
+              gracePeriodStartedAt: now,
+              gracePeriodEndsAt: graceEnd,
+              gracePeriodNotified: true,
+            },
+          },
+          { new: true }
+        );
+
+        if (!sub) continue; // Already claimed/transitioned by another concurrent tick
 
         logger.info(`[SUBSCRIPTION] Trial expired for telegramId=${sub.telegramId}. Grace period started.`);
 
@@ -91,13 +102,14 @@ export class SubscriptionLifecycleCron {
           }
         );
       } catch (err: any) {
-        logger.warn(`[SUBSCRIPTION_CRON] Failed to notify grace period for ${sub.telegramId}: ${err?.message}`);
+        logger.warn(`[SUBSCRIPTION_CRON] Failed to notify grace period for ${candidate.telegramId}: ${err?.message}`);
       }
     }
   }
 
   /**
    * 2. Trial reminders (6h, 1h, 30m)
+   * Concurrency Guard: Atomic CAS flag updates
    */
   private async processTrialReminders(): Promise<void> {
     if (!this.bot) return;
@@ -113,10 +125,14 @@ export class SubscriptionLifecycleCron {
       .limit(20)
       .exec();
 
-    for (const sub of subs6h) {
+    for (const candidate of subs6h) {
       try {
-        sub.trialReminders.reminder6hSent = true;
-        await sub.save();
+        const sub = await Subscriber.findOneAndUpdate(
+          { _id: candidate._id, 'trialReminders.reminder6hSent': { $ne: true } },
+          { $set: { 'trialReminders.reminder6hSent': true } },
+          { new: true }
+        );
+        if (!sub) continue;
 
         await this.bot.telegram.sendMessage(
           sub.telegramId,
@@ -143,20 +159,25 @@ export class SubscriptionLifecycleCron {
       .limit(20)
       .exec();
 
-    for (const sub of subs1h) {
+    for (const candidate of subs1h) {
       try {
-        sub.trialReminders.reminder1hSent = true;
-        await sub.save();
+        const sub = await Subscriber.findOneAndUpdate(
+          { _id: candidate._id, 'trialReminders.reminder1hSent': { $ne: true } },
+          { $set: { 'trialReminders.reminder1hSent': true } },
+          { new: true }
+        );
+        if (!sub) continue;
 
         await this.bot.telegram.sendMessage(
           sub.telegramId,
-          `⏳ <b>Your trial ends in approximately 1 hour.</b>\n\n` +
-            `Secure your spot in the VIP channel before your access expires:\n\n` +
-            `💎 <b>200 USDC / 30 days</b>`,
+          `⚠️ <b>LAST HOUR OF FREE TRIAL</b>\n\n` +
+            `Your free access expires in <b>1 hour</b>.\n\n` +
+            `When it expires, you will enter a 2-hour grace period before being removed.\n\n` +
+            `💎 <b>Secure your spot with FOMO Radar PRO</b>`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('💳 Continue', 'sub:pay_options')],
+              [Markup.button.callback('💳 Pay with USDC / SOL', 'sub:pay_options')],
             ]).reply_markup,
           }
         );
@@ -173,21 +194,24 @@ export class SubscriptionLifecycleCron {
       .limit(20)
       .exec();
 
-    for (const sub of subs30m) {
+    for (const candidate of subs30m) {
       try {
-        sub.trialReminders.reminder30mSent = true;
-        await sub.save();
+        const sub = await Subscriber.findOneAndUpdate(
+          { _id: candidate._id, 'trialReminders.reminder30mSent': { $ne: true } },
+          { $set: { 'trialReminders.reminder30mSent': true } },
+          { new: true }
+        );
+        if (!sub) continue;
 
         await this.bot.telegram.sendMessage(
           sub.telegramId,
-          `⚠️ <b>Your trial ends in 30 minutes.</b>\n\n` +
-            `After that, you have a 2-hour grace period to renew before access is revoked.\n\n` +
-            `💎 <b>FOMO Radar PRO</b>\n` +
-            `200 USDC / 30 days`,
+          `🚨 <b>30 MINUTES REMAINING</b>\n\n` +
+            `Your trial is about to end.\n\n` +
+            `Don't miss the next Moon signal from verified traders.`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('🚀 Renew Access', 'sub:pay_options')],
+              [Markup.button.callback('💳 Pay 200 USDC', 'sub:pay_options')],
             ]).reply_markup,
           }
         );
@@ -196,7 +220,8 @@ export class SubscriptionLifecycleCron {
   }
 
   /**
-   * 3. Soft-kick upon grace period expiration
+   * 3. Transition: Grace period expired -> Soft-kick from signals group
+   * Concurrency Guard: Compare-And-Swap (CAS) via findOneAndUpdate
    */
   private async processGraceKicks(): Promise<void> {
     if (!this.bot) return;
@@ -209,16 +234,26 @@ export class SubscriptionLifecycleCron {
       .limit(20)
       .exec();
 
-    for (const sub of expiredGrace) {
+    for (const candidate of expiredGrace) {
       try {
+        // Atomic CAS transition: ensures only ONE worker can execute the soft-kick
+        const sub = await Subscriber.findOneAndUpdate(
+          { _id: candidate._id, status: 'grace_period' },
+          {
+            $set: {
+              status: 'kicked',
+              kickedNotified: true,
+            },
+          },
+          { new: true }
+        );
+
+        if (!sub) continue; // Already processed by another concurrent run
+
         logger.info(`[SUBSCRIPTION] Grace period expired for telegramId=${sub.telegramId}. Performing soft-kick.`);
 
         // Soft-kick (ban followed immediately by unban)
         await InviteService.softKickMember(this.bot, sub.telegramId);
-
-        sub.status = 'kicked';
-        sub.kickedNotified = true;
-        await sub.save();
 
         // Professional respectful copy without punitive language
         await this.bot.telegram.sendMessage(
@@ -237,20 +272,21 @@ export class SubscriptionLifecycleCron {
           }
         );
       } catch (err: any) {
-        logger.warn(`[SUBSCRIPTION_CRON] Soft-kick execution failed for ${sub.telegramId}: ${err?.message}`);
+        logger.warn(`[SUBSCRIPTION_CRON] Soft-kick execution failed for ${candidate.telegramId}: ${err?.message}`);
       }
     }
   }
 
   /**
    * 4. 48-hour renewal reminder for active memberships
+   * Concurrency Guard: Atomic CAS
    */
   private async processRenewalReminders(): Promise<void> {
     if (!this.bot) return;
     const now = Date.now();
     const threshold48h = new Date(now + config.subscriptionRenewalReminderHours * 3600 * 1000);
 
-    const subsToRemind = await Subscriber.find({
+    const expiringActive = await Subscriber.find({
       status: 'active',
       subscriptionExpiresAt: { $lte: threshold48h, $gt: new Date(now) },
       renewalReminderSent: { $ne: true },
@@ -258,20 +294,30 @@ export class SubscriptionLifecycleCron {
       .limit(20)
       .exec();
 
-    for (const sub of subsToRemind) {
+    for (const candidate of expiringActive) {
       try {
-        sub.renewalReminderSent = true;
-        await sub.save();
+        const sub = await Subscriber.findOneAndUpdate(
+          { _id: candidate._id, renewalReminderSent: { $ne: true } },
+          { $set: { renewalReminderSent: true } },
+          { new: true }
+        );
+        if (!sub) continue;
+
+        const expiresDateStr = sub.subscriptionExpiresAt
+          ? sub.subscriptionExpiresAt.toLocaleDateString('en-US', { timeZone: 'UTC' })
+          : 'in 48 hours';
 
         await this.bot.telegram.sendMessage(
           sub.telegramId,
-          `⏳ <b>Your FOMO Radar membership expires in less than 48 hours.</b>\n\n` +
-            `You can renew early without losing any remaining days (they accumulate):\n\n` +
-            `💎 <b>200 USDC / 30 days</b>`,
+          `💎 <b>RENEWAL NOTICE</b>\n\n` +
+            `Your FOMO Radar PRO membership expires on <b>${expiresDateStr} UTC</b>.\n\n` +
+            `You can renew today; any remaining days will be preserved and added to your next 30-day period.\n\n` +
+            `💵 200 USDC / 30 days`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('🔄 Renew Now', 'sub:pay_options')],
+              [Markup.button.callback('🔄 Renew Membership', 'sub:pay_options')],
+              [Markup.button.callback('📊 My Account', 'sub:my_status')],
             ]).reply_markup,
           }
         );

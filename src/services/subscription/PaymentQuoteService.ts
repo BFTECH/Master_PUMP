@@ -3,7 +3,23 @@ import { getSolUsdPrice } from '../../shared/solPrice';
 import { PaymentQuote, SUPPORTED_PAYMENT_METHODS } from './PaymentTypes';
 
 export class PaymentQuoteService {
-  private static readonly QUOTE_VALIDITY_MS = 15 * 60 * 1000; // 15 minutos
+  public static readonly QUOTE_VALIDITY_MS = 10 * 60 * 1000; // 10 minutos estrictos
+  private static activeQuotes = new Map<string, PaymentQuote>();
+
+  /**
+   * Obtiene la cotización activa vigente para un usuario, si no ha expirado.
+   */
+  public static getActiveQuote(telegramId: number, methodId: 'USDC' | 'SOL'): PaymentQuote | null {
+    const key = `${telegramId}:${methodId.toUpperCase()}`;
+    const quote = this.activeQuotes.get(key);
+    if (!quote) return null;
+
+    if (Date.now() > quote.expiresAt) {
+      this.activeQuotes.delete(key);
+      return null;
+    }
+    return quote;
+  }
 
   /**
    * Genera una cotización estructurada para el método de pago seleccionado.
@@ -19,6 +35,8 @@ export class PaymentQuoteService {
     const treasury = config.subscriptionTreasuryWallet;
     const targetUsd = config.subscriptionPriceUsd;
 
+    let quote: PaymentQuote;
+
     if (method.id === 'USDC') {
       const requiredAmount = targetUsd;
       const minAcceptedAmount = targetUsd; // USDC es 1:1
@@ -26,7 +44,7 @@ export class PaymentQuoteService {
       const solanaPayUrl = `solana:${treasury}?amount=${requiredAmount}&spl-token=${method.tokenMint}&label=FOMO%20Radar%20PRO&message=Suscripcion%2030%20dias&memo=${telegramId}`;
       const phantomDeepLink = `https://phantom.app/ul/v1/transfer?recipient=${treasury}&amount=${requiredAmount}&token=${method.tokenMint}&memo=${telegramId}`;
 
-      return {
+      quote = {
         methodId: method.id,
         symbol: method.symbol,
         network: method.network,
@@ -42,9 +60,7 @@ export class PaymentQuoteService {
         solanaPayUrl,
         phantomDeepLink,
       };
-    }
-
-    if (method.id === 'SOL') {
+    } else if (method.id === 'SOL') {
       const solUsdPrice = getSolUsdPrice();
       // Cálculo dinámico del equivalente a targetUsd (200 USD)
       const exactSol = targetUsd / solUsdPrice;
@@ -55,7 +71,7 @@ export class PaymentQuoteService {
       const solanaPayUrl = `solana:${treasury}?amount=${roundedSol}&label=FOMO%20Radar%20PRO&message=Suscripcion%2030%20dias&memo=${telegramId}`;
       const phantomDeepLink = `https://phantom.app/ul/v1/transfer?recipient=${treasury}&amount=${roundedSol}&memo=${telegramId}`;
 
-      return {
+      quote = {
         methodId: method.id,
         symbol: method.symbol,
         network: method.network,
@@ -71,8 +87,14 @@ export class PaymentQuoteService {
         solanaPayUrl,
         phantomDeepLink,
       };
+    } else {
+      throw new Error(`Configuración de método no implementada para: ${method.id}`);
     }
 
-    throw new Error(`Configuración de método no implementada para: ${method.id}`);
+    // Registrar en caché activo
+    const key = `${telegramId}:${method.id}`;
+    this.activeQuotes.set(key, quote);
+
+    return quote;
   }
 }

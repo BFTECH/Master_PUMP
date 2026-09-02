@@ -244,20 +244,23 @@ export class SubscriptionService {
       newExpiresAt = new Date(now.getTime() + config.subscriptionDurationDays * 24 * 3600 * 1000);
     }
 
-    // Registrar pago en MongoDB
-    await SubscriptionPayment.create({
-      txSignature: verification.txSignature,
-      telegramId,
-      paymentMethod: verification.methodId || 'USDC',
-      symbol: verification.symbol || 'USDC',
-      network: 'Solana',
-      amount: verification.amountTransferred || 200,
-      amountUsd: verification.amountUsd || 200,
-      payerAddress: verification.payerAddress || '',
-      treasuryWallet: verification.treasuryWallet || config.subscriptionTreasuryWallet,
-      verifiedAt: now,
-      subscriptionDays: config.subscriptionDurationDays,
-    });
+    // Registrar pago en MongoDB si no existe previamente (Idempotencia & Auto-Reconciliación)
+    const existingPayment = await SubscriptionPayment.findOne({ txSignature: verification.txSignature });
+    if (!existingPayment) {
+      await SubscriptionPayment.create({
+        txSignature: verification.txSignature,
+        telegramId,
+        paymentMethod: verification.methodId || 'USDC',
+        symbol: verification.symbol || 'USDC',
+        network: 'Solana',
+        amount: verification.amountTransferred || 200,
+        amountUsd: verification.amountUsd || 200,
+        payerAddress: verification.payerAddress || '',
+        treasuryWallet: verification.treasuryWallet || config.subscriptionTreasuryWallet,
+        verifiedAt: now,
+        subscriptionDays: config.subscriptionDurationDays,
+      });
+    }
 
     // Actualizar estado del suscriptor
     subscriber.status = 'active';

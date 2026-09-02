@@ -112,17 +112,32 @@ export async function handlePublicStatus(ctx: Context) {
     }
 
     const statusData = SubscriptionService.formatAccountStatus(subscriber);
+    let body = statusData.body;
+    let keyboard = statusData.keyboard;
+
+    // Punto 7: Comprobar estado en vivo de Telegram (Telegram como fuente de verdad)
+    if (subscriber.status === 'active') {
+      const isMember = await InviteService.isGroupMember(ctx.telegram as any, telegramId);
+      if (!isMember) {
+        body += `\n\n⚠️ <i>Notice: You are not currently detected inside the VIP signals group. Tap below to generate a new entry link without extra charge.</i>`;
+        keyboard = Markup.inlineKeyboard([
+          [Markup.button.callback('🔗 Re-enter VIP Group', 'sub:reenter_group')],
+          [Markup.button.callback('🔄 Renew Membership', 'sub:pay_options')],
+          [Markup.button.callback('❓ Support', 'sub:help')],
+        ]);
+      }
+    }
 
     if (ctx.callbackQuery) {
-      await ctx.editMessageText(statusData.body, {
+      await ctx.editMessageText(body, {
         parse_mode: 'HTML',
-        ...statusData.keyboard,
+        ...keyboard,
       });
       await ctx.answerCbQuery().catch(() => {});
     } else {
-      await ctx.reply(statusData.body, {
+      await ctx.reply(body, {
         parse_mode: 'HTML',
-        ...statusData.keyboard,
+        ...keyboard,
       });
     }
   } catch (err: any) {
@@ -430,27 +445,39 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
     }
   });
 
-  bot.action('sub:get_invite', async (ctx) => {
+  bot.action('sub:reenter_group', async (ctx) => {
     if (!ctx.from) return;
-    const link = await InviteService.createIndividualInviteLink(bot, ctx.from.id, 'trial');
+    const telegramId = ctx.from.id;
+    const subscriber = await Subscriber.findOne({ telegramId });
+
+    if (!subscriber || subscriber.status !== 'active') {
+      await ctx.answerCbQuery('An active PRO subscription is required to generate an access link.', { show_alert: true }).catch(() => {});
+      return;
+    }
+
+    const link = await InviteService.createIndividualInviteLink(bot, telegramId, 'pro');
     if (link) {
-      await ctx.editMessageText(
-        `🚀 <b>Your exclusive access link:</b>\n\n${link}\n\n` +
-          `<i>Tap the link to join the private signals group.</i>`,
+      subscriber.lastInviteLink = link;
+      await subscriber.save();
+
+      await ctx.reply(
+        `🚀 <b>Your VIP Access Link:</b>\n\n${link}\n\n` +
+          `<i>Tap the button below to re-enter the signals group. Single-use only.</i>`,
         {
           parse_mode: 'HTML',
           reply_markup: Markup.inlineKeyboard([
-            [Markup.button.url('🚀 ENTER THE GROUP', link)],
-            [Markup.button.callback('✅ I already joined, verify', 'sub:check_joined')],
+            [Markup.button.url('🚀 RE-ENTER SIGNALS GROUP', link)],
+            [Markup.button.callback('📊 My Account', 'sub:my_status')],
           ]).reply_markup,
         }
       );
+      await ctx.answerCbQuery().catch(() => {});
     } else {
-      await ctx.answerCbQuery('⚠️ Could not generate link. Please try again later.', { show_alert: true }).catch(() => {});
+      await ctx.answerCbQuery('Could not generate invite link. Please try again later.', { show_alert: true }).catch(() => {});
     }
   });
 
-  // chat_member event: automatic trial activation upon entering signals group
+  // chat_member event: automatic trial activation upon entering signals group & anti-abuse guard
   bot.on('chat_member', async (ctx) => {
     try {
       const update = ctx.chatMember;
@@ -467,9 +494,40 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
       if (isJoining) {
         const userId = update.new_chat_member.user.id;
         const subscriber = await Subscriber.findOne({ telegramId: userId });
-        if (subscriber && subscriber.status === 'pending' && !subscriber.trialStartedAt) {
+
+        if (!subscriber) {
+          // Usuario desconocido que entró por enlace externo: crear registro pending
+          const newSub = await SubscriptionService.getOrCreateSubscriber(
+            userId,
+            update.new_chat_member.user.username,
+            update.new_chat_member.user.first_name
+          );
+          await SubscriptionService.activateTrial(userId, bot);
+          return;
+        }
+
+        if (subscriber.status === 'pending' && !subscriber.trialStartedAt) {
           logger.info(`[SUBSCRIPTION] User ${userId} joined group via chat_member event. Activating trial.`);
           await SubscriptionService.activateTrial(userId, bot);
+        } else if (subscriber.status === 'active') {
+          logger.info(`[SUBSCRIPTION] Active subscriber ${userId} rejoined the signals group.`);
+        } else {
+          // Punto 5: Intento de re-entrada no autorizada tras haber vencido su trial previo
+          logger.warn(`[SUBSCRIPTION] Unauthorized re-entry detected for ${userId} (status=${subscriber.status}). Soft-kicking immediately.`);
+          await InviteService.softKickMember(bot, userId);
+          await bot.telegram.sendMessage(
+            userId,
+            `🔴 <b>Unauthorized Access Detected</b>\n\n` +
+              `You have already completed your 24-hour free trial.\n\n` +
+              `To regain access to the signals group, please activate your PRO membership:`,
+            {
+              parse_mode: 'HTML',
+              reply_markup: Markup.inlineKeyboard([
+                [Markup.button.callback('💳 Activate PRO (200 USDC)', 'sub:pay_options')],
+                [Markup.button.callback('❓ Support', 'sub:help')],
+              ]).reply_markup,
+            }
+          ).catch(() => {});
         }
       }
     } catch (err: any) {

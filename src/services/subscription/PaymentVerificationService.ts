@@ -5,9 +5,11 @@ import { RpcPoolManager } from '../../providers/RpcPoolManager';
 import { getSolUsdPrice } from '../../shared/solPrice';
 import SubscriptionPayment from '../../models/SubscriptionPayment';
 import { PaymentVerificationResult, SUPPORTED_PAYMENT_METHODS } from './PaymentTypes';
+import { PaymentQuoteService } from './PaymentQuoteService';
 
 export class PaymentVerificationService {
   private static readonly MAX_TX_AGE_SECONDS = 48 * 3600; // Máximo 48 horas de antigüedad
+  public static readonly OFFICIAL_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
   /**
    * Verifica una transacción de pago on-chain en Solana.
@@ -25,19 +27,45 @@ export class PaymentVerificationService {
       return {
         valid: false,
         txSignature: cleanSig,
-        errorMessage: 'Formato de firma inválido. Asegúrate de enviar la firma (TX hash) completa de Solana.',
+        errorMessage: 'Invalid transaction signature format. Make sure to send a complete Solana TX hash.',
       };
     }
 
-    // 2. Control estricto anti-replay: verificar si ya fue procesada
+    // 2. Control estricto anti-replay e Idempotencia con Auto-Reconciliación (Punto 4)
     const existing = await SubscriptionPayment.findOne({ txSignature: cleanSig });
     if (existing) {
-      logger.warn(`[PAYMENT] Replay attempt rejected: ${cleanSig} already used by telegramId=${existing.telegramId}`);
-      return {
-        valid: false,
-        txSignature: cleanSig,
-        errorMessage: 'Esta transacción ya fue utilizada anteriormente para activar una suscripción.',
-      };
+      if (existing.telegramId === telegramId) {
+        // Verificar si el usuario ya tiene su membresía activa en Subscriber
+        const Subscriber = (await import('../../models/Subscriber')).default;
+        const sub = await Subscriber.findOne({ telegramId });
+        if (sub && sub.status === 'active' && sub.subscriptionExpiresAt && sub.subscriptionExpiresAt.getTime() > existing.createdAt.getTime()) {
+          return {
+            valid: false,
+            txSignature: cleanSig,
+            errorMessage: 'This transaction was already used to activate an active subscription.',
+          };
+        }
+
+        // Si el pago existe pero el suscriptor no quedó activo (falla interrumpida previa): AUTO-RECONCILIAR
+        logger.info(`[PAYMENT] Auto-reconciling interrupted payment for tx=${cleanSig} telegramId=${telegramId}`);
+        return {
+          valid: true,
+          txSignature: cleanSig,
+          methodId: existing.methodId as any,
+          symbol: existing.symbol,
+          amountTransferred: existing.amountTransferred,
+          amountUsd: existing.amountUsd,
+          payerAddress: existing.payerAddress,
+          treasuryWallet: existing.treasuryWallet,
+        };
+      } else {
+        logger.warn(`[PAYMENT] Replay attempt rejected: ${cleanSig} already used by telegramId=${existing.telegramId}`);
+        return {
+          valid: false,
+          txSignature: cleanSig,
+          errorMessage: 'This transaction was already used by another user to activate a subscription.',
+        };
+      }
     }
 
     // 3. Consulta de la transacción en Solana mediante RpcPoolManager
@@ -56,7 +84,7 @@ export class PaymentVerificationService {
       return {
         valid: false,
         txSignature: cleanSig,
-        errorMessage: 'Error al consultar la blockchain de Solana. Por favor intenta nuevamente en unos segundos.',
+        errorMessage: 'Error querying the Solana blockchain. Please try again in a few seconds.',
       };
     }
 
@@ -64,17 +92,17 @@ export class PaymentVerificationService {
       return {
         valid: false,
         txSignature: cleanSig,
-        errorMessage: 'La transacción todavía no aparece confirmada en Solana. Espera unos momentos y vuelve a verificar.',
+        errorMessage: 'The transaction is not yet confirmed on Solana. Please wait a moment and verify again.',
       };
     }
 
-    // 4. Verificar confirmación sin errores
+    // 4. Verificar confirmación sin errores (meta.err === null)
     if (tx.meta?.err) {
       logger.warn(`[PAYMENT] Tx ${cleanSig} failed on-chain: ${JSON.stringify(tx.meta.err)}`);
       return {
         valid: false,
         txSignature: cleanSig,
-        errorMessage: 'La transacción falló o fue cancelada en la blockchain de Solana.',
+        errorMessage: 'The transaction failed or was reverted on the Solana blockchain.',
       };
     }
 
@@ -84,16 +112,16 @@ export class PaymentVerificationService {
       return {
         valid: false,
         txSignature: cleanSig,
-        errorMessage: 'La transacción tiene más de 48 horas de antigüedad y no puede ser procesada.',
+        errorMessage: 'The transaction is older than 48 hours and cannot be processed.',
       };
     }
 
     const treasuryWallet = config.subscriptionTreasuryWallet;
     const targetUsd = config.subscriptionPriceUsd;
     const feePayer = tx.transaction?.message?.accountKeys?.[0]?.pubkey?.toBase58?.() ||
-      (typeof tx.transaction?.message?.accountKeys?.[0] === 'string' ? tx.transaction.message.accountKeys[0] : 'desconocido');
+      (typeof tx.transaction?.message?.accountKeys?.[0] === 'string' ? tx.transaction.message.accountKeys[0] : 'unknown');
 
-    // 6. Verificar si es pago con USDC (SPL Token)
+    // 6. Verificar si es pago con USDC (Punto 2: Validación estricta del Mint oficial de USDC)
     const usdcConfig = SUPPORTED_PAYMENT_METHODS.USDC;
     let usdcAmountTransferred = 0;
 
@@ -102,11 +130,11 @@ export class PaymentVerificationService {
       for (const post of tx.meta.postTokenBalances) {
         if (
           post.owner === treasuryWallet &&
-          post.mint === usdcConfig.tokenMint &&
+          post.mint === this.OFFICIAL_USDC_MINT &&
           post.uiTokenAmount?.uiAmount !== undefined
         ) {
           const pre = tx.meta.preTokenBalances.find(
-            (p: any) => p.accountIndex === post.accountIndex && p.mint === usdcConfig.tokenMint
+            (p: any) => p.accountIndex === post.accountIndex && p.mint === this.OFFICIAL_USDC_MINT
           );
           const preAmount = pre?.uiTokenAmount?.uiAmount || 0;
           const diff = post.uiTokenAmount.uiAmount - preAmount;
@@ -117,7 +145,7 @@ export class PaymentVerificationService {
       }
     }
 
-    // 6.b Fallback: buscar en instrucciones parseadas de SPL Token
+    // 6.b Fallback: buscar en instrucciones parseadas de SPL Token exigiendo el mint oficial
     if (usdcAmountTransferred === 0 && tx.transaction?.message?.instructions) {
       const allInstructions = [
         ...tx.transaction.message.instructions,
@@ -127,12 +155,23 @@ export class PaymentVerificationService {
       for (const ix of allInstructions) {
         if (ix.program === 'spl-token' && ix.parsed) {
           const { type, info } = ix.parsed;
-          if (type === 'transfer' || type === 'transferChecked') {
-            const amount = type === 'transferChecked'
-              ? info.tokenAmount?.uiAmount
-              : parseFloat(info.amount) / Math.pow(10, usdcConfig.decimals);
-
-            if (info.destination === treasuryWallet || info.owner === treasuryWallet) {
+          if (type === 'transferChecked') {
+            // transferChecked incluye obligatoriamente el campo mint
+            if (info.mint === this.OFFICIAL_USDC_MINT) {
+              const amount = info.tokenAmount?.uiAmount || 0;
+              if (info.destination === treasuryWallet || info.owner === treasuryWallet) {
+                if (amount > usdcAmountTransferred) {
+                  usdcAmountTransferred = amount;
+                }
+              }
+            }
+          } else if (type === 'transfer') {
+            // transfer estándar: verificar contra postTokenBalances para garantizar que el mint es USDC oficial
+            const isUsdcAccount = tx.meta?.postTokenBalances?.some(
+              (tb: any) => (tb.accountIndex === info.destination || tb.owner === treasuryWallet) && tb.mint === this.OFFICIAL_USDC_MINT
+            );
+            if (isUsdcAccount) {
+              const amount = parseFloat(info.amount) / Math.pow(10, usdcConfig.decimals);
               if (amount > usdcAmountTransferred) {
                 usdcAmountTransferred = amount;
               }
@@ -157,8 +196,8 @@ export class PaymentVerificationService {
       };
     }
 
-    // 7. Verificar si es pago en SOL Nativo
-    let solAmountTransferred = 0;
+    // 7. Verificar si es pago en SOL Nativo (Punto 1 y Punto 3: Validación de SystemProgram + Quote TTL)
+    let solNetTransferred = 0;
     const accountKeys = tx.transaction?.message?.accountKeys || [];
     let treasuryIndex = -1;
 
@@ -170,17 +209,19 @@ export class PaymentVerificationService {
       }
     }
 
+    // 7.a Comprobar delta neto positivo en balances de la tesorería
     if (treasuryIndex !== -1 && tx.meta?.postBalances && tx.meta?.preBalances) {
       const preLamports = tx.meta.preBalances[treasuryIndex] || 0;
       const postLamports = tx.meta.postBalances[treasuryIndex] || 0;
       const diffLamports = postLamports - preLamports;
       if (diffLamports > 0) {
-        solAmountTransferred = diffLamports / 1e9;
+        solNetTransferred = diffLamports / 1e9;
       }
     }
 
-    // Fallback: verificar instrucciones de transferencia del SystemProgram hacia la treasury
-    if (solAmountTransferred === 0 && tx.transaction?.message?.instructions) {
+    // 7.b Comprobación cruzada con instrucciones de SystemProgram
+    let solInstructionTransferred = 0;
+    if (tx.transaction?.message?.instructions) {
       const allInstructions = [
         ...tx.transaction.message.instructions,
         ...(tx.meta?.innerInstructions?.flatMap((i: any) => i.instructions) || []),
@@ -191,39 +232,52 @@ export class PaymentVerificationService {
           const info = ix.parsed.info;
           if (info?.destination === treasuryWallet && info?.lamports) {
             const sol = info.lamports / 1e9;
-            if (sol > solAmountTransferred) {
-              solAmountTransferred = sol;
-            }
+            solInstructionTransferred += sol;
           }
         }
       }
     }
 
-    if (solAmountTransferred > 0) {
-      const currentSolPrice = getSolUsdPrice();
-      const requiredSol = targetUsd / currentSolPrice;
-      const tolerance = config.paymentPriceTolerancePercent / 100;
-      const minAcceptedSol = requiredSol * (1 - tolerance);
+    // Usar la cantidad efectiva confirmada hacia la tesorería
+    const effectiveSolTransferred = Math.max(solNetTransferred, solInstructionTransferred);
 
-      if (solAmountTransferred >= minAcceptedSol) {
-        const estimatedUsd = Math.round(solAmountTransferred * currentSolPrice);
-        logger.info(`[PAYMENT] Valid SOL payment detected: ${solAmountTransferred} SOL (≈$${estimatedUsd}) for telegramId=${telegramId}`);
+    if (effectiveSolTransferred > 0) {
+      // Punto 3: Comprobar si existe cotización activa con TTL de 10 min para este usuario
+      const activeQuote = PaymentQuoteService.getActiveQuote(telegramId, 'SOL');
+      const tolerance = config.paymentPriceTolerancePercent / 100;
+      let minAcceptedSol: number;
+      let referencePrice: number;
+
+      if (activeQuote) {
+        // Respetar la cotización vigente garantizada
+        minAcceptedSol = activeQuote.minAcceptedAmount;
+        referencePrice = activeQuote.priceUsd;
+      } else {
+        // Calcular con precio actual
+        referencePrice = getSolUsdPrice();
+        const requiredSol = targetUsd / referencePrice;
+        minAcceptedSol = requiredSol * (1 - tolerance);
+      }
+
+      if (effectiveSolTransferred >= minAcceptedSol) {
+        const estimatedUsd = Math.round(effectiveSolTransferred * referencePrice);
+        logger.info(`[PAYMENT] Valid SOL payment detected: ${effectiveSolTransferred} SOL (≈$${estimatedUsd}) for telegramId=${telegramId}`);
         return {
           valid: true,
           txSignature: cleanSig,
           methodId: 'SOL',
           symbol: 'SOL',
-          amountTransferred: solAmountTransferred,
+          amountTransferred: effectiveSolTransferred,
           amountUsd: estimatedUsd,
           payerAddress: feePayer,
           treasuryWallet,
         };
       } else {
-        logger.warn(`[PAYMENT] Insufficient SOL received: got ${solAmountTransferred} SOL, required min ${minAcceptedSol.toFixed(4)} SOL`);
+        logger.warn(`[PAYMENT] Insufficient SOL received: got ${effectiveSolTransferred} SOL, required min ${minAcceptedSol.toFixed(4)} SOL`);
         return {
           valid: false,
           txSignature: cleanSig,
-          errorMessage: `El importe transferido (${solAmountTransferred.toFixed(4)} SOL) es inferior al mínimo requerido (${minAcceptedSol.toFixed(4)} SOL ≈ $${targetUsd} USD).`,
+          errorMessage: `Insufficient SOL transferred: received ${effectiveSolTransferred.toFixed(4)} SOL, required minimum is ${minAcceptedSol.toFixed(4)} SOL (≈ $${targetUsd} USD).`,
         };
       }
     }
@@ -233,7 +287,7 @@ export class PaymentVerificationService {
     return {
       valid: false,
       txSignature: cleanSig,
-      errorMessage: 'No se detectó una transferencia válida de 200 USDC o equivalente en SOL hacia la wallet de tesorería indicada.',
+      errorMessage: 'No valid transfer of 200 USDC or equivalent in SOL detected towards the official treasury wallet.',
     };
   }
 }

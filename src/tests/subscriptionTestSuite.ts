@@ -167,14 +167,30 @@ async function runTestSuite() {
     const subDays = Math.round((activeSub.subscriptionExpiresAt!.getTime() - Date.now()) / (24 * 3600000));
     assert(subDays >= 29 && subDays <= 30, 'Suscripción otorgada dura 30 días');
 
-    // Test de Anti-Replay: Comprobar que la TX quedó registrada y no puede reutilizarse
-    const replayCheck = await PaymentVerificationService.verifyPayment(mockTxSig, testTelegramId);
-    assert(replayCheck.valid === false, 'Anti-Replay: La misma TX es rechazada para evitar doble uso');
-    assert(replayCheck.errorMessage?.includes('ya fue utilizada') === true, 'Mensaje de error claro de TX ya utilizada');
+    // Test de Anti-Replay: Comprobar que la TX quedó registrada y no puede reutilizarse por otro usuario
+    const replayCheckOtherUser = await PaymentVerificationService.verifyPayment(mockTxSig, 888777666);
+    assert(replayCheckOtherUser.valid === false, 'Anti-Replay: La misma TX es rechazada para otro usuario');
+    assert(replayCheckOtherUser.errorMessage?.includes('already used') === true, 'Mensaje de error claro de TX ya utilizada por otro usuario');
+
+    // Test de Idempotencia y Auto-Reconciliación (Punto 4)
+    // Simular que el usuario reenvía su TX legítima para refrescar o porque hubo corte de red
+    const reconcileCheck = await PaymentVerificationService.verifyPayment(mockTxSig, testTelegramId);
+    assert(reconcileCheck.valid === false, 'Si el usuario ya está activo, indica que su suscripción ya está activa');
+
+    // Simular fallo de crash: pago guardado pero suscripción desincronizada (status='pending')
+    activeSub.status = 'pending';
+    activeSub.subscriptionExpiresAt = undefined;
+    await activeSub.save();
+
+    const crashedReconcile = await PaymentVerificationService.verifyPayment(mockTxSig, testTelegramId);
+    assert(crashedReconcile.valid === true, 'Auto-Reconciliación: Si el proceso se interrumpió antes de activar, revalida la TX para completar la activación');
+
+    const { subscriber: recoveredSub } = await SubscriptionService.applyVerifiedPayment(testTelegramId, crashedReconcile, mockBot);
+    assert(recoveredSub.status === 'active', 'Auto-Reconciliación completa exitosamente la activación sin error E11000 duplicate key');
 
     // Test de Renovación Anticipada (Acumula días sin perder nada)
     const mockTxSig2 = '5VerifTestSignatureRenewalValidBase58StringForTestingPayment22222222222222';
-    const priorExpiration = activeSub.subscriptionExpiresAt!.getTime();
+    const priorExpiration = recoveredSub.subscriptionExpiresAt!.getTime();
 
     const { subscriber: renewedSub } = await SubscriptionService.applyVerifiedPayment(
       testTelegramId,
@@ -186,9 +202,38 @@ async function runTestSuite() {
     assert(renewalDiffDays === config.subscriptionDurationDays, 'Renovación anticipada suma 30 días a la fecha existente sin perder días');
 
     // =========================================================================
-    // 8. TESTS DE FORMATOS INVÁLIDOS DE TX
+    // 8. TESTS DE ROBUSTEZ: TTL DE COTIZACIONES, MINT ESTRICTO Y CONCURRENCIA
     // =========================================================================
-    console.log('\n🛡️ 8. Tests de Validación y Errores de Input:');
+    console.log('\n🛡️ 8. Tests de Robustez (Quote TTL, Mint Estricto, CAS Atómico):');
+
+    // 8.a TTL de Cotización (10 minutos)
+    const quoteSol = PaymentQuoteService.getQuote('SOL', testTelegramId);
+    assert(quoteSol.expiresAt - quoteSol.quotedAt === 10 * 60 * 1000, 'Cotización SOL expira exactamente en 10 minutos');
+    const cachedQuote = PaymentQuoteService.getActiveQuote(testTelegramId, 'SOL');
+    assert(cachedQuote !== null && cachedQuote.requiredAmount === quoteSol.requiredAmount, 'Cotización activa es recuperable en caché');
+
+    // 8.b Mint Oficial de USDC
+    assert(PaymentVerificationService.OFFICIAL_USDC_MINT === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Mint oficial de USDC verificado');
+
+    // 8.c CAS Atómico en MongoDB: previene dobles transiciones concurrentes
+    const casCandidate = await Subscriber.findOne({ telegramId: testTelegramId });
+    // Intento 1 (gana)
+    const casSuccess = await Subscriber.findOneAndUpdate(
+      { _id: casCandidate!._id, status: 'active' },
+      { $set: { status: 'grace_period' } },
+      { new: true }
+    );
+    assert(casSuccess !== null, 'CAS Intento 1: Transición atómica exitosa');
+
+    // Intento 2 (pierde porque el estado ya cambió)
+    const casDuplicate = await Subscriber.findOneAndUpdate(
+      { _id: casCandidate!._id, status: 'active' },
+      { $set: { status: 'grace_period' } },
+      { new: true }
+    );
+    assert(casDuplicate === null, 'CAS Intento 2: Concurrencia neutralizada (retorna null evitando carreras)');
+
+    // 8.d Formato Inválido
     const invalidSig = await PaymentVerificationService.verifyPayment('not_a_solana_signature', testTelegramId);
     assert(invalidSig.valid === false, 'Rechaza firmas que no cumplen el formato base58 de Solana');
 
