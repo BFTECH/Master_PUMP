@@ -5,8 +5,10 @@ import SubscriptionPayment from '../models/SubscriptionPayment';
 import { SubscriptionService } from '../services/subscription/SubscriptionService';
 import { PaymentQuoteService } from '../services/subscription/PaymentQuoteService';
 import { PaymentVerificationService } from '../services/subscription/PaymentVerificationService';
-import { MASTER_ADMIN_ID, isMasterAdmin } from '../bot/pulseBot';
 import { config } from '../shared/config';
+
+const MASTER_ADMIN_ID = config.masterAdminId || 1100961095;
+const isMasterAdmin = (id?: number) => id === MASTER_ADMIN_ID;
 
 async function runTestSuite() {
   console.log('🧪 Iniciando Suite Completa de Tests para el Sistema de Suscripción...\n');
@@ -253,6 +255,7 @@ async function runTestSuite() {
     process.exit(1);
   } finally {
     await mongoose.disconnect();
+    process.exit(failed > 0 ? 1 : 0);
   }
 }
 
