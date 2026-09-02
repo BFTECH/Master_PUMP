@@ -111,24 +111,24 @@ bot.use(async (ctx, next) => {
 
     if (inviteUrl) {
       await ctx.reply(
-        `🚫 <b>ACCESO PRIVADO REQUERIDO</b>\n\n` +
-        `Hola Administrador. Para usar el bot debes pertenecer al grupo de socios.\n\n` +
-        `Paso 1: Únete al grupo privado usando el botón.\n` +
-        `Paso 2: Toca el botón para validar tu acceso.`,
+        `🚫 <b>PRIVATE ACCESS REQUIRED</b>\n\n` +
+        `Hello Administrator. To use this bot you must be an authorized member.\n\n` +
+        `Step 1: Join the private group using the button.\n` +
+        `Step 2: Tap the button to validate your access.`,
         {
           parse_mode: 'HTML',
           reply_markup: {
             inline_keyboard: [
-              [{ text: '🔗 Solicitar acceso al Grupo', url: inviteUrl }],
-              [{ text: '✅ Ya me uní, validar mi acceso', callback_data: 'validate_access' }]
+              [{ text: '🔗 Request Group Access', url: inviteUrl }],
+              [{ text: '✅ I already joined, validate access', callback_data: 'validate_access' }]
             ]
           }
         }
       );
     } else {
       await ctx.reply(
-        `🚫 *ERROR DE CONFIGURACIÓN*\n\n` +
-        `No se pudo verificar tu acceso al grupo de socios (LOG_GROUP_ID inválido).`,
+        `🚫 *CONFIGURATION ERROR*\n\n` +
+        `Could not verify your access to the team group (invalid LOG_GROUP_ID).`,
         { parse_mode: 'Markdown' }
       );
     }
@@ -165,12 +165,12 @@ function stateEmoji(state: string): string {
 }
 
 function latencyBar(ms: number): string {
-  if (ms === 0) return '⬛⬛⬛⬛⬛ SIN DATOS';
-  if (ms < 200) return '🟩🟩🟩🟩🟩 EXCELENTE';
-  if (ms < 600) return '🟩🟩🟩🟨🟨 BUENA';
-  if (ms < 1500) return '🟨🟨🟨🟧🟧 ACEPTABLE';
-  if (ms < 3000) return '🟧🟧🟧🟥🟥 LENTA';
-  return '🟥🟥🟥🟥🟥 CRÍTICA';
+  if (ms === 0) return '⬛⬛⬛⬛⬛ NO DATA';
+  if (ms < 200) return '🟩🟩🟩🟩🟩 EXCELLENT';
+  if (ms < 600) return '🟩🟩🟩🟨🟨 GOOD';
+  if (ms < 1500) return '🟨🟨🟨🟧🟧 FAIR';
+  if (ms < 3000) return '🟧🟧🟧🟥🟥 SLOW';
+  return '🟥🟥🟥🟥🟥 CRITICAL';
 }
 
 function endpointIcon(type: string): string {
@@ -224,7 +224,7 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
   const endpoints = RpcPoolManager.getEndpoints();
   const errRpc = await getRpcErrorsLast60s();
 
-  let panel = `🩺 *SALUD DETALLADA DE RPCs*\n${'━'.repeat(28)}\n\n`;
+  let panel = `🩺 *DETAILED RPC HEALTH*\n${'━'.repeat(28)}\n\n`;
 
   // Per-endpoint section
   for (const ep of endpoints) {
@@ -241,10 +241,10 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
       panel += ` | ${latencyBar(0)}`;
     }
     panel += `\n`;
-    panel += `  📊 Créditos hoy: \`${creditsUsed.toLocaleString()}\` / ${ep.budgetLimit.toLocaleString()}\n`;
-    panel += `  💔 Fallos: ${failPct}%`;
+    panel += `  📊 Credits today: \`${creditsUsed.toLocaleString()}\` / ${ep.budgetLimit.toLocaleString()}\n`;
+    panel += `  💔 Failures: ${failPct}%`;
     if (ep.consecutiveFailures > 0) {
-      panel += ` (${ep.consecutiveFailures} consecutivos)`;
+      panel += ` (${ep.consecutiveFailures} consecutive)`;
     }
     panel += `\n`;
 
@@ -253,7 +253,7 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
       const elapsed = Date.now() - ep.lastStateTransition;
       const remaining = Math.max(0, 60000 - elapsed);
       if (remaining > 0) {
-        panel += `  ⏳ Cuarentena: ${Math.ceil(remaining / 1000)}s restantes\n`;
+        panel += `  ⏳ Quarantine: ${Math.ceil(remaining / 1000)}s remaining\n`;
       }
     }
 
@@ -262,18 +262,18 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
 
   // RPC errors summary
   if (errRpc === 0) {
-    panel += `*📊 Errores RPC (último minuto)*\n  ✅ Sin abortos ni errores recientes\n\n`;
+    panel += `*📊 RPC Errors (last minute)*\n  ✅ No aborts or recent errors\n\n`;
   } else {
     const severity = errRpc <= 3 ? '🟨' : errRpc <= 8 ? '🟧' : '🟥';
-    panel += `*📊 Errores RPC (último minuto)*\n  ${severity} *${errRpc}* errores de red/429\n\n`;
+    panel += `*📊 RPC Errors (last minute)*\n  ${severity} *${errRpc}* network/429 errors\n\n`;
   }
 
   // Pool summary
   const healthy = endpoints.filter(e => e.state === 'HEALTHY').length;
   const total = endpoints.length;
   const poolHealth = healthy === total ? '🟢' : healthy >= total / 2 ? '🟡' : '🔴';
-  panel += `*🏊 Pool General*\n`;
-  panel += `  ${poolHealth} ${healthy}/${total} endpoints operativos\n\n`;
+  panel += `*🏊 Global Pool*\n`;
+  panel += `  ${poolHealth} ${healthy}/${total} endpoints operational\n\n`;
 
   // PM2 Process Stats (Uptime and Restart Count)
   // BUG-12 FIX: Use cached pm2 jlist to avoid blocking the event loop on every dashboard request
@@ -281,7 +281,7 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
     const pm2Data = await getCachedPm2List();
     if (pm2Data) {
       const list = JSON.parse(pm2Data);
-      panel += `*🤖 Procesos del Sistema (PM2)*\n`;
+      panel += `*🤖 System Processes (PM2)*\n`;
       for (const app of list) {
         const name = app.name;
         const statusEmoji = app.pm2_env.status === 'online' ? '🟢' : '🔴';
@@ -299,17 +299,17 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
           const mins = Math.floor((uptimeSec % 3600) / 60);
           uptimeStr = `${hrs}h ${mins}m`;
         }
-        panel += `  ${statusEmoji} *${name}* | Uptime: \`${uptimeStr}\` | Reinicios: \`${restarts}\`\n`;
+        panel += `  ${statusEmoji} *${name}* | Uptime: \`${uptimeStr}\` | Restarts: \`${restarts}\`\n`;
       }
       panel += `\n`;
     } else {
-      panel += `*🤖 Procesos del Sistema (PM2)*\n  ⚠️ No disponible\n\n`;
+      panel += `*🤖 System Processes (PM2)*\n  ⚠️ Unavailable\n\n`;
     }
   } catch (err) {
-    panel += `*🤖 Procesos del Sistema (PM2)*\n  ⚠️ No disponible\n\n`;
+    panel += `*🤖 System Processes (PM2)*\n  ⚠️ Unavailable\n\n`;
   }
 
-  panel += `🕐 _Actualizado: ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} UTC_`;
+  panel += `🕐 _Updated: ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC' })} UTC_`;
 
   return panel;
 }
@@ -334,20 +334,49 @@ export async function sendOrEditDashboard(ctx: Context, isEdit: boolean = true) 
 }
 
 bot.start(async (ctx) => {
+  const text = (ctx as any).message?.text || '';
+  const payload = text.split(' ')[1];
+
+  if (payload === 'preview' || payload === 'client' || payload === 'subscriber') {
+    await handlePublicStart(ctx);
+    return;
+  }
+
   if (isMasterAdmin(ctx.from?.id)) {
     if (ctx.from) {
       await ctx.deleteMessage().catch(() => {});
     }
-    await sendOrEditDashboard(ctx, false);
+    // Present Master Admin dashboard with quick preview button
+    await ctx.reply(
+      `👑 <b>MASTER ADMIN CONSOLE</b>\n\n` +
+      `Welcome Administrator (<code>1100961095</code>).\n\n` +
+      `Select an option below:`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback('📊 Admin Dashboard', 'nav:home')],
+          [Markup.button.callback('👤 Preview Subscriber Flow', 'sub:preview_client')],
+        ]).reply_markup,
+      }
+    );
   } else {
     await handlePublicStart(ctx);
   }
 });
 
+bot.action('sub:preview_client', async (ctx) => {
+  await ctx.answerCbQuery().catch(() => {});
+  await handlePublicStart(ctx);
+});
+
+bot.command(['preview', 'client', 'trial', 'suscriptor'], async (ctx) => {
+  await handlePublicStart(ctx);
+});
+
 bot.command('id', (ctx) => {
-  ctx.reply(`🆔 *Información del Chat*\n\n` +
-    `👤 *Usuario:* \`${ctx.from?.id}\`\n` +
-    `📍 *Este Chat/Grupo:* \`${ctx.chat?.id}\``,
+  ctx.reply(`🆔 *Chat Information*\n\n` +
+    `👤 *User ID:* \`${ctx.from?.id}\`\n` +
+    `📍 *This Chat/Group:* \`${ctx.chat?.id}\``,
     { parse_mode: 'Markdown' });
 });
 
@@ -370,16 +399,16 @@ bot.command('status', async (ctx) => {
   }
 });
 
-// Comandos públicos del módulo de suscripción
-bot.command('mi_cuenta', async (ctx) => {
+// Public subscription commands (English + Spanish aliases)
+bot.command(['my_account', 'mi_cuenta'], async (ctx) => {
   await handlePublicStatus(ctx);
 });
 
-bot.command('pagar', async (ctx) => {
+bot.command(['pay', 'pagar'], async (ctx) => {
   await handlePayOptions(ctx);
 });
 
-bot.command(['ayuda', 'soporte'], async (ctx) => {
+bot.command(['help', 'ayuda', 'soporte'], async (ctx) => {
   await handlePublicHelp(ctx);
 });
 
@@ -395,7 +424,7 @@ bot.command(['trackrecord', 'stats'], async (ctx) => {
     const text = await cronInstance.generateReportText(7);
     await ctx.reply(text, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   } catch (err: any) {
-    await ctx.reply(`⚠️ Error al generar el track record: ${err.message}`);
+    await ctx.reply(`⚠️ Error generating track record: ${err.message}`);
   }
 });
 

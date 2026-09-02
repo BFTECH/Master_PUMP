@@ -60,9 +60,9 @@ export class DailyGuideCron {
           return `• <a href="https://fomo.family/profile/${encodeURIComponent(clean)}">@${clean}</a>`;
         })
         .join('\n');
-      message = `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nLas siguientes cuentas están configuradas como indicadores principales de alta convicción:\n${handlesList}`;
+      message = `👑 <b>CURRENTLY MONITORED TOP TRADERS:</b>\nThe following accounts are configured as primary high-conviction indicators:\n${handlesList}`;
     } else {
-      message = `👑 <b>TOP TRADERS ACTUALMENTE MONITOREADOS:</b>\nActualmente no hay Top Traders específicos fijados en el sistema (operando en modo de convergencia general).`;
+      message = `👑 <b>CURRENTLY MONITORED TOP TRADERS:</b>\nNo specific Top Traders are currently pinned (operating in full organic convergence mode).`;
     }
 
     await this.telegramClient.sendMessage(channelId, message, {

@@ -15,13 +15,13 @@ async function getScraperHealthLine(): Promise<string> {
   try {
     const mongoose = require('mongoose');
     const doc = await mongoose.connection.db.collection('fomo_scraper_health').findOne({ _id: 'scraper' });
-    if (!doc || !doc.lastPassAt) return `🤖 Scraper: ⚠️ sin heartbeat`;
+    if (!doc || !doc.lastPassAt) return `🤖 Scraper: ⚠️ no heartbeat`;
     const ageMin = Math.round((Date.now() - doc.lastPassAt) / 60000);
-    if (doc.tokenExp && doc.tokenExp * 1000 < Date.now()) return `🤖 Scraper: 🔴 sesión caducada`;
-    if (ageMin > 10) return `🤖 Scraper: 🔴 sin pasada hace ${ageMin}m`;
-    return `🤖 Scraper: 🟢 activo (hace ${ageMin}m · ${doc.handlesCount ?? '?'} handles)`;
+    if (doc.tokenExp && doc.tokenExp * 1000 < Date.now()) return `🤖 Scraper: 🔴 session expired`;
+    if (ageMin > 10) return `🤖 Scraper: 🔴 no pass in ${ageMin}m`;
+    return `🤖 Scraper: 🟢 active (${ageMin}m ago · ${doc.handlesCount ?? '?'} handles)`;
   } catch {
-    return `🤖 Scraper: ⚠️ desconocido`;
+    return `🤖 Scraper: ⚠️ unknown`;
   }
 }
 
@@ -58,7 +58,8 @@ export async function buildDashboardMenu(): Promise<{ text: string; keyboard: an
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('🪙 Tokens', 'nav:tokens'), Markup.button.callback('👑 Top Traders', 'nav:top')],
     [Markup.button.callback('📈 Track Record', 'nav:trackrecord'), Markup.button.callback('📊 Status', 'nav:status')],
-    [Markup.button.callback('🚫 Blacklist', 'nav:blacklist'), Markup.button.callback('⚙️ Settings', 'nav:settings')]
+    [Markup.button.callback('🚫 Blacklist', 'nav:blacklist'), Markup.button.callback('⚙️ Settings', 'nav:settings')],
+    [Markup.button.callback('👤 Preview Subscriber Flow', 'sub:preview_client')]
   ]);
 
   return { text, keyboard };
@@ -75,7 +76,7 @@ export async function renderStatus(ctx: Context, isEdit: boolean = true) {
   let text = await buildDetailedRpcHealthPanel();
 
   const fomoStatus = `*FOMO SYSTEM*\n` +
-    `🔔 Señales: ${paused ? '🔴 PAUSADAS' : '🟢 ACTIVAS'}\n` +
+    `🔔 Signals: ${paused ? '🔴 PAUSED' : '🟢 ACTIVE'}\n` +
     `👛 Wallets: ${stats.wallets}\n` +
     `👤 Handles: ${stats.handles}\n` +
     `👑 Top Traders: ${topTraders.length}/20\n` +
@@ -83,7 +84,8 @@ export async function renderStatus(ctx: Context, isEdit: boolean = true) {
     `🔥 Feed BUYs (24h): ${recentFeedBuys}\n` +
     `${scraperLine}\n\n`;
 
-  text = text.replace('🩺 *SALUD DETALLADA DE RPCs*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *SALUD DETALLADA DE RPCs*`);
+  text = text.replace('🩺 *DETAILED RPC HEALTH*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *DETAILED RPC HEALTH*`);
+  text = text.replace('🩺 *SALUD DETALLADA DE RPCs*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *DETAILED RPC HEALTH*`);
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('🔄 Refresh', 'status:refresh'), Markup.button.callback('🏠 Home', 'nav:home')]

@@ -162,34 +162,34 @@ export class DailyWinnersCron {
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const roiStr = (v: number | null) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(0)}%`);
 
-    const dateStr = new Date().toLocaleDateString('es-ES', {
+    const dateStr = new Date().toLocaleDateString('en-US', {
       day: '2-digit', month: 'short', year: 'numeric'
     });
 
-    let msg = `🏆 <b>GANADORES DEL DÍA</b> • ${dateStr}\n\n`;
+    let msg = `🏆 <b>WINNERS OF THE DAY</b> • ${dateStr}\n\n`;
 
     if (tokens.length === 0) {
-      msg += `Sin señales FOMO en las últimas 24h.\n`;
+      msg += `No FOMO signals in the last 24h.\n`;
     } else {
       if (winners.length > 0) {
-        msg += `📈 <b>Ganadores (ROI máx):</b>\n`;
+        msg += `📈 <b>Winners (Max ROI):</b>\n`;
         winners.slice(0, 10).forEach((t, i) => {
           const name = t.symbol ? `$${esc(t.symbol)}` : `<code>${shortMint(t.mint)}</code>`;
-          msg += `${i + 1}. ${name} — ${roiStr(t.maxRoi)} máx · ${roiStr(t.latestRoi)} actual · ${t.buyers} 👥\n`;
+          msg += `${i + 1}. ${name} — ${roiStr(t.maxRoi)} max · ${roiStr(t.latestRoi)} current · ${t.buyers} 👥\n`;
         });
       }
 
       const losers = withRoi.filter((t) => (t.maxRoi ?? 0) <= 0);
       if (losers.length > 0) {
-        msg += `\n📉 <b>Perdedores:</b>\n`;
+        msg += `\n📉 <b>Losers:</b>\n`;
         losers.slice(0, 5).forEach((t, i) => {
           const name = t.symbol ? `$${esc(t.symbol)}` : `<code>${shortMint(t.mint)}</code>`;
-          msg += `${i + 1}. ${name} — ${roiStr(t.maxRoi)} máx · ${t.buyers} 👥\n`;
+          msg += `${i + 1}. ${name} — ${roiStr(t.maxRoi)} max · ${t.buyers} 👥\n`;
         });
       }
 
       if (unknown.length > 0) {
-        msg += `\n❓ <b>Sin ROI (por inflow):</b>\n`;
+        msg += `\n❓ <b>Without ROI (by inflow):</b>\n`;
         unknown.slice(0, 5).forEach((t, i) => {
           msg += `${i + 1}. <code>${shortMint(t.mint)}</code> — ${t.inflowStr} · ${t.buyers} 👥\n`;
         });
@@ -206,7 +206,7 @@ export class DailyWinnersCron {
         .slice(0, 5);
 
       if (topHandles.length > 0) {
-        msg += `\n👑 <b>Top compradores (por volumen):</b>\n`;
+        msg += `\n👑 <b>Top Buyers (by volume):</b>\n`;
         for (const h of topHandles) {
           const clean = h.handle.replace(/^@/, '');
           msg += `• <a href="https://fomo.family/profile/${encodeURIComponent(clean)}">@${esc(clean)}</a> — ${h.str}\n`;
@@ -216,12 +216,12 @@ export class DailyWinnersCron {
 
     const totalInflowFormatted = fmtFlow(totalSolInflow, totalUsdcInflow, totalUsdtInflow);
 
-    msg += `\n📊 <b>STATS DEL DÍA:</b>\n`;
-    msg += `• Señales enviadas: ${tokens.length}\n`;
-    msg += `• Compras detectadas: ${buys.length}\n`;
-    msg += `• Ganadores: ${winners.length} (${withRoi.length > 0 ? Math.round((winners.length / withRoi.length) * 100) : 0}% win rate)\n`;
-    msg += `• Compradores únicos: ${handleFlow.size}\n`;
-    msg += `• Inflow total: ${totalInflowFormatted}\n`;
+    msg += `\n📊 <b>DAILY STATS:</b>\n`;
+    msg += `• Signals sent: ${tokens.length}\n`;
+    msg += `• Buys detected: ${buys.length}\n`;
+    msg += `• Winners: ${winners.length} (${withRoi.length > 0 ? Math.round((winners.length / withRoi.length) * 100) : 0}% win rate)\n`;
+    msg += `• Unique buyers: ${handleFlow.size}\n`;
+    msg += `• Total inflow: ${totalInflowFormatted}\n`;
     msg += `\n🤖 <i>Master PUMP Bot</i>`;
 
     logger.info(`[DAILY_WINNERS] Sending report to channel ${channelId} (${tokens.length} tokens)`);

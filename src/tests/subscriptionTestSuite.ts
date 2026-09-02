@@ -72,9 +72,9 @@ async function runTestSuite() {
     // =========================================================================
     console.log('\n📊 3. Tests de Estado de Cuenta (/status, /mi_cuenta):');
     const statusData = SubscriptionService.formatAccountStatus(trialSub);
-    assert(statusData.title === '🟢 TU ACCESO', 'Título correcto para estado trial');
+    assert(statusData.title === '🟢 YOUR ACCESS', 'Título correcto para estado trial');
     assert(statusData.hasAccess === true, 'hasAccess es true durante el trial');
-    assert(statusData.body.includes('PRUEBA GRATUITA'), 'El cuerpo incluye indicador de PRUEBA GRATUITA');
+    assert(statusData.body.includes('FREE TRIAL'), 'El cuerpo incluye indicador de FREE TRIAL');
 
     // =========================================================================
     // 4. TESTS DE TRANSICIÓN A PERÍODO DE GRACIA (2 HORAS)
@@ -98,7 +98,7 @@ async function runTestSuite() {
     assert(graceDuration === config.gracePeriodHours, `Período de gracia dura exactamente ${config.gracePeriodHours} horas`);
 
     const graceStatusData = SubscriptionService.formatAccountStatus(graceSub!);
-    assert(graceStatusData.title === '🔴 PERÍODO DE GRACIA', 'Título correcto para período de gracia');
+    assert(graceStatusData.title === '🔴 GRACE PERIOD', 'Título correcto para período de gracia');
     assert(graceStatusData.body.includes('200 USDC'), 'Informa del precio de 200 USDC para continuar');
 
     // =========================================================================
@@ -114,7 +114,7 @@ async function runTestSuite() {
 
     const kickedStatusData = SubscriptionService.formatAccountStatus(kickedSub!);
     assert(kickedStatusData.hasAccess === false, 'hasAccess es false tras ser expulsado');
-    assert(kickedStatusData.body.includes('expirado'), 'Mensaje comercial sin lenguaje punitivo');
+    assert(kickedStatusData.body.includes('expired'), 'Mensaje comercial sin lenguaje punitivo');
 
     // =========================================================================
     // 6. TESTS DE COTIZACIÓN Y PAGOS (USDC + SOL)

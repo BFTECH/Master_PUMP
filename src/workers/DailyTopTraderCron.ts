@@ -74,30 +74,30 @@ export class DailyTopTraderCron {
     const reputation = topTrader.reputation === 'ELITE' ? 'ELITE 🧠' : (topTrader.reputation || 'N/A');
     const walletAddress = topTrader.walletAddress || 'N/A';
 
-    // Formato de fecha en hora local de Venezuela
-    const dateStr = new Intl.DateTimeFormat('es-VE', {
+    // Date formatting (America/Caracas / UTC-4)
+    const dateStr = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/Caracas',
       day: 'numeric',
-      month: 'long',
+      month: 'short',
       year: 'numeric'
     }).format(new Date());
 
-    // 2. Construcción del Mensaje HTML Compacto
-    let msg = `👑 <b>TOP TRADER ÉLITE #1: <a href="https://fomo.family/profile/${handle}">@${handle}</a></b>\n`;
+    // 2. Build HTML message
+    let msg = `👑 <b>ELITE TOP TRADER #1: <a href="https://fomo.family/profile/${handle}">@${handle}</a></b>\n`;
     msg += `🗓️ <i>${dateStr} • 1:00 PM VET</i>\n`;
     msg += `━━━━━━━━━━━━━━\n\n`;
 
-    msg += `📊 <b>ESTADÍSTICAS VERIFICADAS (ROI actual):</b>\n`;
-    msg += `• <b>Win Rate:</b> ${winRate} (0 derrotas actuales)\n`;
-    msg += `• <b>Récord:</b> ${wins} Wins / ${losses} Losses\n`;
-    msg += `• <b>Reputación:</b> ${reputation}\n\n`;
+    msg += `📊 <b>VERIFIED STATS (Live ROI):</b>\n`;
+    msg += `• <b>Win Rate:</b> ${winRate}\n`;
+    msg += `• <b>Record:</b> ${wins} Wins / ${losses} Losses\n`;
+    msg += `• <b>Reputation:</b> ${reputation}\n\n`;
 
-    msg += `🔑 <b>WALLET PARA COPY TRADING:</b>\n`;
+    msg += `🔑 <b>WALLET FOR COPY TRADING:</b>\n`;
     msg += `• ⚡ <b>Wallet (FOMO):</b>\n`;
     msg += `<code>${walletAddress}</code>\n\n`;
 
     msg += `━━━━━━━━━━━━━━\n`;
-    msg += `🤖 <i>Master PUMP Bot • Copy Trading VIP</i>`;
+    msg += `🤖 <i>Master PUMP Bot • VIP Copy Trading</i>`;
 
     logger.info(`[DAILY_TOP_TRADER] #1 Top Trader: @${handle} (${wins}W/${losses}L) — sending to ${channelId}`);
 

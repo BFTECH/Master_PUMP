@@ -55,7 +55,7 @@ class FomoAlertService {
     // Open the DexScreener chart DIRECTLY (pair page), not the token search page.
     const dexUrl = await this.resolveDexUrl(item.mint);
     const keyboard = Markup.inlineKeyboard([
-      [Markup.button.url('👻 COMPRAR', `https://phantom.app/ul/v1/swap/?buy=solana%3A101%2Faddress%3A${item.mint}`)],
+      [Markup.button.url('👻 BUY', `https://phantom.app/ul/v1/swap/?buy=solana%3A101%2Faddress%3A${item.mint}`)],
       [Markup.button.url('📊 DexScreener', dexUrl)],
     ]);
 
@@ -203,11 +203,11 @@ class FomoAlertService {
 
     let title = '🔥 <b>FOMO TOKEN SIGNAL</b>';
     if (intelligence.signalClass === 'SUPER_MOON') {
-      title = '🚨💎 <b>SUPER MOON SIGNAL (POTENCIAL 10x+)</b>';
+      title = '🚨💎 <b>SUPER MOON SIGNAL (10x+ POTENTIAL)</b>';
     } else if (intelligence.signalClass === 'MOON_TOKEN') {
       title = signalType === 'FOMO_TOP_TRADER'
-        ? '🚀🌙 <b>MOON TOKEN (TOP TRADER ALFA)</b>'
-        : '🚀🌙 <b>MOON TOKEN SIGNAL (POTENCIAL 10x+)</b>';
+        ? '🚀🌙 <b>MOON TOKEN (ALPHA TOP TRADER)</b>'
+        : '🚀🌙 <b>MOON TOKEN SIGNAL (10x+ POTENTIAL)</b>';
     } else if (signalType === 'FOMO_TOP_TRADER') {
       title = '👑 <b>FOMO TOP TRADER SIGNAL</b>';
     }
@@ -265,7 +265,7 @@ class FomoAlertService {
     const firstBuyer = buyers[0];
     const isSoloAlphaBuyer = uniqueWallets === 1 && signalType === 'FOMO_TOP_TRADER' && intelligence.signalClass !== 'SUPER_MOON';
     const alphaTag = isSoloAlphaBuyer && firstBuyer
-      ? `\n\n🎯 <b>ALPHA 1:</b> @${firstBuyer.handle.replace(/^@/, '')} <i>(Top 10 Alfa - Posible SUPER MOON en desarrollo)</i>`
+      ? `\n\n🎯 <b>ALPHA 1:</b> @${firstBuyer.handle.replace(/^@/, '')} <i>(Top 10 Alpha - Possible SUPER MOON in development)</i>`
       : '';
 
     // Convergence duration (entry freshness, §REGLA 7).
@@ -283,7 +283,7 @@ class FomoAlertService {
       : 'N/A';
 
     // First Buy in Venezuela local time (America/Caracas, UTC-4, no DST).
-    const veTime = new Intl.DateTimeFormat('es-VE', {
+    const veTime = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/Caracas',
       hour: '2-digit',
       minute: '2-digit',
@@ -296,8 +296,8 @@ class FomoAlertService {
     // can judge whether they're catching the entry or chasing the top.
     const latencyMs = Math.max(0, Date.now() - item.firstBuyAt);
     const latencyStr = latencyMs >= 60000
-      ? `hace ${Math.round(latencyMs / 60000)}m`
-      : `hace ${Math.round(latencyMs / 1000)}s`;
+      ? `${Math.round(latencyMs / 60000)}m ago`
+      : `${Math.round(latencyMs / 1000)}s ago`;
 
     return `
 ${title}
@@ -306,7 +306,7 @@ ${title}
 Token: <a href="${dexToken}">$${item.tokenSymbol || '???'}</a>
 MC: ${mcStr}
 Score: ${intelligence.rawScore}/100
-Confianza: ${(intelligence.calibratedProb * 100).toFixed(1)}%
+Confidence: ${(intelligence.calibratedProb * 100).toFixed(1)}%
 ${classLine}${alphaTag}
 
 👥 <b>FOMO Buyers (${uniqueWallets})</b>
@@ -318,8 +318,8 @@ CONVERGENCE: ${uniqueWallets} wallet${uniqueWallets === 1 ? '' : 's'} / ${convSt
 
 TOKEN: ${tokenLine}
 
-💰 <b>Inflow Total:</b> ${totalInflowStr}
-⏱ <b>Primera Compra 🇻🇪:</b> ${veTime} (${latencyStr})
+💰 <b>Total Inflow:</b> ${totalInflowStr}
+⏱ <b>First Buy (UTC-4):</b> ${veTime} (${latencyStr})
 `.trim();
   }
 }

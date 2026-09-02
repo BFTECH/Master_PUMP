@@ -78,21 +78,21 @@ export class SubscriptionService {
       try {
         await bot.telegram.sendMessage(
           telegramId,
-          `🎉 <b>¡BIENVENIDO AL GRUPO DE SEÑALES!</b>\n\n` +
-            `Tu prueba gratuita de <b>${config.trialDurationHours} horas</b> acaba de comenzar.\n\n` +
-            `⏱ <b>Finaliza el:</b> ${trialEnds.toLocaleString('es-ES', { timeZone: 'UTC' })} UTC\n\n` +
-            `Disfruta de las alertas de Smart Money en tiempo real.\n` +
-            `Puedes consultar tu tiempo restante con /mi_cuenta`,
+          `🎉 <b>WELCOME TO THE SIGNALS GROUP!</b>\n\n` +
+            `Your <b>${config.trialDurationHours}-hour free trial</b> has officially started.\n\n` +
+            `⏱ <b>Ends at:</b> ${trialEnds.toLocaleString('en-US', { timeZone: 'UTC' })} UTC\n\n` +
+            `Enjoy real-time Smart Money signals.\n` +
+            `You can check your remaining time anytime with /status or /my_account`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('📊 Mi Cuenta', 'sub:my_status')],
-              [Markup.button.callback('💳 Opciones de Pago', 'sub:pay_options')],
+              [Markup.button.callback('📊 My Account', 'sub:my_status')],
+              [Markup.button.callback('💳 Payment Options', 'sub:pay_options')],
             ]).reply_markup,
           }
         );
       } catch (err) {
-        // El usuario puede haber bloqueado el bot
+        // User may have blocked the bot
       }
     }
 
@@ -100,7 +100,7 @@ export class SubscriptionService {
   }
 
   /**
-   * Formatea el estado del suscriptor para el comando /status o /mi_cuenta.
+   * Formats the subscriber status for /status or /my_account command.
    */
   public static formatAccountStatus(subscriber: ISubscriber): {
     title: string;
@@ -116,25 +116,25 @@ export class SubscriptionService {
       const days = Math.floor(diffMs / (24 * 3600 * 1000));
       const hours = Math.floor((diffMs % (24 * 3600 * 1000)) / (3600 * 1000));
 
-      const timeStr = `${days} días, ${hours} horas`;
+      const timeStr = `${days}d ${hours}h`;
       const dateStr = subscriber.subscriptionExpiresAt
-        ? subscriber.subscriptionExpiresAt.toLocaleDateString('es-ES', { timeZone: 'UTC' })
-        : 'Indefinido';
+        ? subscriber.subscriptionExpiresAt.toLocaleDateString('en-US', { timeZone: 'UTC' })
+        : 'Indefinite';
 
       const body =
         `💎 <b>FOMO RADAR PRO</b>\n\n` +
-        `Estado: 🟢 <b>SUSCRIPCIÓN ACTIVA</b>\n` +
-        `⏱ Tiempo restante: <b>${timeStr}</b>\n` +
-        `📅 Vence el: <b>${dateStr} UTC</b>\n` +
-        `Acceso al grupo: ✅ <b>HABILITADO</b>\n\n` +
-        `Puedes renovar anticipadamente en cualquier momento conservando todos tus días restantes.`;
+        `Status: 🟢 <b>ACTIVE SUBSCRIPTION</b>\n` +
+        `⏱ Time remaining: <b>${timeStr}</b>\n` +
+        `📅 Expires: <b>${dateStr} UTC</b>\n` +
+        `Group access: ✅ <b>ENABLED</b>\n\n` +
+        `You can renew early at any time; your remaining days will be preserved.`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('🔄 Renovar Membresía', 'sub:pay_options')],
-        [Markup.button.callback('❓ Ayuda / Soporte', 'sub:help')],
+        [Markup.button.callback('🔄 Renew Membership', 'sub:pay_options')],
+        [Markup.button.callback('❓ Help / Support', 'sub:help')],
       ]);
 
-      return { title: '🟢 TU ACCESO', body, hasAccess: true, keyboard };
+      return { title: '🟢 YOUR ACCESS', body, hasAccess: true, keyboard };
     }
 
     if (subscriber.status === 'trial') {
@@ -146,21 +146,21 @@ export class SubscriptionService {
       const timeStr = `${hours}h ${mins}m`;
 
       const body =
-        `🟢 <b>TU ACCESO</b>\n\n` +
-        `Estado: 🎁 <b>PRUEBA GRATUITA</b>\n\n` +
-        `⏱ <b>Tiempo restante:</b>\n` +
+        `🟢 <b>YOUR ACCESS</b>\n\n` +
+        `Status: 🎁 <b>FREE TRIAL</b>\n\n` +
+        `⏱ <b>Time remaining:</b>\n` +
         `<b>${timeStr}</b>\n\n` +
-        `Acceso al grupo: ✅ <b>ACTIVO</b>\n\n` +
-        `Después de tu prueba:\n` +
+        `Group access: ✅ <b>ACTIVE</b>\n\n` +
+        `After your trial:\n` +
         `💎 <b>FOMO Radar PRO</b>\n` +
-        `200 USDC / 30 días`;
+        `200 USDC / 30 days`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('💳 Ver Opciones de Pago', 'sub:pay_options')],
-        [Markup.button.callback('🔄 Actualizar', 'sub:my_status')],
+        [Markup.button.callback('💳 View Payment Options', 'sub:pay_options')],
+        [Markup.button.callback('🔄 Refresh', 'sub:my_status')],
       ]);
 
-      return { title: '🟢 TU ACCESO', body, hasAccess: true, keyboard };
+      return { title: '🟢 YOUR ACCESS', body, hasAccess: true, keyboard };
     }
 
     if (subscriber.status === 'grace_period') {
@@ -172,52 +172,52 @@ export class SubscriptionService {
       const timeStr = `${hours}h ${mins}m`;
 
       const body =
-        `🔴 <b>PERÍODO DE GRACIA</b>\n\n` +
-        `Estado: ⚠️ <b>PRUEBA FINALIZADA</b>\n\n` +
-        `⏱ <b>Tiempo de gracia restante:</b>\n` +
+        `🔴 <b>GRACE PERIOD</b>\n\n` +
+        `Status: ⚠️ <b>TRIAL ENDED</b>\n\n` +
+        `⏱ <b>Grace time remaining:</b>\n` +
         `<b>${timeStr}</b>\n\n` +
-        `⚠️ <i>Si no se registra el pago antes de que termine el tiempo, serás retirado automáticamente del grupo de señales.</i>\n\n` +
+        `⚠️ <i>If payment is not confirmed before the timer ends, you will be automatically removed from the signals group.</i>\n\n` +
         `💎 <b>FOMO Radar PRO</b>\n` +
-        `200 USDC / 30 días`;
+        `200 USDC / 30 days`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('💳 Pagar Ahora (200 USDC)', 'sub:pay_options')],
-        [Markup.button.callback('🔄 Actualizar', 'sub:my_status')],
+        [Markup.button.callback('💳 Pay Now (200 USDC)', 'sub:pay_options')],
+        [Markup.button.callback('🔄 Refresh', 'sub:my_status')],
       ]);
 
-      return { title: '🔴 PERÍODO DE GRACIA', body, hasAccess: true, keyboard };
+      return { title: '🔴 GRACE PERIOD', body, hasAccess: true, keyboard };
     }
 
     if (subscriber.status === 'kicked' || subscriber.status === 'expired') {
       const body =
-        `🔴 <b>ACCESO FINALIZADO</b>\n\n` +
-        `Tu acceso a FOMO Radar ha expirado.\n\n` +
-        `Puedes reactivar tu membresía en cualquier momento. Al confirmar tu pago, recibirás un nuevo enlace de acceso inmediato al grupo de señales.\n\n` +
+        `🔴 <b>ACCESS EXPIRED</b>\n\n` +
+        `Your access to FOMO Radar has expired.\n\n` +
+        `You can reactivate your membership at any time. Once your payment is verified, you will immediately receive a new access link.\n\n` +
         `💎 <b>FOMO Radar PRO</b>\n` +
-        `200 USDC / 30 días`;
+        `200 USDC / 30 days`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('💳 Reactivar Acceso', 'sub:pay_options')],
-        [Markup.button.callback('❓ Soporte', 'sub:help')],
+        [Markup.button.callback('💳 Reactivate Access', 'sub:pay_options')],
+        [Markup.button.callback('❓ Support', 'sub:help')],
       ]);
 
-      return { title: '🔴 ACCESO FINALIZADO', body, hasAccess: false, keyboard };
+      return { title: '🔴 ACCESS EXPIRED', body, hasAccess: false, keyboard };
     }
 
-    // Estado 'pending'
+    // Status 'pending'
     const body =
-      `⏳ <b>REGISTRO PENDIENTE</b>\n\n` +
-      `Aún no has ingresado al grupo de señales.\n\n` +
-      `🎁 Tienes <b>24 horas de prueba gratuita</b> listas para comenzar en cuanto te unas al grupo.`;
+      `⏳ <b>REGISTRATION PENDING</b>\n\n` +
+      `You have not entered the signals group yet.\n\n` +
+      `🎁 You have a <b>24-hour free trial</b> ready to activate as soon as you join the group.`;
 
     const keyboard = Markup.inlineKeyboard([
       subscriber.lastInviteLink
-        ? [Markup.button.url('🚀 Entrar al Grupo', subscriber.lastInviteLink)]
-        : [Markup.button.callback('🚀 Obtener Enlace', 'sub:get_invite')],
-      [Markup.button.callback('🔄 Ya me uní, verificar', 'sub:check_joined')],
+        ? [Markup.button.url('🚀 Enter Group', subscriber.lastInviteLink)]
+        : [Markup.button.callback('🚀 Get Link', 'sub:get_invite')],
+      [Markup.button.callback('🔄 Already joined, verify', 'sub:check_joined')],
     ]);
 
-    return { title: '⏳ PENDIENTE', body, hasAccess: false, keyboard };
+    return { title: '⏳ PENDING', body, hasAccess: false, keyboard };
   }
 
   /**

@@ -210,15 +210,15 @@ export class WeeklyClassReportCron {
     const tp50Pct = allWithRoi.length > 0 ? ((tp50Count / allWithRoi.length) * 100).toFixed(0) : '0';
     const tp100Pct = allWithRoi.length > 0 ? ((tp100Count / allWithRoi.length) * 100).toFixed(0) : '0';
 
-    const dateStr = new Intl.DateTimeFormat('es-VE', {
+    const dateStr = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/Caracas',
       day: 'numeric',
       month: 'short',
       year: 'numeric'
     }).format(now);
 
-    let msg = `📅 <b>REPORTE CONSOLIDADO SEMANAL (${days}D)</b>\n`;
-    msg += `🗓️ <i>Semana al ${dateStr} • Track Record Cuantitativo</i>\n`;
+    let msg = `📅 <b>WEEKLY CONSOLIDATED REPORT (${days}D)</b>\n`;
+    msg += `🗓️ <i>Week ending ${dateStr} • Quantitative Track Record</i>\n`;
     msg += `━━━━━━━━━━━━━━\n\n`;
 
     for (let i = 0; i < classesOrder.length; i++) {
@@ -236,13 +236,13 @@ export class WeeklyClassReportCron {
         ? superWinners.slice(0, 2).map(w => `$${w.symbol} (+${Math.round(w.maxRoi)}%)`).join(', ')
         : null;
 
-      msg += `${c.icon} <b>${c.label}</b> (<b>${list.length}</b> señales)\n`;
+      msg += `${c.icon} <b>${c.label}</b> (<b>${list.length}</b> signals)\n`;
 
       if (list.length === 0) {
-        msg += `└ <i>Sin señales en la ventana</i>\n\n`;
+        msg += `└ <i>No signals in this window</i>\n\n`;
       } else {
         const wrStr = wr !== null ? `<b>${wr.toFixed(1)}%</b> WR` : '—';
-        const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(0)}%</b> Prom` : '—';
+        const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(0)}%</b> Avg` : '—';
         const medRoiStr = avgRoi !== null ? `<b>${medianRoi >= 0 ? '+' : ''}${medianRoi.toFixed(0)}%</b> Med` : '—';
 
         if (winnersStr) {
@@ -255,16 +255,16 @@ export class WeeklyClassReportCron {
     }
 
     msg += `━━━━━━━━━━━━━━\n`;
-    msg += `🔥 <b>TOTAL GENERAL SEMANAL:</b>\n`;
-    msg += `• <b>Señales Validadas:</b> <b>${totalSignals}</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
-    msg += `• <b>Win Rate Semanal:</b> <b>${globalWr.toFixed(1)}%</b>\n`;
-    msg += `• <b>ROI Promedio:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>   │   <b>Mediana:</b> <b>${globalMedianRoi >= 0 ? '+' : ''}${globalMedianRoi.toFixed(1)}%</b>\n\n`;
-    msg += `🎯 <b>CUMPLIMIENTO DE TARGETS (7 Días):</b>\n`;
+    msg += `🔥 <b>WEEKLY OVERALL TOTAL:</b>\n`;
+    msg += `• <b>Validated Signals:</b> <b>${totalSignals}</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
+    msg += `• <b>Weekly Win Rate:</b> <b>${globalWr.toFixed(1)}%</b>\n`;
+    msg += `• <b>Average ROI:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>   │   <b>Median:</b> <b>${globalMedianRoi >= 0 ? '+' : ''}${globalMedianRoi.toFixed(1)}%</b>\n\n`;
+    msg += `🎯 <b>TARGET ACHIEVEMENTS (7 Days):</b>\n`;
     msg += `• 🎯 <b>TP 1 (+25%):</b> <b>${tp25Pct}%</b> (${tp25Count}/${allWithRoi.length})\n`;
     msg += `• 🎯 <b>TP 2 (+50%):</b> <b>${tp50Pct}%</b> (${tp50Count}/${allWithRoi.length})\n`;
     msg += `• 🚀 <b>TP 3 (+100% / 2x+):</b> <b>${tp100Pct}%</b> (${tp100Count}/${allWithRoi.length})\n\n`;
-    msg += `🏆 <b>Pico Máximo de la Semana:</b> +${Math.round(highestRoi)}%\n`;
-    msg += `📌 <i>Métricas auditadas on-chain. Resumen para suscriptores y track record.</i>`;
+    msg += `🏆 <b>Weekly Peak Maximum:</b> +${Math.round(highestRoi)}%\n`;
+    msg += `📌 <i>On-chain audited metrics. Summary for subscribers and track record.</i>`;
 
     return msg;
   }

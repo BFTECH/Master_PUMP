@@ -237,9 +237,9 @@ export class DailyClassReportCron {
       year: 'numeric'
     }).format(now);
 
-    // 5. Construcción del Mensaje HTML con Formato Visual Cuantitativo
-    let msg = `📊 <b>TABLA CONSOLIDADA DE SEÑALES DE HOY</b>\n`;
-    msg += `🗓️ <i>${dateStr} • Reporte Cuantitativo</i>\n`;
+    // 5. Build HTML message with quantitative formatting
+    let msg = `📊 <b>DAILY CONSOLIDATED SIGNALS REPORT</b>\n`;
+    msg += `🗓️ <i>${dateStr} • Quantitative Performance</i>\n`;
     msg += `━━━━━━━━━━━━━━\n\n`;
 
     for (let i = 0; i < classesOrder.length; i++) {
@@ -261,34 +261,34 @@ export class DailyClassReportCron {
       msg += `${numIcon} ${c.icon} <b>${c.label}</b>\n`;
 
       if (list.length === 0) {
-        msg += `└ <i>0 señales emitidas en la ventana</i>\n\n`;
+        msg += `└ <i>0 signals issued in this window</i>\n\n`;
       } else {
         const wrStr = list.length >= 3 && wr !== null 
           ? `<b>${wr.toFixed(1)}%</b> WR` 
           : `<b>${winners.length}W / ${withRoi.length - winners.length}L</b>`;
-        const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(0)}%</b> Prom` : '—';
+        const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(0)}%</b> Avg` : '—';
         const medRoiStr = avgRoi !== null ? `<b>${medianRoi >= 0 ? '+' : ''}${medianRoi.toFixed(0)}%</b> Med` : '—';
 
         if (winnersStr) {
-          msg += `├ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n`;
+          msg += `├ <b>${list.length} signals</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n`;
           msg += `└ 🏆 <i>${winnersStr}</i>\n\n`;
         } else {
-          msg += `└ <b>${list.length} señales</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n\n`;
+          msg += `└ <b>${list.length} signals</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n\n`;
         }
       }
     }
 
     msg += `━━━━━━━━━━━━━━\n`;
-    msg += `🔥 <b>RESUMEN CUANTITATIVO GENERAL:</b>\n`;
-    msg += `• <b>Señales Validadas:</b> <b>${totalSignals}</b>\n`;
-    msg += `• <b>Win Rate Global:</b> <b>${globalWr.toFixed(1)}%</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
-    msg += `• <b>ROI Promedio:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>   │   <b>Mediana:</b> <b>${globalMedianRoi >= 0 ? '+' : ''}${globalMedianRoi.toFixed(1)}%</b>\n\n`;
-    msg += `🎯 <b>CUMPLIMIENTO DE TARGETS (TP Realista):</b>\n`;
-    msg += `• 🎯 <b>TP 1 (+25%):</b> <b>${tp25Pct}%</b> alcanzado (${tp25Count}/${allWithRoi.length})\n`;
-    msg += `• 🎯 <b>TP 2 (+50%):</b> <b>${tp50Pct}%</b> alcanzado (${tp50Count}/${allWithRoi.length})\n`;
-    msg += `• 🚀 <b>TP 3 (+100% / 2x+):</b> <b>${tp100Pct}%</b> alcanzado (${tp100Count}/${allWithRoi.length})\n\n`;
-    msg += `🏆 <b>Pico Máximo de Ganancia:</b> +${Math.round(highestRoi)}%\n`;
-    msg += `📌 <i>Métricas calculadas sobre transacciones on-chain verificadas. Ajusta tus salidas a los targets recomendados.</i>`;
+    msg += `🔥 <b>OVERALL QUANTITATIVE SUMMARY:</b>\n`;
+    msg += `• <b>Validated Signals:</b> <b>${totalSignals}</b>\n`;
+    msg += `• <b>Global Win Rate:</b> <b>${globalWr.toFixed(1)}%</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
+    msg += `• <b>Average ROI:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>   │   <b>Median:</b> <b>${globalMedianRoi >= 0 ? '+' : ''}${globalMedianRoi.toFixed(1)}%</b>\n\n`;
+    msg += `🎯 <b>TARGET ACHIEVEMENTS (Realistic TP):</b>\n`;
+    msg += `• 🎯 <b>TP 1 (+25%):</b> <b>${tp25Pct}%</b> reached (${tp25Count}/${allWithRoi.length})\n`;
+    msg += `• 🎯 <b>TP 2 (+50%):</b> <b>${tp50Pct}%</b> reached (${tp50Count}/${allWithRoi.length})\n`;
+    msg += `• 🚀 <b>TP 3 (+100% / 2x+):</b> <b>${tp100Pct}%</b> reached (${tp100Count}/${allWithRoi.length})\n\n`;
+    msg += `🏆 <b>Peak Maximum Gain:</b> +${Math.round(highestRoi)}%\n`;
+    msg += `📌 <i>Metrics computed from verified on-chain transactions. Align your exits with recommended targets.</i>`;
 
     logger.info(`[DAILY_CLASS_REPORT] Sending report to channel ${channelId} (${totalSignals} signals)`);
 

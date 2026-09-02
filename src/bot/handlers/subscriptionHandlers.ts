@@ -7,7 +7,7 @@ import { PaymentVerificationService } from '../../services/subscription/PaymentV
 import { InviteService } from '../../services/subscription/InviteService';
 import Subscriber from '../../models/Subscriber';
 
-// Almacén en memoria ligero para rastrear usuarios que están enviando una firma de TX (TTL 10 min)
+// In-memory session tracking for users submitting transaction signatures (TTL 10 min)
 interface TxWaitSession {
   awaitingTx: boolean;
   methodId?: 'USDC' | 'SOL';
@@ -35,7 +35,7 @@ export async function handlePublicStart(ctx: Context) {
   try {
     const subscriber = await SubscriptionService.getOrCreateSubscriber(telegramId, username, firstName);
 
-    // Caso A: Usuario activo o en período de prueba/gracia existente
+    // Case A: Active subscriber or existing trial / grace period
     if (subscriber.status === 'active' || subscriber.status === 'trial' || subscriber.status === 'grace_period') {
       const statusData = SubscriptionService.formatAccountStatus(subscriber);
       await ctx.reply(statusData.body, {
@@ -45,7 +45,7 @@ export async function handlePublicStart(ctx: Context) {
       return;
     }
 
-    // Caso B: Usuario que ya consumió su prueba y fue expulsado o expiró
+    // Case B: User already used their trial and was kicked or expired
     if (subscriber.status === 'kicked' || subscriber.status === 'expired' || subscriber.trialStartedAt) {
       const statusData = SubscriptionService.formatAccountStatus(subscriber);
       await ctx.reply(statusData.body, {
@@ -55,7 +55,7 @@ export async function handlePublicStart(ctx: Context) {
       return;
     }
 
-    // Caso C: Usuario NUEVO — Presentación comercial de bienvenida y trial de 24h
+    // Case C: NEW user — Welcome message & 24h trial invitation
     let inviteUrl = subscriber.lastInviteLink;
     if (!inviteUrl) {
       inviteUrl = (await InviteService.createIndividualInviteLink(ctx.telegram as any, telegramId, 'trial')) || '';
@@ -66,24 +66,24 @@ export async function handlePublicStart(ctx: Context) {
     }
 
     const welcomeText =
-      `🚀 <b>Bienvenido a FOMO Radar</b>\n\n` +
-      `Acceso privado a señales FOMO y Smart Money en Solana.\n\n` +
-      `🎁 <b>Tu prueba gratuita incluye:</b>\n\n` +
-      `• 24 horas de acceso completo\n` +
-      `• Grupo privado de señales VIP\n` +
-      `• Alertas en tiempo real\n` +
-      `• Sin compromiso\n\n` +
-      `<i>Tu prueba comenzará automáticamente cuando obtengas acceso al grupo.</i>`;
+      `🚀 <b>Welcome to FOMO Radar</b>\n\n` +
+      `Private access to Solana FOMO & Smart Money signals.\n\n` +
+      `🎁 <b>Your free trial includes:</b>\n\n` +
+      `• 24 hours of full access\n` +
+      `• VIP private signals group\n` +
+      `• Real-time alerts\n` +
+      `• No commitment\n\n` +
+      `<i>Your trial will begin automatically when you join the group.</i>`;
 
     const buttons: any[] = [];
     if (inviteUrl) {
-      buttons.push([Markup.button.url('🚀 ENTRAR AL GRUPO', inviteUrl)]);
+      buttons.push([Markup.button.url('🚀 ENTER THE GROUP', inviteUrl)]);
     }
     buttons.push([
-      Markup.button.callback('✅ Ya entré al grupo', 'sub:check_joined'),
-      Markup.button.callback('📊 Mi Cuenta', 'sub:my_status'),
+      Markup.button.callback('✅ I already joined', 'sub:check_joined'),
+      Markup.button.callback('📊 My Account', 'sub:my_status'),
     ]);
-    buttons.push([Markup.button.callback('💳 Ver Opciones de Pago', 'sub:pay_options')]);
+    buttons.push([Markup.button.callback('💳 View Payment Options', 'sub:pay_options')]);
 
     await ctx.reply(welcomeText, {
       parse_mode: 'HTML',
@@ -91,7 +91,7 @@ export async function handlePublicStart(ctx: Context) {
     });
   } catch (err: any) {
     logger.error(`[SUBSCRIPTION_HANDLER] Error in /start for ${telegramId}: ${err?.message || err}`);
-    await ctx.reply('⚠️ Ocurrió un error al procesar tu solicitud. Por favor intenta nuevamente con /start.');
+    await ctx.reply('⚠️ An error occurred while processing your request. Please try again with /start.');
   }
 }
 
@@ -102,7 +102,7 @@ export async function handlePublicStatus(ctx: Context) {
   try {
     const subscriber = await SubscriptionService.getOrCreateSubscriber(telegramId, ctx.from.username, ctx.from.first_name);
 
-    // Si está pendiente, verificar si ya se unió al grupo
+    // If pending, check if user joined the group
     if (subscriber.status === 'pending' && !subscriber.trialStartedAt) {
       const isMember = await InviteService.isGroupMember(ctx.telegram as any, telegramId);
       if (isMember) {
@@ -127,22 +127,22 @@ export async function handlePublicStatus(ctx: Context) {
     }
   } catch (err: any) {
     logger.error(`[SUBSCRIPTION_HANDLER] Error in /status for ${telegramId}: ${err?.message}`);
-    if (ctx.callbackQuery) await ctx.answerCbQuery('Error al cargar estado.').catch(() => {});
+    if (ctx.callbackQuery) await ctx.answerCbQuery('Error loading account status.').catch(() => {});
   }
 }
 
 export async function handlePayOptions(ctx: Context) {
   const text =
     `💎 <b>FOMO RADAR PRO</b>\n\n` +
-    `30 días de acceso completo al canal VIP de señales.\n\n` +
-    `<b>Precio:</b>\n` +
+    `30 days of full access to the VIP signals channel.\n\n` +
+    `<b>Price:</b>\n` +
     `$${config.subscriptionPriceUsd} USD\n\n` +
-    `Selecciona cómo quieres pagar:`;
+    `Select how you want to pay:`;
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('💵 USDC (Solana)', 'sub:pay_usdc'), Markup.button.callback('◎ SOL (Solana)', 'sub:pay_sol')],
-    [Markup.button.callback('❓ ¿Cómo funciona?', 'sub:help')],
-    [Markup.button.callback('⬅️ Volver a Mi Cuenta', 'sub:my_status')],
+    [Markup.button.callback('❓ How it works', 'sub:help')],
+    [Markup.button.callback('⬅️ Back to My Account', 'sub:my_status')],
   ]);
 
   if (ctx.callbackQuery) {
@@ -162,22 +162,22 @@ export async function handlePayUsdc(ctx: Context) {
     userTxSessions.set(telegramId, { awaitingTx: true, methodId: 'USDC', createdAt: Date.now() });
 
     const text =
-      `💵 <b>PAGO CON USDC</b>\n\n` +
-      `<b>Importe:</b>\n` +
+      `💵 <b>PAY WITH USDC</b>\n\n` +
+      `<b>Amount:</b>\n` +
       `<code>${quote.requiredAmountFormatted}</code>\n\n` +
-      `<b>Red:</b>\n` +
+      `<b>Network:</b>\n` +
       `Solana (SPL Token)\n\n` +
-      `<b>Wallet de Tesorería:</b>\n` +
+      `<b>Treasury Wallet:</b>\n` +
       `<code>${quote.treasuryWallet}</code>\n\n` +
-      `Envía exactamente <b>${quote.requiredAmount} USDC</b> a la dirección indicada arriba.\n\n` +
-      `<i>Después de enviar el pago, pulsa el botón de abajo o envía directamente la firma de la transacción (TX hash).</i>`;
+      `Send exactly <b>${quote.requiredAmount} USDC</b> to the address above.\n\n` +
+      `<i>After sending payment, tap the button below or send the transaction signature (TX hash) in this chat.</i>`;
 
     const buttons: any[] = [];
     if (quote.phantomDeepLink) {
-      buttons.push([Markup.button.url('📱 Pagar con Phantom / Wallet', quote.phantomDeepLink)]);
+      buttons.push([Markup.button.url('📱 Pay with Phantom / Wallet', quote.phantomDeepLink)]);
     }
-    buttons.push([Markup.button.callback('✅ YA REALICÉ EL PAGO', 'sub:prompt_tx_usdc')]);
-    buttons.push([Markup.button.callback('⬅️ Elegir otra moneda', 'sub:pay_options')]);
+    buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_usdc')]);
+    buttons.push([Markup.button.callback('⬅️ Choose another currency', 'sub:pay_options')]);
 
     if (ctx.callbackQuery) {
       await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: Markup.inlineKeyboard(buttons).reply_markup }).catch(() => {});
@@ -187,7 +187,7 @@ export async function handlePayUsdc(ctx: Context) {
     }
   } catch (err: any) {
     logger.error(`[SUBSCRIPTION_HANDLER] Error generating USDC quote: ${err?.message}`);
-    if (ctx.callbackQuery) await ctx.answerCbQuery('Error al cotizar USDC.').catch(() => {});
+    if (ctx.callbackQuery) await ctx.answerCbQuery('Error generating USDC quote.').catch(() => {});
   }
 }
 
@@ -200,25 +200,25 @@ export async function handlePaySol(ctx: Context) {
     userTxSessions.set(telegramId, { awaitingTx: true, methodId: 'SOL', createdAt: Date.now() });
 
     const text =
-      `◎ <b>PAGO CON SOL</b>\n\n` +
-      `<b>Importe estimado:</b>\n` +
+      `◎ <b>PAY WITH SOL</b>\n\n` +
+      `<b>Estimated amount:</b>\n` +
       `<code>${quote.requiredAmountFormatted}</code>\n\n` +
-      `<b>Valor:</b>\n` +
+      `<b>Value:</b>\n` +
       `≈ $${quote.targetPriceUsd} USD\n\n` +
-      `<b>Red:</b>\n` +
+      `<b>Network:</b>\n` +
       `Solana\n\n` +
-      `<b>Wallet de Tesorería:</b>\n` +
+      `<b>Treasury Wallet:</b>\n` +
       `<code>${quote.treasuryWallet}</code>\n\n` +
-      `⚠️ <i>El importe se calcula utilizando la cotización actual ($${quote.priceUsd.toFixed(2)} USD/SOL) con un 2% de tolerancia.\n` +
-      `Cotización válida por 15 minutos.</i>\n\n` +
-      `Después de enviar el pago:`;
+      `⚠️ <i>Amount calculated using live price ($${quote.priceUsd.toFixed(2)} USD/SOL) with a 2% tolerance.\n` +
+      `Quote valid for 15 minutes.</i>\n\n` +
+      `After sending payment:`;
 
     const buttons: any[] = [];
     if (quote.phantomDeepLink) {
-      buttons.push([Markup.button.url('📱 Pagar con Phantom / Wallet', quote.phantomDeepLink)]);
+      buttons.push([Markup.button.url('📱 Pay with Phantom / Wallet', quote.phantomDeepLink)]);
     }
-    buttons.push([Markup.button.callback('✅ YA REALICÉ EL PAGO', 'sub:prompt_tx_sol')]);
-    buttons.push([Markup.button.callback('⬅️ Elegir otra moneda', 'sub:pay_options')]);
+    buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_sol')]);
+    buttons.push([Markup.button.callback('⬅️ Choose another currency', 'sub:pay_options')]);
 
     if (ctx.callbackQuery) {
       await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: Markup.inlineKeyboard(buttons).reply_markup }).catch(() => {});
@@ -228,7 +228,7 @@ export async function handlePaySol(ctx: Context) {
     }
   } catch (err: any) {
     logger.error(`[SUBSCRIPTION_HANDLER] Error generating SOL quote: ${err?.message}`);
-    if (ctx.callbackQuery) await ctx.answerCbQuery('Error al cotizar SOL.').catch(() => {});
+    if (ctx.callbackQuery) await ctx.answerCbQuery('Error generating SOL quote.').catch(() => {});
   }
 }
 
@@ -237,12 +237,12 @@ export async function handlePromptTx(ctx: Context, method: 'USDC' | 'SOL') {
   userTxSessions.set(ctx.from.id, { awaitingTx: true, methodId: method, createdAt: Date.now() });
 
   const text =
-    `✍️ <b>ENVÍA LA FIRMA DE TU TRANSACCIÓN</b>\n\n` +
-    `Por favor, pega aquí en el chat el hash / firma (TX signature) de tu transferencia en Solana.\n\n` +
-    `<i>Ejemplo: 4uQeV8j4...</i>\n\n` +
-    `Nuestro sistema comprobará la transacción directamente en la blockchain en unos segundos.`;
+    `✍️ <b>SEND YOUR TRANSACTION SIGNATURE</b>\n\n` +
+    `Please paste the transaction signature / hash of your transfer on Solana in the chat.\n\n` +
+    `<i>Example: 4uQeV8j4...</i>\n\n` +
+    `Our system will verify the transaction directly on-chain in seconds.`;
 
-  const keyboard = Markup.inlineKeyboard([[Markup.button.callback('⬅️ Cancelar', 'sub:pay_options')]]);
+  const keyboard = Markup.inlineKeyboard([[Markup.button.callback('⬅️ Cancel', 'sub:pay_options')]]);
 
   if (ctx.callbackQuery) {
     await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard }).catch(() => {});
@@ -257,32 +257,32 @@ export async function handleIncomingTxText(ctx: Context) {
   const text = ctx.message.text.trim();
   const telegramId = ctx.from.id;
 
-  // Comprobar si parece una firma base58 de Solana (longitud típica 64-100 caracteres)
+  // Check if matches Solana base58 signature pattern (typical length 64-100 chars)
   const isBase58Signature = /^[1-9A-HJ-NP-za-km-z]{64,100}$/.test(text);
 
   if (!isBase58Signature && !isAwaitingTx(telegramId)) {
-    return false; // No es para nosotros, dejar continuar
+    return false; // Not intended for this handler
   }
 
   if (!isBase58Signature && isAwaitingTx(telegramId)) {
     await ctx.reply(
-      `⚠️ El texto enviado no parece una firma de transacción válida de Solana.\n\n` +
-        `Asegúrate de copiar la firma completa (TX Hash de 87-88 caracteres).`,
+      `⚠️ The text sent does not look like a valid Solana transaction signature.\n\n` +
+        `Make sure to copy the full signature (87-88 character TX Hash).`,
       {
         parse_mode: 'HTML',
         reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback('💳 Ver wallets de pago', 'sub:pay_options')],
-          [Markup.button.callback('❓ Ayuda', 'sub:help')],
+          [Markup.button.callback('💳 View Payment Wallets', 'sub:pay_options')],
+          [Markup.button.callback('❓ Help', 'sub:help')],
         ]).reply_markup,
       }
     );
     return true;
   }
 
-  // Notificar al usuario que comenzó la verificación on-chain
+  // Notify user that on-chain verification has started
   const statusMsg = await ctx.reply(
-    `🔄 <b>Verificando tu pago...</b>\n\n` +
-      `Estamos comprobando la transacción directamente en Solana. Por favor espera unos segundos...`,
+    `🔄 <b>Verifying your payment...</b>\n\n` +
+      `We are checking the transaction directly on Solana. Please wait a few seconds...`,
     { parse_mode: 'HTML' }
   );
 
@@ -296,25 +296,25 @@ export async function handleIncomingTxText(ctx: Context) {
         ctx.telegram as any
       );
 
-      // Limpiar sesión de espera
+      // Clear session
       userTxSessions.delete(telegramId);
 
       const expDateStr = subscriber.subscriptionExpiresAt
-        ? subscriber.subscriptionExpiresAt.toLocaleDateString('es-ES', { timeZone: 'UTC' })
-        : '30 días';
+        ? subscriber.subscriptionExpiresAt.toLocaleDateString('en-US', { timeZone: 'UTC' })
+        : '30 days';
 
       let successText =
-        `🎉 <b>¡PAGO CONFIRMADO!</b>\n\n` +
-        `Tu membresía <b>FOMO Radar PRO</b> está activa.\n\n` +
-        `📅 <b>Duración:</b> 30 días\n` +
-        `📅 <b>Vencimiento:</b> ${expDateStr} UTC\n\n` +
-        `🚀 Tu acceso al grupo privado de señales está listo.`;
+        `🎉 <b>PAYMENT CONFIRMED!</b>\n\n` +
+        `Your <b>FOMO Radar PRO</b> membership is now active.\n\n` +
+        `📅 <b>Duration:</b> 30 days\n` +
+        `📅 <b>Expires:</b> ${expDateStr} UTC\n\n` +
+        `🚀 Your access to the VIP signals group is ready.`;
 
       const buttons: any[] = [];
       if (newInviteLink) {
-        buttons.push([Markup.button.url('🚀 ENTRAR AL GRUPO VIP', newInviteLink)]);
+        buttons.push([Markup.button.url('🚀 ENTER VIP GROUP', newInviteLink)]);
       }
-      buttons.push([Markup.button.callback('📊 Mi Cuenta', 'sub:my_status')]);
+      buttons.push([Markup.button.callback('📊 My Account', 'sub:my_status')]);
 
       await ctx.telegram.editMessageText(
         ctx.chat!.id,
@@ -328,20 +328,20 @@ export async function handleIncomingTxText(ctx: Context) {
       );
     } else {
       const errorText =
-        `⚠️ <b>No pudimos validar el pago.</b>\n\n` +
-        `<b>Motivo:</b>\n` +
-        `${verification.errorMessage || 'Transacción no válida o insuficiente.'}\n\n` +
-        `<b>Posibles causas:</b>\n` +
-        `• La transacción aún no está confirmada por la red.\n` +
-        `• El token o el importe transferido es menor a $200 USD.\n` +
-        `• La wallet destino no coincide con la tesorería oficial.\n` +
-        `• La transacción ya fue utilizada previamente.\n\n` +
-        `<i>Si acabas de enviar el pago, espera 15 segundos a que confirme y vuelve a intentarlo.</i>`;
+        `⚠️ <b>Payment verification failed.</b>\n\n` +
+        `<b>Reason:</b>\n` +
+        `${verification.errorMessage || 'Invalid or insufficient transaction.'}\n\n` +
+        `<b>Possible causes:</b>\n` +
+        `• Transaction is not confirmed yet on-chain.\n` +
+        `• Transferred amount is less than $200 USD.\n` +
+        `• Destination wallet does not match official treasury.\n` +
+        `• Transaction was already used.\n\n` +
+        `<i>If you just sent the payment, wait 15 seconds for confirmation and try again.</i>`;
 
       const buttons = [
-        [Markup.button.callback('🔄 Intentar Nuevamente', 'sub:prompt_tx_usdc')],
-        [Markup.button.callback('💳 Ver Datos de Pago', 'sub:pay_options')],
-        [Markup.button.callback('💬 Soporte', 'sub:help')],
+        [Markup.button.callback('🔄 Try Again', 'sub:prompt_tx_usdc')],
+        [Markup.button.callback('💳 View Payment Details', 'sub:pay_options')],
+        [Markup.button.callback('💬 Support', 'sub:help')],
       ];
 
       await ctx.telegram.editMessageText(
@@ -361,12 +361,12 @@ export async function handleIncomingTxText(ctx: Context) {
       ctx.chat!.id,
       statusMsg.message_id,
       undefined,
-      `⚠️ Ocurrió un error al procesar la verificación. Por favor intenta nuevamente o contacta a soporte.`,
+      `⚠️ An error occurred while verifying. Please try again or contact support.`,
       {
         parse_mode: 'HTML',
         reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback('🔄 Reintentar', 'sub:pay_options')],
-          [Markup.button.callback('💬 Soporte', 'sub:help')],
+          [Markup.button.callback('🔄 Retry', 'sub:pay_options')],
+          [Markup.button.callback('💬 Support', 'sub:help')],
         ]).reply_markup,
       }
     );
@@ -377,23 +377,23 @@ export async function handleIncomingTxText(ctx: Context) {
 
 export async function handlePublicHelp(ctx: Context) {
   const helpText =
-    `❓ <b>PREGUNTAS FRECUENTES (FAQ)</b>\n\n` +
-    `<b>¿Cómo funciona la prueba gratuita?</b>\n` +
-    `Disfrutas de 24 horas de acceso completo al grupo de señales desde el momento en que ingresas.\n\n` +
-    `<b>¿Cuánto cuesta la suscripción?</b>\n` +
-    `$200 USD por 30 días de acceso continuo a todas las señales FOMO Radar.\n\n` +
-    `<b>¿Qué monedas se aceptan?</b>\n` +
-    `Aceptamos USDC (SPL Token en Solana) y SOL nativo.\n\n` +
-    `<b>¿Cuánto tarda en activarse mi pago?</b>\n` +
-    `La activación es inmediata tras comprobar la transacción en la blockchain de Solana.\n\n` +
-    `<b>¿Pierdo días si renuevo antes de vencer?</b>\n` +
-    `No, los 30 días se añaden al final de tu fecha de expiración actual.\n\n` +
-    `<b>¿Qué ocurre al terminar las 24 horas?</b>\n` +
-    `Tienes 2 horas de período de gracia para abonar tu membresía antes de ser retirado automáticamente.`;
+    `❓ <b>FREQUENTLY ASKED QUESTIONS (FAQ)</b>\n\n` +
+    `<b>How does the free trial work?</b>\n` +
+    `You get 24 hours of full access to the signals group starting from the moment you join.\n\n` +
+    `<b>How much does the subscription cost?</b>\n` +
+    `$200 USD for 30 days of continuous access to all FOMO Radar signals.\n\n` +
+    `<b>Which tokens are accepted?</b>\n` +
+    `We accept USDC (SPL Token on Solana) and native SOL.\n\n` +
+    `<b>How long does activation take?</b>\n` +
+    `Activation is instant once the transaction is verified on the Solana blockchain.\n\n` +
+    `<b>Do I lose days if I renew early?</b>\n` +
+    `No, 30 days are appended to your current expiration date.\n\n` +
+    `<b>What happens when the 24 hours end?</b>\n` +
+    `You get a 2-hour grace period to renew before being automatically removed.`;
 
   const keyboard = Markup.inlineKeyboard([
-    [Markup.button.callback('💳 Ver Opciones de Pago', 'sub:pay_options')],
-    [Markup.button.callback('📊 Mi Cuenta', 'sub:my_status')],
+    [Markup.button.callback('💳 View Payment Options', 'sub:pay_options')],
+    [Markup.button.callback('📊 My Account', 'sub:my_status')],
   ]);
 
   if (ctx.callbackQuery) {
@@ -405,10 +405,10 @@ export async function handlePublicHelp(ctx: Context) {
 }
 
 /**
- * Registra todos los handlers de suscripción en la instancia de Telegraf.
+ * Registers all subscription handlers on the Telegraf instance.
  */
 export function registerSubscriptionHandlers(bot: Telegraf) {
-  // Callbacks de navegación del suscriptor
+  // Navigation callbacks
   bot.action('sub:my_status', handlePublicStatus);
   bot.action('sub:pay_options', handlePayOptions);
   bot.action('sub:pay_usdc', handlePayUsdc);
@@ -422,11 +422,11 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
     if (!ctx.from) return;
     const isMember = await InviteService.isGroupMember(bot, ctx.from.id);
     if (isMember) {
-      await ctx.answerCbQuery('✅ ¡Membresía detectada! Iniciando tu prueba...', { show_alert: true }).catch(() => {});
+      await ctx.answerCbQuery('✅ Membership confirmed! Starting your trial...', { show_alert: true }).catch(() => {});
       await SubscriptionService.activateTrial(ctx.from.id, bot);
       await handlePublicStatus(ctx);
     } else {
-      await ctx.answerCbQuery('⏳ Aún no detectamos tu ingreso al grupo. Únete usando el enlace.', { show_alert: true }).catch(() => {});
+      await ctx.answerCbQuery('⏳ Membership not detected yet. Please join using the link.', { show_alert: true }).catch(() => {});
     }
   });
 
@@ -435,22 +435,22 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
     const link = await InviteService.createIndividualInviteLink(bot, ctx.from.id, 'trial');
     if (link) {
       await ctx.editMessageText(
-        `🚀 <b>Tu enlace de acceso exclusivo:</b>\n\n${link}\n\n` +
-          `<i>Toca el enlace para unirte al grupo privado de señales.</i>`,
+        `🚀 <b>Your exclusive access link:</b>\n\n${link}\n\n` +
+          `<i>Tap the link to join the private signals group.</i>`,
         {
           parse_mode: 'HTML',
           reply_markup: Markup.inlineKeyboard([
-            [Markup.button.url('🚀 ENTRAR AL GRUPO', link)],
-            [Markup.button.callback('✅ Ya entré, verificar', 'sub:check_joined')],
+            [Markup.button.url('🚀 ENTER THE GROUP', link)],
+            [Markup.button.callback('✅ I already joined, verify', 'sub:check_joined')],
           ]).reply_markup,
         }
       );
     } else {
-      await ctx.answerCbQuery('⚠️ No se pudo generar el enlace. Intenta más tarde.', { show_alert: true }).catch(() => {});
+      await ctx.answerCbQuery('⚠️ Could not generate link. Please try again later.', { show_alert: true }).catch(() => {});
     }
   });
 
-  // Evento chat_member: activación automática del trial al ingresar al grupo de señales
+  // chat_member event: automatic trial activation upon entering signals group
   bot.on('chat_member', async (ctx) => {
     try {
       const update = ctx.chatMember;
