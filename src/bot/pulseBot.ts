@@ -458,8 +458,29 @@ bot.catch((err, ctx) => {
 
 // ─── LAUNCH ──────────────────────────────────────────────────────────────────
 bot.launch({ dropPendingUpdates: true })
-  .then(() => {
-    console.log('🚀 Bot de Telegram operativo (modo monitoreo RPC)');
+  .then(async () => {
+    console.log('🚀 Telegram Bot operational');
+    try {
+      await bot.telegram.setMyDescription(
+`🔥 FOMO RADAR | SMART MONEY MONITOR
+
+We track 700+ verified Elite Solana traders and Smart Money wallets in real time.
+
+When they buy, you get instant high-conviction signals:
+
+🎯 Trader Identity & Track Record
+💰 Token, Entry Price & Inflow
+📊 Market Cap & Live Liquidity
+💎 Signal Classification (Moon & Super Moon)
+⚡ Sub-second on-chain alerts
+
+🎁 Enjoy 24h Free VIP Access — No commitment!
+Follow smart money, not the noise.`
+      );
+      await bot.telegram.setMyShortDescription(
+        'Real-time Solana Smart Money & FOMO signals. 24h Free Trial. Follow smart money, not the noise.'
+      );
+    } catch (e) {}
   })
   .catch(err => {
     console.error('❌ FATAL ERROR on bot.launch:', err);
