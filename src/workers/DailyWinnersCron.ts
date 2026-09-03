@@ -187,7 +187,7 @@ export class DailyWinnersCron {
           const buyerLabel = t.buyers === 1 ? 'Buyer' : 'Buyers';
 
           msg += `${rank} ${tokenLink} ➔ <b>${roiStr(t.maxRoi)} MAX</b>${fire}\n`;
-          msg += `   └ <i>Current: ${currentRoiStr}</i> · ${t.buyers} ${buyerLabel} 👥\n\n`;
+          msg += `   └ <i>Current: ${currentRoiStr}</i> · ${t.buyers} ${buyerLabel}\n\n`;
         });
       }
 
