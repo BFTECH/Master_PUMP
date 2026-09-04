@@ -458,7 +458,7 @@ export async function handlePublicHelp(ctx: Context) {
     `<b>Do you offer a referral program?</b>\n` +
     `Yes! You earn 20% recurring commission ($100 USD/week) for each active trader who subscribes with your referral link, or invite 5 traders to get your own VIP access 100% FREE.\n\n` +
     `<b>Is there a free channel?</b>\n` +
-    `Yes! The <b>Fomo radar free</b> group receives real-time ⚡ FOMO and 👥 CONVERGENCE signals so you can test our execution speed without risk. Super Moons & Smart Money Alphas remain strictly VIP.\n\n` +
+    `Yes! Join <a href="https://t.me/fomoradar_free">@fomoradar_free</a> to receive real-time ⚡ FOMO and 👥 CONVERGENCE signals so you can test our execution speed without risk. Super Moons & Smart Money Alphas remain strictly VIP.\n\n` +
     `<b>Which tokens are accepted?</b>\n` +
     `We accept USDC (SPL Token on Solana) and native SOL.\n\n` +
     `<b>How do I pay using my mobile phone?</b>\n` +
