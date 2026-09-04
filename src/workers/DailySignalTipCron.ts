@@ -56,22 +56,37 @@ export class DailySignalTipCron {
       return;
     }
 
-    const message =
-      `💡 <b>SIGNAL HIERARCHY &amp; EXITS</b> 🎯\n\n` +
-      `💎 <b>SUPER_MOON</b> ➔ <b>2x - 15x+</b> · Low Risk\n` +
-      `🚀 <b>MOON_TOKEN</b> ➔ <b>2x - 10x+</b> · Med Risk\n` +
-      `🌟 <b>FOMO_SMART_MONEY</b> ➔ <b>30m - 2h</b> · Low-Med\n` +
-      `🧠 <b>SMART_MONEY</b> ➔ <b>15 - 45m</b> · Med Risk\n` +
-      `👥 <b>CONVERGENCE</b> ➔ <b>5 - 15m</b> · Scalp\n` +
-      `⚡ <b>FOMO</b> ➔ <b>5 - 10m</b> · High Risk (Scalp)\n\n` +
-      `📌 <i>Rule: Align your TP / SL with the alert class.</i>`;
+    const vipMessage =
+      `💡 <b>FOMO RADAR • SIGNAL HIERARCHY GUIDE</b> 🎯\n\n` +
+      `🔥 <b>SUPER_MOON</b> ➔ <b>Trend Horizon</b> · Multi-Alpha Convergence\n` +
+      `🚀 <b>MOON_TOKEN</b> ➔ <b>Early Growth</b> · High-Conviction Alpha\n` +
+      `💎 <b>FOMO_SMART_MONEY</b> ➔ <b>30m - 2h Window</b> · Smart Money + Convergence\n` +
+      `🧠 <b>SMART_MONEY</b> ➔ <b>15m - 45m Horizon</b> · Verified Solo Alpha\n` +
+      `👥 <b>CONVERGENCE</b> ➔ <b>5m - 15m Window</b> · Multi-Buyer Momentum\n` +
+      `⚡ <b>FOMO</b> ➔ <b>5m - 10m Window</b> · Base Curve Early Detection\n\n` +
+      `📌 <i>Risk Note: All early Solana tokens carry high market volatility. Higher tiers indicate greater wallet reputation and temporal convergence, not guaranteed returns. Always manage risk.</i>`;
 
-    await this.telegramClient.sendMessage(channelId, message, {
+    await this.telegramClient.sendMessage(channelId, vipMessage, {
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
     });
 
-    logger.info(`[DAILY_SIGNAL_TIP] Daily signal tip sent to ${channelId}`);
+    const freeChatId = config.fomoFreeChatId;
+    if (freeChatId) {
+      const freeMessage =
+        vipMessage +
+        `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
+        `ℹ️ <i>In this free channel, you receive real-time ⚡ FOMO and 👥 CONVERGENCE signals. Super Moons, Moon Tokens and Smart Money wallets are exclusive to VIP ($500/wk). 👉 @Pump22_bot</i>`;
+
+      await this.telegramClient.sendMessage(freeChatId, freeMessage, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+      }).catch(err => {
+        logger.warn(`[DAILY_SIGNAL_TIP] Error sending tip to free channel: ${err.message}`);
+      });
+    }
+
+    logger.info(`[DAILY_SIGNAL_TIP] Daily signal tip sent to ${channelId} (and free channel ${freeChatId || 'none'})`);
   }
 }
 

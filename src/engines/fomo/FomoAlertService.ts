@@ -166,8 +166,8 @@ class FomoAlertService {
     const freeMessage =
       baseMessage +
       `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
-      `🔒 <b>WANT 10x ALPHAS &amp; SUPER MOONS?</b>\n` +
-      `VIP members get all Super Moon &amp; Smart Money co-investments ($500/week).\n` +
+      `🔒 <b>UNLOCK SMART MONEY &amp; SUPER MOON ALPHAS</b>\n` +
+      `VIP members get exclusive real-time access to Super Moons, Moon Tokens &amp; audited Smart Money wallets ($500/week).\n` +
       `👉 <b>Upgrade to VIP:</b> @Pump22_bot`;
 
     const freeKeyboard = Markup.inlineKeyboard([
