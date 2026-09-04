@@ -121,17 +121,21 @@ export class SubscriptionService {
         ? subscriber.subscriptionExpiresAt.toLocaleDateString('en-US', { timeZone: 'UTC' })
         : 'Indefinite';
 
+      const tierBadge = subscriber.tier === 'ELITE' ? '👑 ELITE SYNDICATE' : '🚀 PRO TRADER';
+      const tierTitle = subscriber.tier === 'ELITE' ? '👑 FOMO RADAR ELITE' : '💎 FOMO RADAR PRO';
+
       const body =
-        `💎 <b>FOMO RADAR PRO</b>\n\n` +
-        `Status: 🟢 <b>ACTIVE SUBSCRIPTION</b>\n` +
+        `${tierTitle}\n\n` +
+        `Tier: <b>${tierBadge}</b>\n` +
+        `Status: 🟢 <b>ACTIVE MEMBERSHIP</b>\n` +
         `⏱ Time remaining: <b>${timeStr}</b>\n` +
         `📅 Expires: <b>${dateStr} UTC</b>\n` +
         `Group access: ✅ <b>ENABLED</b>\n\n` +
-        `You can renew early at any time; your remaining days will be preserved.`;
+        `You can renew or upgrade your tier at any time; your remaining days will be preserved.`;
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
-        [Markup.button.callback('💎 Renew Membership', 'sub:pay_options')],
+        [Markup.button.callback('💎 Renew / Upgrade Plan', 'sub:pay_options')],
         [Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
 
@@ -152,13 +156,13 @@ export class SubscriptionService {
         `⏱ <b>Time remaining:</b>\n` +
         `<b>${timeStr}</b>\n\n` +
         `Group access: ✅ <b>ACTIVE</b>\n\n` +
-        `After your trial:\n` +
-        `💎 <b>FOMO Radar PRO</b>\n` +
-        `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`;
+        `Available Plans:\n` +
+        `🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} USDC / ${config.subscriptionDurationDays}d\n` +
+        `👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} USDC / ${config.subscriptionDurationDays}d`;
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
-        [Markup.button.callback('💳 View Payment Options', 'sub:pay_options')],
+        [Markup.button.callback('💳 Choose Plan & Pay', 'sub:pay_options')],
         [Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
 
@@ -179,11 +183,12 @@ export class SubscriptionService {
         `⏱ <b>Grace time remaining:</b>\n` +
         `<b>${timeStr}</b>\n\n` +
         `⚠️ <i>If payment is not confirmed before the timer ends, you will be automatically removed from the signals group.</i>\n\n` +
-        `💎 <b>FOMO Radar PRO</b>\n` +
-        `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`;
+        `Available Plans:\n` +
+        `🚀 <b>PRO:</b> $${config.subscriptionPriceProUsd} / ${config.subscriptionDurationDays}d\n` +
+        `👑 <b>ELITE:</b> $${config.subscriptionPriceEliteUsd} / ${config.subscriptionDurationDays}d`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback(`💳 Pay Now (${config.subscriptionPriceUsd} USDC)`, 'sub:pay_options')],
+        [Markup.button.callback(`💳 Choose Plan & Pay`, 'sub:pay_options')],
         [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
         [Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
@@ -196,8 +201,9 @@ export class SubscriptionService {
         `🔴 <b>ACCESS EXPIRED</b>\n\n` +
         `Your access to FOMO Radar has expired.\n\n` +
         `You can reactivate your membership at any time. Once your payment is verified, you will immediately receive a new access link.\n\n` +
-        `💎 <b>FOMO Radar PRO</b>\n` +
-        `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`;
+        `Available Plans:\n` +
+        `🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} / ${config.subscriptionDurationDays}d\n` +
+        `👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} / ${config.subscriptionDurationDays}d`;
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('💳 Reactivate Access', 'sub:pay_options')],
@@ -226,9 +232,9 @@ export class SubscriptionService {
 
   /**
    * Aplica un pago verificado con éxito:
-   * - Otorga 30 días de acceso (si ya tenía días, se suman al vencimiento actual).
+   * - Otorga 7 días (o período configurado) de acceso (si ya tenía días, se suman al vencimiento actual).
    * - Si el usuario estaba fuera del grupo (kicked/expired), genera un nuevo enlace de acceso.
-   * - Actualiza el estado a 'active'.
+   * - Actualiza el estado a 'active' y asigna el tier (PRO o ELITE).
    */
   public static async applyVerifiedPayment(
     telegramId: number,
@@ -237,9 +243,10 @@ export class SubscriptionService {
   ): Promise<{ subscriber: ISubscriber; newInviteLink?: string }> {
     const subscriber = await this.getOrCreateSubscriber(telegramId);
     const now = new Date();
+    const assignedTier = verification.tier || 'PRO';
 
     let newExpiresAt: Date;
-    // Renovación anticipada: se suman 30 días a la fecha de vencimiento actual
+    // Renovación anticipada: se suman los días de suscripción a la fecha de vencimiento actual
     if (subscriber.status === 'active' && subscriber.subscriptionExpiresAt && subscriber.subscriptionExpiresAt > now) {
       newExpiresAt = new Date(
         subscriber.subscriptionExpiresAt.getTime() + config.subscriptionDurationDays * 24 * 3600 * 1000
@@ -257,8 +264,9 @@ export class SubscriptionService {
         paymentMethod: verification.methodId || 'USDC',
         symbol: verification.symbol || 'USDC',
         network: 'Solana',
-        amount: verification.amountTransferred || 200,
-        amountUsd: verification.amountUsd || 200,
+        amount: verification.amountTransferred || (assignedTier === 'ELITE' ? 500 : 99),
+        amountUsd: verification.amountUsd || (assignedTier === 'ELITE' ? 500 : 99),
+        tier: assignedTier,
         payerAddress: verification.payerAddress || '',
         treasuryWallet: verification.treasuryWallet || config.subscriptionTreasuryWallet,
         verifiedAt: now,
@@ -268,6 +276,7 @@ export class SubscriptionService {
 
     // Actualizar estado del suscriptor
     subscriber.status = 'active';
+    subscriber.tier = assignedTier;
     subscriber.subscriptionStartedAt = subscriber.subscriptionStartedAt || now;
     subscriber.subscriptionExpiresAt = newExpiresAt;
     subscriber.renewalReminderSent = false;
@@ -286,7 +295,7 @@ export class SubscriptionService {
     }
 
     await subscriber.save();
-    logger.info(`[SUBSCRIPTION] Activated PRO for telegramId=${telegramId} expiresAt=${newExpiresAt.toISOString()}`);
+    logger.info(`[SUBSCRIPTION] Activated ${assignedTier} for telegramId=${telegramId} expiresAt=${newExpiresAt.toISOString()}`);
 
     return { subscriber, newInviteLink };
   }

@@ -13,6 +13,7 @@ export interface ISubscriber extends Document {
   username?: string;
   firstName?: string;
   status: SubscriberStatus;
+  tier?: 'PRO' | 'ELITE';
 
   trialStartedAt?: Date;
   trialEndsAt?: Date;
@@ -51,6 +52,11 @@ const SubscriberSchema = new Schema<ISubscriber>(
       enum: ['pending', 'trial', 'grace_period', 'active', 'kicked', 'expired'],
       default: 'pending',
       index: true,
+    },
+    tier: {
+      type: String,
+      enum: ['PRO', 'ELITE'],
+      default: 'PRO',
     },
 
     trialStartedAt: { type: Date },

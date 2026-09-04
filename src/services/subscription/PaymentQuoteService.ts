@@ -1,6 +1,6 @@
 import { config } from '../../shared/config';
 import { getSolUsdPrice } from '../../shared/solPrice';
-import { PaymentQuote, SUPPORTED_PAYMENT_METHODS } from './PaymentTypes';
+import { PaymentQuote, SubscriptionTier, SUPPORTED_PAYMENT_METHODS } from './PaymentTypes';
 
 export class PaymentQuoteService {
   public static readonly QUOTE_VALIDITY_MS = 10 * 60 * 1000; // 10 minutos estrictos
@@ -9,22 +9,25 @@ export class PaymentQuoteService {
   /**
    * Obtiene la cotización activa vigente para un usuario, si no ha expirado.
    */
-  public static getActiveQuote(telegramId: number, methodId: 'USDC' | 'SOL'): PaymentQuote | null {
-    const key = `${telegramId}:${methodId.toUpperCase()}`;
-    const quote = this.activeQuotes.get(key);
-    if (!quote) return null;
-
-    if (Date.now() > quote.expiresAt) {
-      this.activeQuotes.delete(key);
-      return null;
+  public static getActiveQuote(telegramId: number, methodId: 'USDC' | 'SOL', tier?: SubscriptionTier): PaymentQuote | null {
+    if (tier) {
+      const key = `${telegramId}:${methodId.toUpperCase()}:${tier}`;
+      const quote = this.activeQuotes.get(key);
+      if (quote && Date.now() <= quote.expiresAt) return quote;
     }
-    return quote;
+    // Fallback si no se especificó tier o no se encontró
+    for (const t of ['ELITE', 'PRO'] as SubscriptionTier[]) {
+      const key = `${telegramId}:${methodId.toUpperCase()}:${t}`;
+      const quote = this.activeQuotes.get(key);
+      if (quote && Date.now() <= quote.expiresAt) return quote;
+    }
+    return null;
   }
 
   /**
-   * Genera una cotización estructurada para el método de pago seleccionado.
+   * Genera una cotización estructurada para el método de pago seleccionado y tier.
    */
-  public static getQuote(methodId: string, telegramId: number): PaymentQuote {
+  public static getQuote(methodId: string, telegramId: number, tier: SubscriptionTier = 'PRO'): PaymentQuote {
     const method = SUPPORTED_PAYMENT_METHODS[methodId.toUpperCase()];
     if (!method) {
       throw new Error(`Método de pago no soportado: ${methodId}`);
@@ -33,7 +36,9 @@ export class PaymentQuoteService {
     const now = Date.now();
     const expiresAt = now + this.QUOTE_VALIDITY_MS;
     const treasury = config.subscriptionTreasuryWallet;
-    const targetUsd = config.subscriptionPriceUsd;
+    const targetUsd = tier === 'ELITE' 
+      ? (config.subscriptionPriceEliteUsd || 500) 
+      : (config.subscriptionPriceProUsd || 99);
 
     let quote: PaymentQuote;
 
@@ -41,7 +46,7 @@ export class PaymentQuoteService {
       const requiredAmount = targetUsd;
       const minAcceptedAmount = targetUsd; // USDC es 1:1
 
-      const solanaPayUrl = `solana:${treasury}?amount=${requiredAmount}&spl-token=${method.tokenMint}&label=FOMO%20Radar%20PRO&message=Suscripcion%2030%20dias&memo=${telegramId}`;
+      const solanaPayUrl = `solana:${treasury}?amount=${requiredAmount}&spl-token=${method.tokenMint}&label=FOMO%20Radar%20${tier}&message=Suscripcion%20${tier}&memo=${telegramId}`;
       const phantomDeepLink = `https://phantom.app/ul/v1/transfer?recipient=${treasury}&amount=${requiredAmount}&token=${method.tokenMint}&memo=${telegramId}`;
 
       quote = {
@@ -59,16 +64,16 @@ export class PaymentQuoteService {
         expiresAt,
         solanaPayUrl,
         phantomDeepLink,
+        tier,
       };
     } else if (method.id === 'SOL') {
       const solUsdPrice = getSolUsdPrice();
-      // Cálculo dinámico del equivalente a targetUsd (200 USD)
       const exactSol = targetUsd / solUsdPrice;
       const roundedSol = Math.round(exactSol * 10000) / 10000; // 4 decimales
       const tolerance = config.paymentPriceTolerancePercent / 100;
       const minAcceptedAmount = roundedSol * (1 - tolerance);
 
-      const solanaPayUrl = `solana:${treasury}?amount=${roundedSol}&label=FOMO%20Radar%20PRO&message=Suscripcion%2030%20dias&memo=${telegramId}`;
+      const solanaPayUrl = `solana:${treasury}?amount=${roundedSol}&label=FOMO%20Radar%20${tier}&message=Suscripcion%20${tier}&memo=${telegramId}`;
       const phantomDeepLink = `https://phantom.app/ul/v1/transfer?recipient=${treasury}&amount=${roundedSol}&memo=${telegramId}`;
 
       quote = {
@@ -86,13 +91,14 @@ export class PaymentQuoteService {
         expiresAt,
         solanaPayUrl,
         phantomDeepLink,
+        tier,
       };
     } else {
       throw new Error(`Configuración de método no implementada para: ${method.id}`);
     }
 
-    // Registrar en caché activo
-    const key = `${telegramId}:${method.id}`;
+    // Registrar en caché activo indexado por telegramId, método y tier
+    const key = `${telegramId}:${method.id}:${tier}`;
     this.activeQuotes.set(key, quote);
 
     return quote;

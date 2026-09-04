@@ -16,6 +16,7 @@ export interface ISubscriptionPayment extends Document {
 
   verifiedAt: Date;
   subscriptionDays: number;
+  tier?: 'PRO' | 'ELITE';
 
   createdAt: Date;
   updatedAt: Date;
@@ -32,12 +33,13 @@ const SubscriptionPaymentSchema = new Schema<ISubscriptionPayment>(
 
     amount: { type: Number, required: true },
     amountUsd: { type: Number, required: true },
+    tier: { type: String, enum: ['PRO', 'ELITE'], default: 'PRO' },
 
     payerAddress: { type: String, default: '' },
     treasuryWallet: { type: String, required: true },
 
     verifiedAt: { type: Date, default: Date.now },
-    subscriptionDays: { type: Number, default: 30 },
+    subscriptionDays: { type: Number, default: 7 },
   },
   { timestamps: true }
 );

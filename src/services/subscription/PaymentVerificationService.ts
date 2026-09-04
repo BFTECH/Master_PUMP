@@ -117,7 +117,8 @@ export class PaymentVerificationService {
     }
 
     const treasuryWallet = config.subscriptionTreasuryWallet;
-    const targetUsd = config.subscriptionPriceUsd;
+    const proPriceUsd = config.subscriptionPriceProUsd || 99;
+    const elitePriceUsd = config.subscriptionPriceEliteUsd || 500;
     const feePayer = tx.transaction?.message?.accountKeys?.[0]?.pubkey?.toBase58?.() ||
       (typeof tx.transaction?.message?.accountKeys?.[0] === 'string' ? tx.transaction.message.accountKeys[0] : 'unknown');
 
@@ -181,9 +182,10 @@ export class PaymentVerificationService {
       }
     }
 
-    if (usdcAmountTransferred >= targetUsd) {
-      // Pago USDC Válido
-      logger.info(`[PAYMENT] Valid USDC payment detected: ${usdcAmountTransferred} USDC for telegramId=${telegramId}`);
+    if (usdcAmountTransferred >= proPriceUsd) {
+      // Determinar tier otorgado: ELITE si pagó >= elitePriceUsd, sino PRO
+      const tier: 'PRO' | 'ELITE' = usdcAmountTransferred >= elitePriceUsd ? 'ELITE' : 'PRO';
+      logger.info(`[PAYMENT] Valid USDC payment detected: ${usdcAmountTransferred} USDC (${tier}) for telegramId=${telegramId}`);
       return {
         valid: true,
         txSignature: cleanSig,
@@ -193,6 +195,7 @@ export class PaymentVerificationService {
         amountUsd: usdcAmountTransferred,
         payerAddress: feePayer,
         treasuryWallet,
+        tier,
       };
     }
 
@@ -242,26 +245,17 @@ export class PaymentVerificationService {
     const effectiveSolTransferred = Math.max(solNetTransferred, solInstructionTransferred);
 
     if (effectiveSolTransferred > 0) {
-      // Punto 3: Comprobar si existe cotización activa con TTL de 10 min para este usuario
       const activeQuote = PaymentQuoteService.getActiveQuote(telegramId, 'SOL');
       const tolerance = config.paymentPriceTolerancePercent / 100;
-      let minAcceptedSol: number;
-      let referencePrice: number;
+      const referencePrice = activeQuote ? activeQuote.priceUsd : getSolUsdPrice();
+      const estimatedUsd = Math.round(effectiveSolTransferred * referencePrice);
 
-      if (activeQuote) {
-        // Respetar la cotización vigente garantizada
-        minAcceptedSol = activeQuote.minAcceptedAmount;
-        referencePrice = activeQuote.priceUsd;
-      } else {
-        // Calcular con precio actual
-        referencePrice = getSolUsdPrice();
-        const requiredSol = targetUsd / referencePrice;
-        minAcceptedSol = requiredSol * (1 - tolerance);
-      }
+      const minProSol = (proPriceUsd / referencePrice) * (1 - tolerance);
+      const minEliteSol = (elitePriceUsd / referencePrice) * (1 - tolerance);
 
-      if (effectiveSolTransferred >= minAcceptedSol) {
-        const estimatedUsd = Math.round(effectiveSolTransferred * referencePrice);
-        logger.info(`[PAYMENT] Valid SOL payment detected: ${effectiveSolTransferred} SOL (≈$${estimatedUsd}) for telegramId=${telegramId}`);
+      if (effectiveSolTransferred >= minProSol) {
+        const tier: 'PRO' | 'ELITE' = effectiveSolTransferred >= minEliteSol ? 'ELITE' : 'PRO';
+        logger.info(`[PAYMENT] Valid SOL payment detected: ${effectiveSolTransferred} SOL (≈$${estimatedUsd}, tier=${tier}) for telegramId=${telegramId}`);
         return {
           valid: true,
           txSignature: cleanSig,
@@ -271,13 +265,14 @@ export class PaymentVerificationService {
           amountUsd: estimatedUsd,
           payerAddress: feePayer,
           treasuryWallet,
+          tier,
         };
       } else {
-        logger.warn(`[PAYMENT] Insufficient SOL received: got ${effectiveSolTransferred} SOL, required min ${minAcceptedSol.toFixed(4)} SOL`);
+        logger.warn(`[PAYMENT] Insufficient SOL received: got ${effectiveSolTransferred} SOL, required min PRO is ${minProSol.toFixed(4)} SOL`);
         return {
           valid: false,
           txSignature: cleanSig,
-          errorMessage: `Insufficient SOL transferred: received ${effectiveSolTransferred.toFixed(4)} SOL, required minimum is ${minAcceptedSol.toFixed(4)} SOL (≈ $${targetUsd} USD).`,
+          errorMessage: `Insufficient SOL transferred: received ${effectiveSolTransferred.toFixed(4)} SOL, required minimum for PRO is ${minProSol.toFixed(4)} SOL (≈ $${proPriceUsd} USD).`,
         };
       }
     }
@@ -287,7 +282,7 @@ export class PaymentVerificationService {
     return {
       valid: false,
       txSignature: cleanSig,
-      errorMessage: 'No valid transfer of 200 USDC or equivalent in SOL detected towards the official treasury wallet.',
+      errorMessage: `No valid transfer of at least ${proPriceUsd} USDC (or equivalent in SOL) detected towards the official treasury wallet.`,
     };
   }
 }

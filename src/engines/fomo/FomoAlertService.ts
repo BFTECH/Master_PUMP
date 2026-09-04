@@ -152,7 +152,7 @@ class FomoAlertService {
 
   /**
    * Sends or edits a canonical alert for the public Free Channel (Fomo Radar Free).
-   * Appends a high-conversion call-to-action to upgrade to VIP ($500/week).
+   * Appends a high-conversion call-to-action to upgrade to VIP (PRO $99/wk · ELITE $500/wk).
    */
   private async sendOrUpdateFreeAlert(
     item: ConvergenceBufferItem,
@@ -167,12 +167,12 @@ class FomoAlertService {
       baseMessage +
       `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
       `🔒 <b>UNLOCK SMART MONEY &amp; SUPER MOON ALPHAS</b>\n` +
-      `VIP members get exclusive real-time access to Super Moons, Moon Tokens &amp; audited Smart Money wallets ($500/week).\n` +
+      `VIP members get exclusive real-time access to Super Moons, Moon Tokens &amp; audited Smart Money wallets (PRO $99/wk · ELITE $500/wk).\n` +
       `👉 <b>Upgrade to VIP:</b> @Pump22_bot`;
 
     const freeKeyboard = Markup.inlineKeyboard([
       ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.url('⭐ Join VIP ($500/week)', 'https://t.me/Pump22_bot')]
+      [Markup.button.url('⭐ Join VIP (From $99/wk)', 'https://t.me/Pump22_bot')]
     ]);
 
     const existingMsgId = this.freeMessageIdByMint.get(item.mint);

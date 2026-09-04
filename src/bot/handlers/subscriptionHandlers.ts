@@ -11,6 +11,7 @@ import Subscriber from '../../models/Subscriber';
 interface TxWaitSession {
   awaitingTx: boolean;
   methodId?: 'USDC' | 'SOL';
+  tier?: 'PRO' | 'ELITE';
   createdAt: number;
 }
 const userTxSessions = new Map<number, TxWaitSession>();
@@ -146,7 +147,7 @@ export async function handlePublicStatus(ctx: Context) {
     let body = statusData.body;
     let keyboard = statusData.keyboard;
 
-    // Punto 7: Comprobar estado en vivo de Telegram (Telegram como fuente de verdad)
+    // Comprobar estado en vivo de Telegram (Telegram como fuente de verdad)
     if (subscriber.status === 'active') {
       const isMember = await InviteService.isGroupMember(ctx.telegram as any, telegramId);
       if (!isMember) {
@@ -178,17 +179,33 @@ export async function handlePublicStatus(ctx: Context) {
 }
 
 export async function handlePayOptions(ctx: Context) {
+  const proPrice = config.subscriptionPriceProUsd || 99;
+  const elitePrice = config.subscriptionPriceEliteUsd || 500;
+
   const text =
-    `💎 <b>FOMO RADAR PRO VIP</b>\n\n` +
-    `<b>Weekly Price:</b> $${config.subscriptionPriceUsd} USD / ${config.subscriptionDurationDays} days\n` +
-    `Full real-time access to Super Moons, Smart Money, Alphas & VIP Signals.\n\n` +
+    `💎 <b>FOMO RADAR VIP MEMBERSHIP</b>\n\n` +
+    `Choose your subscription tier:\n\n` +
+    `🚀 <b>PRO TRADER — $${proPrice} USD / week</b>\n` +
+    `• Full real-time VIP signals (D1, D2, D3, Super Moons)\n` +
+    `• Smart Money Alphas & First Buy tracking\n` +
+    `• Instant Telegram push alerts with quick links\n` +
+    `• <i>Ideal for active individual traders</i>\n\n` +
+    `👑 <b>ELITE SYNDICATE — $${elitePrice} USD / week</b>\n` +
+    `• Everything in PRO Trader\n` +
+    `• Priority low-latency ingestion queue\n` +
+    `• Syndicated multi-wallet convergence intelligence\n` +
+    `• Dedicated Alpha Desk channel\n` +
+    `• <i>Engineered for trading desks, funds & whales</i>\n\n` +
     `🎁 <b>Referral Program:</b>\n` +
-    `• Earn <b>20% recurring commission</b> ($100 USD/week) for every active VIP trader you invite.\n` +
+    `• Earn <b>20% recurring commission</b> ($20/wk PRO, $100/wk ELITE) per active member.\n` +
     `• Bring <b>5 active referrals</b> and get your own VIP Pass <b>100% FREE</b>!\n\n` +
-    `Select your payment method:`;
+    `Select your tier:`;
 
   const keyboard = Markup.inlineKeyboard([
-    [Markup.button.callback('💵 USDC (Solana)', 'sub:pay_usdc'), Markup.button.callback('◎ SOL (Solana)', 'sub:pay_sol')],
+    [
+      Markup.button.callback(`🚀 PRO ($${proPrice}/wk)`, 'sub:tier_pro'),
+      Markup.button.callback(`👑 ELITE ($${elitePrice}/wk)`, 'sub:tier_elite'),
+    ],
     [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('📊 My Account', 'sub:my_status')],
     [Markup.button.callback('❓ Help & Support', 'sub:help')],
   ]);
@@ -201,16 +218,47 @@ export async function handlePayOptions(ctx: Context) {
   }
 }
 
-export async function handlePayUsdc(ctx: Context) {
+export async function handleChooseMethod(ctx: Context, tier: 'PRO' | 'ELITE' = 'PRO') {
+  const price = tier === 'ELITE' ? (config.subscriptionPriceEliteUsd || 500) : (config.subscriptionPriceProUsd || 99);
+  const tierTitle = tier === 'ELITE' ? '👑 ELITE SYNDICATE' : '🚀 PRO TRADER';
+
+  const text =
+    `💎 <b>${tierTitle}</b>\n\n` +
+    `<b>Weekly Price:</b> $${price} USD / ${config.subscriptionDurationDays} days\n\n` +
+    `Select your preferred payment method on Solana:`;
+
+  const keyboard = Markup.inlineKeyboard([
+    [
+      Markup.button.callback(`💵 USDC ($${price})`, `sub:pay_usdc_${tier.toLowerCase()}`),
+      Markup.button.callback(`◎ SOL (≈$${price})`, `sub:pay_sol_${tier.toLowerCase()}`),
+    ],
+    [
+      Markup.button.callback('⬅️ Change Plan', 'sub:pay_options'),
+      Markup.button.callback('🏠 Home', 'sub:home'),
+    ],
+    [Markup.button.callback('❓ Help & Support', 'sub:help')],
+  ]);
+
+  if (ctx.callbackQuery) {
+    await ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard }).catch(() => {});
+    await ctx.answerCbQuery().catch(() => {});
+  } else {
+    await ctx.reply(text, { parse_mode: 'HTML', ...keyboard });
+  }
+}
+
+export async function handlePayUsdc(ctx: Context, tier: 'PRO' | 'ELITE' = 'PRO') {
   if (!ctx.from) return;
   const telegramId = ctx.from.id;
 
   try {
-    const quote = PaymentQuoteService.getQuote('USDC', telegramId);
-    userTxSessions.set(telegramId, { awaitingTx: true, methodId: 'USDC', createdAt: Date.now() });
+    const quote = PaymentQuoteService.getQuote('USDC', telegramId, tier);
+    userTxSessions.set(telegramId, { awaitingTx: true, methodId: 'USDC', tier, createdAt: Date.now() });
+
+    const tierLabel = tier === 'ELITE' ? 'ELITE SYNDICATE' : 'PRO TRADER';
 
     const text =
-      `💵 <b>PAY WITH USDC</b>\n\n` +
+      `💵 <b>PAY WITH USDC — ${tierLabel}</b>\n\n` +
       `<b>Amount:</b>\n` +
       `<code>${quote.requiredAmountFormatted}</code>\n\n` +
       `<b>Network:</b>\n` +
@@ -226,15 +274,15 @@ export async function handlePayUsdc(ctx: Context) {
     if (quote.phantomDeepLink) {
       buttons.push([
         Markup.button.url('📱 Pay with Phantom App (Mobile)', quote.phantomDeepLink),
-        Markup.button.callback('📷 Show QR Code', 'sub:qr_usdc'),
+        Markup.button.callback('📷 Show QR Code', `sub:qr_usdc_${tier.toLowerCase()}`),
       ]);
     } else {
-      buttons.push([Markup.button.callback('📷 Show QR Code', 'sub:qr_usdc')]);
+      buttons.push([Markup.button.callback('📷 Show QR Code', `sub:qr_usdc_${tier.toLowerCase()}`)]);
     }
     buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_usdc')]);
     buttons.push([
+      Markup.button.callback('⬅️ Change Plan', 'sub:pay_options'),
       Markup.button.callback('🏠 Home', 'sub:home'),
-      Markup.button.callback('⬅️ Payment Options', 'sub:pay_options'),
     ]);
     buttons.push([Markup.button.callback('❓ Help & Support', 'sub:help')]);
 
@@ -250,16 +298,18 @@ export async function handlePayUsdc(ctx: Context) {
   }
 }
 
-export async function handlePaySol(ctx: Context) {
+export async function handlePaySol(ctx: Context, tier: 'PRO' | 'ELITE' = 'PRO') {
   if (!ctx.from) return;
   const telegramId = ctx.from.id;
 
   try {
-    const quote = PaymentQuoteService.getQuote('SOL', telegramId);
-    userTxSessions.set(telegramId, { awaitingTx: true, methodId: 'SOL', createdAt: Date.now() });
+    const quote = PaymentQuoteService.getQuote('SOL', telegramId, tier);
+    userTxSessions.set(telegramId, { awaitingTx: true, methodId: 'SOL', tier, createdAt: Date.now() });
+
+    const tierLabel = tier === 'ELITE' ? 'ELITE SYNDICATE' : 'PRO TRADER';
 
     const text =
-      `◎ <b>PAY WITH SOL</b>\n\n` +
+      `◎ <b>PAY WITH SOL — ${tierLabel}</b>\n\n` +
       `<b>Estimated amount:</b>\n` +
       `<code>${quote.requiredAmountFormatted}</code>\n\n` +
       `<b>Value:</b>\n` +
@@ -278,15 +328,15 @@ export async function handlePaySol(ctx: Context) {
     if (quote.phantomDeepLink) {
       buttons.push([
         Markup.button.url('📱 Pay with Phantom App (Mobile)', quote.phantomDeepLink),
-        Markup.button.callback('📷 Show QR Code', 'sub:qr_sol'),
+        Markup.button.callback('📷 Show QR Code', `sub:qr_sol_${tier.toLowerCase()}`),
       ]);
     } else {
-      buttons.push([Markup.button.callback('📷 Show QR Code', 'sub:qr_sol')]);
+      buttons.push([Markup.button.callback('📷 Show QR Code', `sub:qr_sol_${tier.toLowerCase()}`)]);
     }
     buttons.push([Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_sol')]);
     buttons.push([
+      Markup.button.callback('⬅️ Change Plan', 'sub:pay_options'),
       Markup.button.callback('🏠 Home', 'sub:home'),
-      Markup.button.callback('⬅️ Payment Options', 'sub:pay_options'),
     ]);
     buttons.push([Markup.button.callback('❓ Help & Support', 'sub:help')]);
 
@@ -344,7 +394,7 @@ export async function handleIncomingTxText(ctx: Context) {
       {
         parse_mode: 'HTML',
         reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback('💳 View Payment Wallets', 'sub:pay_options')],
+          [Markup.button.callback('💳 View Payment Plans', 'sub:pay_options')],
           [Markup.button.callback('❓ Help', 'sub:help')],
         ]).reply_markup,
       }
@@ -374,12 +424,14 @@ export async function handleIncomingTxText(ctx: Context) {
 
       const expDateStr = subscriber.subscriptionExpiresAt
         ? subscriber.subscriptionExpiresAt.toLocaleDateString('en-US', { timeZone: 'UTC' })
-        : '30 days';
+        : '7 days';
+
+      const tierBadge = subscriber.tier === 'ELITE' ? '👑 ELITE SYNDICATE' : '🚀 PRO TRADER';
 
       let successText =
         `🎉 <b>PAYMENT CONFIRMED!</b>\n\n` +
-        `Your <b>FOMO Radar PRO</b> membership is now active.\n\n` +
-        `📅 <b>Duration:</b> 30 days\n` +
+        `Your <b>FOMO Radar ${tierBadge}</b> membership is now active.\n\n` +
+        `📅 <b>Duration:</b> ${config.subscriptionDurationDays} days\n` +
         `📅 <b>Expires:</b> ${expDateStr} UTC\n\n` +
         `🚀 Your access to the VIP signals group is ready.`;
 
@@ -400,20 +452,22 @@ export async function handleIncomingTxText(ctx: Context) {
         }
       );
     } else {
+      const proPrice = config.subscriptionPriceProUsd || 99;
+      const elitePrice = config.subscriptionPriceEliteUsd || 500;
       const errorText =
         `⚠️ <b>Payment verification failed.</b>\n\n` +
         `<b>Reason:</b>\n` +
         `${verification.errorMessage || 'Invalid or insufficient transaction.'}\n\n` +
         `<b>Possible causes:</b>\n` +
         `• Transaction is not confirmed yet on-chain.\n` +
-        `• Transferred amount is less than $${config.subscriptionPriceUsd} USD.\n` +
+        `• Transferred amount is less than the tier price ($${proPrice} USD for PRO / $${elitePrice} USD for ELITE).\n` +
         `• Destination wallet does not match official treasury.\n` +
         `• Transaction was already used.\n\n` +
         `<i>If you just sent the payment, wait 15 seconds for confirmation and try again.</i>`;
 
       const buttons = [
         [Markup.button.callback('🔄 Try Again', 'sub:prompt_tx_usdc')],
-        [Markup.button.callback('💳 View Payment Details', 'sub:pay_options')],
+        [Markup.button.callback('💳 View Payment Plans', 'sub:pay_options')],
         [Markup.button.callback('💬 Support', 'sub:help')],
       ];
 
@@ -449,14 +503,19 @@ export async function handleIncomingTxText(ctx: Context) {
 }
 
 export async function handlePublicHelp(ctx: Context) {
+  const proPrice = config.subscriptionPriceProUsd || 99;
+  const elitePrice = config.subscriptionPriceEliteUsd || 500;
+
   const helpText =
     `❓ <b>FREQUENTLY ASKED QUESTIONS (FAQ)</b>\n\n` +
     `<b>How does the free trial work?</b>\n` +
     `You get 24 hours of full access to the signals group starting from the moment you join.\n\n` +
     `<b>How much does the subscription cost?</b>\n` +
-    `$${config.subscriptionPriceUsd} USD per week (${config.subscriptionDurationDays} days) of continuous VIP access to all FOMO Radar signals.\n\n` +
+    `We offer two flexible weekly tiers:\n` +
+    `• 🚀 <b>PRO Trader:</b> $${proPrice} USD / week (${config.subscriptionDurationDays} days) — Full real-time VIP signals, D1-D3, Super Moons.\n` +
+    `• 👑 <b>ELITE Syndicate:</b> $${elitePrice} USD / week (${config.subscriptionDurationDays} days) — Priority ingestion, syndicated multi-wallet desk & dedicated channel.\n\n` +
     `<b>Do you offer a referral program?</b>\n` +
-    `Yes! You earn 20% recurring commission ($100 USD/week) for each active trader who subscribes with your referral link, or invite 5 traders to get your own VIP access 100% FREE.\n\n` +
+    `Yes! You earn 20% recurring commission ($20/wk per PRO referral, $100/wk per ELITE referral) for each active trader who subscribes with your referral link, or invite 5 traders to get your own VIP access 100% FREE.\n\n` +
     `<b>Is there a free channel?</b>\n` +
     `Yes! Join <a href="https://t.me/fomoradar_free">@fomoradar_free</a> to receive real-time ⚡ FOMO and 👥 CONVERGENCE signals so you can test our execution speed without risk. Super Moons & Smart Money Alphas remain strictly VIP.\n\n` +
     `<b>Which tokens are accepted?</b>\n` +
@@ -502,57 +561,54 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
   bot.action('sub:home', handlePublicStart);
   bot.action('sub:my_status', handlePublicStatus);
   bot.action('sub:pay_options', handlePayOptions);
-  bot.action('sub:pay_usdc', handlePayUsdc);
-  bot.action('sub:pay_sol', handlePaySol);
   bot.action('sub:help', handlePublicHelp);
 
-  bot.action('sub:qr_usdc', async (ctx) => {
-    if (!ctx.from) return;
-    try {
-      const quote = PaymentQuoteService.getQuote('USDC', ctx.from.id);
-      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(quote.solanaPayUrl || '')}`;
-      await ctx.replyWithPhoto(qrUrl, {
-        caption:
-          `📷 <b>SOLANA PAY QR CODE (USDC)</b>\n\n` +
-          `Scan with your Phantom app on your phone:\n\n` +
-          `<b>Amount:</b> <code>${quote.requiredAmountFormatted}</code>\n` +
-          `<b>Treasury:</b> <code>${quote.treasuryWallet}</code>\n\n` +
-          `<i>After scanning and sending, submit your transaction signature below.</i>`,
-        parse_mode: 'HTML',
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_usdc')],
-          [Markup.button.callback('⬅️ Back to Payment', 'sub:pay_usdc')],
-        ]).reply_markup,
-      });
-      await ctx.answerCbQuery().catch(() => {});
-    } catch (e) {
-      await ctx.answerCbQuery('Error displaying QR code.').catch(() => {});
-    }
-  });
+  // Tier selection
+  bot.action('sub:tier_pro', (ctx) => handleChooseMethod(ctx, 'PRO'));
+  bot.action('sub:tier_elite', (ctx) => handleChooseMethod(ctx, 'ELITE'));
 
-  bot.action('sub:qr_sol', async (ctx) => {
+  // Payment methods per tier
+  bot.action('sub:pay_usdc_pro', (ctx) => handlePayUsdc(ctx, 'PRO'));
+  bot.action('sub:pay_sol_pro', (ctx) => handlePaySol(ctx, 'PRO'));
+  bot.action('sub:pay_usdc_elite', (ctx) => handlePayUsdc(ctx, 'ELITE'));
+  bot.action('sub:pay_sol_elite', (ctx) => handlePaySol(ctx, 'ELITE'));
+
+  // Legacy fallback callbacks
+  bot.action('sub:pay_usdc', (ctx) => handlePayUsdc(ctx, 'PRO'));
+  bot.action('sub:pay_sol', (ctx) => handlePaySol(ctx, 'PRO'));
+
+  const sendQr = async (ctx: Context, method: 'USDC' | 'SOL', tier: 'PRO' | 'ELITE') => {
     if (!ctx.from) return;
     try {
-      const quote = PaymentQuoteService.getQuote('SOL', ctx.from.id);
+      const quote = PaymentQuoteService.getQuote(method, ctx.from.id, tier);
       const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(quote.solanaPayUrl || '')}`;
       await ctx.replyWithPhoto(qrUrl, {
         caption:
-          `📷 <b>SOLANA PAY QR CODE (SOL)</b>\n\n` +
+          `📷 <b>SOLANA PAY QR CODE (${method} — ${tier})</b>\n\n` +
           `Scan with your Phantom app on your phone:\n\n` +
           `<b>Amount:</b> <code>${quote.requiredAmountFormatted}</code>\n` +
           `<b>Treasury:</b> <code>${quote.treasuryWallet}</code>\n\n` +
           `<i>After scanning and sending, submit your transaction signature below.</i>`,
         parse_mode: 'HTML',
         reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback('✅ I ALREADY PAID', 'sub:prompt_tx_sol')],
-          [Markup.button.callback('⬅️ Back to Payment', 'sub:pay_sol')],
+          [Markup.button.callback('✅ I ALREADY PAID', method === 'USDC' ? 'sub:prompt_tx_usdc' : 'sub:prompt_tx_sol')],
+          [Markup.button.callback('⬅️ Back to Payment', `sub:pay_${method.toLowerCase()}_${tier.toLowerCase()}`)],
         ]).reply_markup,
       });
       await ctx.answerCbQuery().catch(() => {});
     } catch (e) {
       await ctx.answerCbQuery('Error displaying QR code.').catch(() => {});
     }
-  });
+  };
+
+  bot.action('sub:qr_usdc_pro', (ctx) => sendQr(ctx, 'USDC', 'PRO'));
+  bot.action('sub:qr_usdc_elite', (ctx) => sendQr(ctx, 'USDC', 'ELITE'));
+  bot.action('sub:qr_sol_pro', (ctx) => sendQr(ctx, 'SOL', 'PRO'));
+  bot.action('sub:qr_sol_elite', (ctx) => sendQr(ctx, 'SOL', 'ELITE'));
+
+  // Legacy QR callbacks
+  bot.action('sub:qr_usdc', (ctx) => sendQr(ctx, 'USDC', 'PRO'));
+  bot.action('sub:qr_sol', (ctx) => sendQr(ctx, 'SOL', 'PRO'));
 
   bot.action('sub:prompt_tx_usdc', async (ctx) => handlePromptTx(ctx, 'USDC'));
   bot.action('sub:prompt_tx_sol', async (ctx) => handlePromptTx(ctx, 'SOL'));
@@ -636,18 +692,17 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
         } else if (subscriber.status === 'active') {
           logger.info(`[SUBSCRIPTION] Active subscriber ${userId} rejoined the signals group.`);
         } else {
-          // Punto 5: Intento de re-entrada no autorizada tras haber vencido su trial previo
           logger.warn(`[SUBSCRIPTION] Unauthorized re-entry detected for ${userId} (status=${subscriber.status}). Soft-kicking immediately.`);
           await InviteService.softKickMember(bot, userId);
           await bot.telegram.sendMessage(
             userId,
             `🔴 <b>Unauthorized Access Detected</b>\n\n` +
               `You have already completed your 24-hour free trial.\n\n` +
-              `To regain access to the signals group, please activate your PRO membership:`,
+              `To regain access to the signals group, please activate your membership:`,
             {
               parse_mode: 'HTML',
               reply_markup: Markup.inlineKeyboard([
-                [Markup.button.callback(`💳 Activate PRO (${config.subscriptionPriceUsd} USDC)`, 'sub:pay_options')],
+                [Markup.button.callback(`💳 View Plans & Pricing`, 'sub:pay_options')],
                 [Markup.button.callback('❓ Support', 'sub:help')],
               ]).reply_markup,
             }

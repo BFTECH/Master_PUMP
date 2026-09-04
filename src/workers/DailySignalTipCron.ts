@@ -76,7 +76,7 @@ export class DailySignalTipCron {
       const freeMessage =
         vipMessage +
         `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
-        `ℹ️ <i>In this free channel, you receive real-time ⚡ FOMO and 👥 CONVERGENCE signals. Super Moons, Moon Tokens and Smart Money wallets are exclusive to VIP ($500/wk). 👉 @Pump22_bot</i>`;
+        `ℹ️ <i>In this free channel, you receive real-time ⚡ FOMO and 👥 CONVERGENCE signals. Super Moons, Moon Tokens and Smart Money wallets are exclusive to VIP (PRO $99/wk · ELITE $500/wk). 👉 @Pump22_bot</i>`;
 
       await this.telegramClient.sendMessage(freeChatId, freeMessage, {
         parse_mode: 'HTML',
