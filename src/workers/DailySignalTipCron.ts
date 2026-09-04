@@ -57,15 +57,14 @@ export class DailySignalTipCron {
     }
 
     const message =
-      `💡 <b>MANAGEMENT TIP | SIGNAL HIERARCHY</b> 🎯\n\n` +
-      `When an alert arrives, identify its <b>CLASS</b> to set your exit and risk:\n\n` +
-      `💎 <b>SUPER_MOON:</b> 2+ Alphas / Smart Money · <b>Exit:</b> 2x - 15x+ · <b>Risk:</b> Low\n` +
-      `🚀 <b>MOON_TOKEN:</b> Gem (&lt;$55K) + Alpha · <b>Exit:</b> 2x - 10x+ · <b>Risk:</b> Medium\n` +
-      `🌟 <b>FOMO_SMART_MONEY:</b> Multi-wallet + Smart Money · <b>Exit:</b> 30m - 2h · <b>Risk:</b> Low-Medium\n` +
-      `👥 <b>CONVERGENCE:</b> Organic multi-trader · <b>Exit:</b> 5 - 15m (Scalp) · <b>Risk:</b> Medium\n` +
-      `🧠 <b>SMART_MONEY:</b> Solo Super Alpha (QS≥95) · <b>Exit:</b> 15 - 45m · <b>Risk:</b> Medium\n` +
-      `⚡ <b>FOMO:</b> Base curve trader (&lt;$45K) · <b>Exit:</b> 5 - 10m · <b>Risk:</b> High\n\n` +
-      `📌 <i>Golden rule: Align your Take-Profit and Stop-Loss with the signal class.</i>`;
+      `💡 <b>SIGNAL HIERARCHY &amp; EXITS</b> 🎯\n\n` +
+      `💎 <b>SUPER_MOON</b> ➔ <b>2x - 15x+</b> · Low Risk\n` +
+      `🚀 <b>MOON_TOKEN</b> ➔ <b>2x - 10x+</b> · Med Risk\n` +
+      `🌟 <b>FOMO_SMART_MONEY</b> ➔ <b>30m - 2h</b> · Low-Med\n` +
+      `🧠 <b>SMART_MONEY</b> ➔ <b>15 - 45m</b> · Med Risk\n` +
+      `👥 <b>CONVERGENCE</b> ➔ <b>5 - 15m</b> · Scalp\n` +
+      `⚡ <b>FOMO</b> ➔ <b>5 - 10m</b> · High Risk (Scalp)\n\n` +
+      `📌 <i>Rule: Align your TP / SL with the alert class.</i>`;
 
     await this.telegramClient.sendMessage(channelId, message, {
       parse_mode: 'HTML',
