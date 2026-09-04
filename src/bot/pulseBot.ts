@@ -369,7 +369,7 @@ bot.action('sub:preview_client', async (ctx) => {
   await handlePublicStart(ctx);
 });
 
-bot.command(['preview', 'client', 'trial', 'suscriptor'], async (ctx) => {
+bot.command(['preview', 'client', 'free', 'suscriptor'], async (ctx) => {
   await handlePublicStart(ctx);
 });
 
@@ -474,11 +474,11 @@ When they buy, you get instant high-conviction signals:
 💎 Signal Classification (Moon & Super Moon)
 ⚡ Sub-second on-chain alerts
 
-🎁 Enjoy 24h Free VIP Access — No commitment!
-Follow smart money, not the noise.`
+📢 Free community channel: @fomoradar_free
+💎 VIP passes from $99/week`
       );
       await bot.telegram.setMyShortDescription(
-        'Real-time Solana Smart Money & FOMO signals. 24h Free Trial. Follow smart money, not the noise.'
+        'Real-time Solana Smart Money & FOMO signals. Free channel: @fomoradar_free'
       );
     } catch (e) {}
   })

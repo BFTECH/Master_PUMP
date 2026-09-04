@@ -88,7 +88,7 @@ async function startCrons() {
   // Start FOMO ROI tracker cron (updates ROI since signal for the daily winners report)
   fomoRoiTrackerCron.start();
 
-  // Start Subscription Lifecycle cron (manages 24h trials, grace periods and renewal reminders)
+  // Start Subscription Lifecycle cron (manages VIP membership expirations, soft-kicks and renewal reminders)
   subscriptionLifecycleCron.start();
 
   logger.info('Pulse CRONS initialized. All report & tracking crons active.');

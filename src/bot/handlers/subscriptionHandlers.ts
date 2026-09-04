@@ -40,8 +40,8 @@ export async function handlePublicStart(ctx: Context) {
 
     const subscriber = await SubscriptionService.getOrCreateSubscriber(telegramId, username, firstName);
 
-    // Case A: Active subscriber or existing trial / grace period
-    if (subscriber.status === 'active' || subscriber.status === 'trial' || subscriber.status === 'grace_period') {
+    // Case A: Active subscriber
+    if (subscriber.status === 'active') {
       const statusData = SubscriptionService.formatAccountStatus(subscriber);
       if (ctx.callbackQuery) {
         await ctx.editMessageText(statusData.body, {
@@ -57,55 +57,31 @@ export async function handlePublicStart(ctx: Context) {
       return;
     }
 
-    // Case B: User already used their trial and was kicked or expired
-    if (subscriber.status === 'kicked' || subscriber.status === 'expired' || subscriber.trialStartedAt) {
-      const statusData = SubscriptionService.formatAccountStatus(subscriber);
-      if (ctx.callbackQuery) {
-        await ctx.editMessageText(statusData.body, {
-          parse_mode: 'HTML',
-          ...statusData.keyboard,
-        }).catch(() => ctx.reply(statusData.body, { parse_mode: 'HTML', ...statusData.keyboard }));
-      } else {
-        await ctx.reply(statusData.body, {
-          parse_mode: 'HTML',
-          ...statusData.keyboard,
-        });
-      }
-      return;
-    }
-
-    // Case C: NEW user — Welcome message & 24h trial invitation
-    let inviteUrl = subscriber.lastInviteLink;
-    if (!inviteUrl) {
-      inviteUrl = (await InviteService.createIndividualInviteLink(ctx.telegram as any, telegramId, 'trial')) || '';
-      if (inviteUrl) {
-        subscriber.lastInviteLink = inviteUrl;
-        await subscriber.save();
-      }
-    }
+    // Case B: Public / Free Onboarding (New or non-active users)
+    const proPrice = config.subscriptionPriceProUsd || 99;
+    const elitePrice = config.subscriptionPriceEliteUsd || 500;
 
     const welcomeText =
-      `🚀 <b>Welcome to FOMO Radar</b>\n\n` +
-      `Private access to Solana FOMO & Smart Money signals.\n\n` +
-      `🎁 <b>Your free trial includes:</b>\n\n` +
-      `• 24 hours of full access\n` +
-      `• VIP private signals group\n` +
-      `• Real-time alerts\n` +
-      `• No commitment\n\n` +
-      `<i>Your trial will begin automatically when you join the group.</i>`;
+      `🔥 <b>FOMO RADAR | SMART MONEY INTELLIGENCE</b>\n\n` +
+      `We track 700+ verified Elite Solana traders and Smart Money wallets in real time.\n\n` +
+      `📢 <b>COMMUNITY FREE TIER ($0):</b>\n` +
+      `Follow real-time ⚡ FOMO and 👥 CONVERGENCE alerts 100% free forever on our open community channel:\n` +
+      `👉 <a href="https://t.me/fomoradar_free">@fomoradar_free</a>\n\n` +
+      `💎 <b>VIP PRIVATE SIGNALS:</b>\n` +
+      `Unlock high-conviction alerts (🚀 MOON TOKEN, 🌕 SUPER MOON), multi-wallet conviction, D1-D3 filters and dedicated channels:\n` +
+      `• 🚀 <b>PRO Trader:</b> $${proPrice} USD / week (${config.subscriptionDurationDays} days)\n` +
+      `• 👑 <b>ELITE Syndicate:</b> $${elitePrice} USD / week (${config.subscriptionDurationDays} days)`;
 
-    const buttons: any[] = [];
-    if (inviteUrl) {
-      buttons.push([Markup.button.url('🚀 ENTER THE GROUP', inviteUrl)]);
-    }
-    buttons.push([
-      Markup.button.callback('✅ I already joined', 'sub:check_joined'),
-      Markup.button.callback('📊 My Account', 'sub:my_status'),
-    ]);
-    buttons.push([
-      Markup.button.callback('💳 View Payment Options', 'sub:pay_options'),
-      Markup.button.callback('❓ Help & Support', 'sub:help'),
-    ]);
+    const buttons = [
+      [Markup.button.url('📢 Join Free Channel (@fomoradar_free)', 'https://t.me/fomoradar_free')],
+      [
+        Markup.button.callback('💎 View VIP Plans & Pricing', 'sub:pay_options'),
+        Markup.button.callback('📊 My Account', 'sub:my_status'),
+      ],
+      [
+        Markup.button.callback('❓ Help & Support', 'sub:help'),
+      ],
+    ];
 
     if (ctx.callbackQuery) {
       await ctx.editMessageText(welcomeText, {
@@ -133,15 +109,6 @@ export async function handlePublicStatus(ctx: Context) {
 
   try {
     const subscriber = await SubscriptionService.getOrCreateSubscriber(telegramId, ctx.from.username, ctx.from.first_name);
-
-    // If pending, check if user joined the group
-    if (subscriber.status === 'pending' && !subscriber.trialStartedAt) {
-      const isMember = await InviteService.isGroupMember(ctx.telegram as any, telegramId);
-      if (isMember) {
-        await SubscriptionService.activateTrial(telegramId, ctx.telegram as any);
-        subscriber.status = 'trial';
-      }
-    }
 
     const statusData = SubscriptionService.formatAccountStatus(subscriber);
     let body = statusData.body;
@@ -508,16 +475,14 @@ export async function handlePublicHelp(ctx: Context) {
 
   const helpText =
     `❓ <b>FREQUENTLY ASKED QUESTIONS (FAQ)</b>\n\n` +
-    `<b>How does the free trial work?</b>\n` +
-    `You get 24 hours of full access to the signals group starting from the moment you join.\n\n` +
-    `<b>How much does the subscription cost?</b>\n` +
-    `We offer two flexible weekly tiers:\n` +
+    `<b>Can I test signals for free before paying?</b>\n` +
+    `Yes! Join our open community channel <a href="https://t.me/fomoradar_free">@fomoradar_free</a> to receive real-time ⚡ FOMO and 👥 CONVERGENCE signals with zero commitment.\n\n` +
+    `<b>How much does VIP access cost?</b>\n` +
+    `We offer two flexible weekly passes:\n` +
     `• 🚀 <b>PRO Trader:</b> $${proPrice} USD / week (${config.subscriptionDurationDays} days) — Full real-time VIP signals, D1-D3, Super Moons.\n` +
     `• 👑 <b>ELITE Syndicate:</b> $${elitePrice} USD / week (${config.subscriptionDurationDays} days) — Priority ingestion, syndicated multi-wallet desk & dedicated channel.\n\n` +
     `<b>Do you offer a referral program?</b>\n` +
     `Yes! You earn 20% recurring commission ($20/wk per PRO referral, $100/wk per ELITE referral) for each active trader who subscribes with your referral link, or invite 5 traders to get your own VIP access 100% FREE.\n\n` +
-    `<b>Is there a free channel?</b>\n` +
-    `Yes! Join <a href="https://t.me/fomoradar_free">@fomoradar_free</a> to receive real-time ⚡ FOMO and 👥 CONVERGENCE signals so you can test our execution speed without risk. Super Moons & Smart Money Alphas remain strictly VIP.\n\n` +
     `<b>Which tokens are accepted?</b>\n` +
     `We accept USDC (SPL Token on Solana) and native SOL.\n\n` +
     `<b>How do I pay using my mobile phone?</b>\n` +
@@ -536,9 +501,7 @@ export async function handlePublicHelp(ctx: Context) {
     `<b>How long does activation take?</b>\n` +
     `Activation is instant (typically 3 to 10 seconds) once your transaction signature is verified on Solana.\n\n` +
     `<b>Do I lose days if I renew early?</b>\n` +
-    `No, ${config.subscriptionDurationDays} days are appended to your current expiration date.\n\n` +
-    `<b>What happens when the 24 hours end?</b>\n` +
-    `You get a 2-hour grace period to renew before being automatically removed.`;
+    `No, ${config.subscriptionDurationDays} days are appended to your current expiration date.`;
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('📊 My Account', 'sub:my_status')],
@@ -615,14 +578,8 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
 
   bot.action('sub:check_joined', async (ctx) => {
     if (!ctx.from) return;
-    const isMember = await InviteService.isGroupMember(bot, ctx.from.id);
-    if (isMember) {
-      await ctx.answerCbQuery('✅ Membership confirmed! Starting your trial...', { show_alert: true }).catch(() => {});
-      await SubscriptionService.activateTrial(ctx.from.id, bot);
-      await handlePublicStatus(ctx);
-    } else {
-      await ctx.answerCbQuery('⏳ Membership not detected yet. Please join using the link.', { show_alert: true }).catch(() => {});
-    }
+    await ctx.answerCbQuery('📢 Enjoy free signals on @fomoradar_free! To unlock VIP, choose a plan.', { show_alert: true }).catch(() => {});
+    await handlePublicStart(ctx);
   });
 
   bot.action('sub:reenter_group', async (ctx) => {
@@ -657,7 +614,7 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
     }
   });
 
-  // chat_member event: automatic trial activation upon entering signals group & anti-abuse guard
+  // chat_member event: VIP access guard (strictly active subscribers only)
   bot.on('chat_member', async (ctx) => {
     try {
       const update = ctx.chatMember;
@@ -675,39 +632,28 @@ export function registerSubscriptionHandlers(bot: Telegraf) {
         const userId = update.new_chat_member.user.id;
         const subscriber = await Subscriber.findOne({ telegramId: userId });
 
-        if (!subscriber) {
-          // Usuario desconocido que entró por enlace externo: crear registro pending
-          const newSub = await SubscriptionService.getOrCreateSubscriber(
-            userId,
-            update.new_chat_member.user.username,
-            update.new_chat_member.user.first_name
-          );
-          await SubscriptionService.activateTrial(userId, bot);
-          return;
-        }
-
-        if (subscriber.status === 'pending' && !subscriber.trialStartedAt) {
-          logger.info(`[SUBSCRIPTION] User ${userId} joined group via chat_member event. Activating trial.`);
-          await SubscriptionService.activateTrial(userId, bot);
-        } else if (subscriber.status === 'active') {
-          logger.info(`[SUBSCRIPTION] Active subscriber ${userId} rejoined the signals group.`);
-        } else {
-          logger.warn(`[SUBSCRIPTION] Unauthorized re-entry detected for ${userId} (status=${subscriber.status}). Soft-kicking immediately.`);
+        if (!subscriber || subscriber.status !== 'active') {
+          logger.warn(`[SUBSCRIPTION] Non-active user ${userId} entered VIP signals group. Soft-kicking immediately.`);
           await InviteService.softKickMember(bot, userId);
           await bot.telegram.sendMessage(
             userId,
-            `🔴 <b>Unauthorized Access Detected</b>\n\n` +
-              `You have already completed your 24-hour free trial.\n\n` +
-              `To regain access to the signals group, please activate your membership:`,
+            `🔴 <b>VIP Access Restricted</b>\n\n` +
+              `The VIP signals group is reserved exclusively for active <b>PRO</b> and <b>ELITE</b> subscribers.\n\n` +
+              `📢 <b>Free Signals:</b> You can follow real-time FOMO & Convergence signals 100% free on our open channel: <a href="https://t.me/fomoradar_free">@fomoradar_free</a>\n\n` +
+              `💎 <b>VIP Membership:</b> Unlock Super Moons, Smart Money multi-wallet convergence & D1-D3 filters by activating a weekly pass:`,
             {
               parse_mode: 'HTML',
               reply_markup: Markup.inlineKeyboard([
-                [Markup.button.callback(`💳 View Plans & Pricing`, 'sub:pay_options')],
+                [Markup.button.url('📢 Join Free Channel', 'https://t.me/fomoradar_free')],
+                [Markup.button.callback('💎 View VIP Plans & Pricing', 'sub:pay_options')],
                 [Markup.button.callback('❓ Support', 'sub:help')],
               ]).reply_markup,
             }
           ).catch(() => {});
+          return;
         }
+
+        logger.info(`[SUBSCRIPTION] Active subscriber ${userId} joined the VIP signals group.`);
       }
     } catch (err: any) {
       logger.warn(`[SUBSCRIPTION] Error handling chat_member update: ${err?.message}`);

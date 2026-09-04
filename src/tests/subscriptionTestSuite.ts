@@ -46,77 +46,35 @@ async function runTestSuite() {
     assert(MASTER_ADMIN_ID === 1100961095, 'MASTER_ADMIN_ID es exactamente 1100961095');
 
     // =========================================================================
-    // 2. TESTS DEL CICLO DE VIDA: TRIAL
+    // 2. TESTS DEL CICLO DE VIDA: FREEMIUM ONBOARDING
     // =========================================================================
-    console.log('\n🎁 2. Tests de Onboarding y Trial de 24 Horas:');
+    console.log('\n🎁 2. Tests de Onboarding Freemium y Canal Gratuito:');
     const newSub = await SubscriptionService.getOrCreateSubscriber(testTelegramId, 'testuser', 'Test');
     assert(newSub.status === 'pending', 'Nuevo usuario se crea en estado pending');
     assert(newSub.telegramId === testTelegramId, 'El telegramId se guarda correctamente');
 
-    // Iniciar trial
-    const trialSub = await SubscriptionService.activateTrial(testTelegramId);
-    assert(trialSub.status === 'trial', 'activateTrial cambia estado a trial');
-    assert(trialSub.trialStartedAt !== undefined, 'trialStartedAt queda registrado');
-    assert(trialSub.trialEndsAt !== undefined, 'trialEndsAt queda registrado');
-
-    const expectedHours = Math.round((trialSub.trialEndsAt!.getTime() - trialSub.trialStartedAt!.getTime()) / 3600000);
-    assert(expectedHours === config.trialDurationHours, `trialEndsAt dura exactamente ${config.trialDurationHours} horas`);
-
-    // Anti-Abuso: Intentar conceder un segundo trial
-    const duplicateTrial = await SubscriptionService.activateTrial(testTelegramId);
-    assert(
-      duplicateTrial.trialStartedAt?.getTime() === trialSub.trialStartedAt?.getTime(),
-      'Trial no duplicable: rechaza otorgar otro trial a quien ya lo inició'
-    );
+    // Estado Community Free Tier
+    const freeStatusData = SubscriptionService.formatAccountStatus(newSub);
+    assert(freeStatusData.title === '📊 FREE TIER', 'Título correcto para estado Free Tier');
+    assert(freeStatusData.hasAccess === false, 'hasAccess es false para Free Tier (el acceso es vía @fomoradar_free)');
+    assert(freeStatusData.body.includes('COMMUNITY FREE TIER'), 'El cuerpo incluye indicador de COMMUNITY FREE TIER');
+    assert(freeStatusData.body.includes('@fomoradar_free'), 'El cuerpo dirige al canal público @fomoradar_free');
 
     // =========================================================================
-    // 3. TESTS DE ESTADO Y FORMATEO DINÁMICO
+    // 3. TESTS DE EXPIRACIÓN Y CONTROL DE ACCESO VIP
     // =========================================================================
-    console.log('\n📊 3. Tests de Estado de Cuenta (/status, /mi_cuenta):');
-    const statusData = SubscriptionService.formatAccountStatus(trialSub);
-    assert(statusData.title === '🟢 YOUR ACCESS', 'Título correcto para estado trial');
-    assert(statusData.hasAccess === true, 'hasAccess es true durante el trial');
-    assert(statusData.body.includes('FREE TRIAL'), 'El cuerpo incluye indicador de FREE TRIAL');
+    console.log('\n🚪 3. Tests de Estado Expirado:');
+    newSub.status = 'expired';
+    newSub.expirationNotified = true;
+    await newSub.save();
 
-    // =========================================================================
-    // 4. TESTS DE TRANSICIÓN A PERÍODO DE GRACIA (2 HORAS)
-    // =========================================================================
-    console.log('\n⏳ 4. Tests de Período de Gracia (2 Horas):');
-    // Simular que el trial expiró hace 1 minuto
-    trialSub.trialEndsAt = new Date(Date.now() - 60000);
-    await trialSub.save();
+    const expiredSub = await Subscriber.findOne({ telegramId: testTelegramId });
+    assert(expiredSub?.status === 'expired', 'Estado cambia correctamente a expired');
 
-    // Transición a grace_period
-    const now = new Date();
-    trialSub.status = 'grace_period';
-    trialSub.gracePeriodStartedAt = now;
-    trialSub.gracePeriodEndsAt = new Date(now.getTime() + config.gracePeriodHours * 3600000);
-    await trialSub.save();
-
-    const graceSub = await Subscriber.findOne({ telegramId: testTelegramId });
-    assert(graceSub?.status === 'grace_period', 'Estado cambia correctamente a grace_period');
-
-    const graceDuration = Math.round((graceSub!.gracePeriodEndsAt!.getTime() - graceSub!.gracePeriodStartedAt!.getTime()) / 3600000);
-    assert(graceDuration === config.gracePeriodHours, `Período de gracia dura exactamente ${config.gracePeriodHours} horas`);
-
-    const graceStatusData = SubscriptionService.formatAccountStatus(graceSub!);
-    assert(graceStatusData.title === '🔴 GRACE PERIOD', 'Título correcto para período de gracia');
-    assert(graceStatusData.body.includes(`${config.subscriptionPriceProUsd}`), `Informa del precio de PRO (${config.subscriptionPriceProUsd}) para continuar`);
-
-    // =========================================================================
-    // 5. TESTS DE EXPULSIÓN (SOFT KICK)
-    // =========================================================================
-    console.log('\n🚪 5. Tests de Expulsión (Soft-Kick):');
-    graceSub!.status = 'kicked';
-    graceSub!.kickedNotified = true;
-    await graceSub!.save();
-
-    const kickedSub = await Subscriber.findOne({ telegramId: testTelegramId });
-    assert(kickedSub?.status === 'kicked', 'Estado cambia a kicked tras vencer la gracia');
-
-    const kickedStatusData = SubscriptionService.formatAccountStatus(kickedSub!);
-    assert(kickedStatusData.hasAccess === false, 'hasAccess es false tras ser expulsado');
-    assert(kickedStatusData.body.includes('expired'), 'Mensaje comercial sin lenguaje punitivo');
+    const expiredStatusData = SubscriptionService.formatAccountStatus(expiredSub!);
+    assert(expiredStatusData.hasAccess === false, 'hasAccess es false tras expirar');
+    assert(expiredStatusData.body.includes('expired'), 'Mensaje comercial sin lenguaje punitivo');
+    assert(expiredStatusData.body.includes('@fomoradar_free'), 'Invita a seguir señales en @fomoradar_free mientras renueva');
 
     // =========================================================================
     // 6. TESTS DE COTIZACIÓN Y PAGOS (USDC + SOL)
@@ -225,7 +183,7 @@ async function runTestSuite() {
     // Intento 1 (gana)
     const casSuccess = await Subscriber.findOneAndUpdate(
       { _id: casCandidate!._id, status: 'active' },
-      { $set: { status: 'grace_period' } },
+      { $set: { status: 'expired' } },
       { new: true }
     );
     assert(casSuccess !== null, 'CAS Intento 1: Transición atómica exitosa');
@@ -233,7 +191,7 @@ async function runTestSuite() {
     // Intento 2 (pierde porque el estado ya cambió)
     const casDuplicate = await Subscriber.findOneAndUpdate(
       { _id: casCandidate!._id, status: 'active' },
-      { $set: { status: 'grace_period' } },
+      { $set: { status: 'expired' } },
       { new: true }
     );
     assert(casDuplicate === null, 'CAS Intento 2: Concurrencia neutralizada (retorna null evitando carreras)');

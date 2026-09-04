@@ -48,54 +48,13 @@ export class SubscriptionService {
   }
 
   /**
-   * Activa el período de prueba de 24 horas para un usuario.
-   * Regla anti-abuso: Si el usuario ya inició o completó un trial antes, no se le concede uno nuevo.
+   * @deprecated Trial has been superseded by the permanent Free Community Channel (@fomoradar_free).
    */
   public static async activateTrial(telegramId: number, bot?: Telegraf): Promise<ISubscriber> {
     const subscriber = await Subscriber.findOne({ telegramId });
     if (!subscriber) {
       throw new Error(`Suscriptor no encontrado para telegramId=${telegramId}`);
     }
-
-    // Si ya tuvo un trial anteriormente, no se duplica
-    if (subscriber.trialStartedAt) {
-      logger.warn(`[SUBSCRIPTION] User ${telegramId} attempted duplicate trial. Current status=${subscriber.status}`);
-      return subscriber;
-    }
-
-    const now = new Date();
-    const trialEnds = new Date(now.getTime() + config.trialDurationHours * 3600 * 1000);
-
-    subscriber.status = 'trial';
-    subscriber.trialStartedAt = now;
-    subscriber.trialEndsAt = trialEnds;
-    subscriber.joinedGroupAt = now;
-    await subscriber.save();
-
-    logger.info(`[SUBSCRIPTION] Trial started telegramId=${telegramId} endsAt=${trialEnds.toISOString()}`);
-
-    if (bot) {
-      try {
-        await bot.telegram.sendMessage(
-          telegramId,
-          `🎉 <b>WELCOME TO THE SIGNALS GROUP!</b>\n\n` +
-            `Your <b>${config.trialDurationHours}-hour free trial</b> has officially started.\n\n` +
-            `⏱ <b>Ends at:</b> ${trialEnds.toLocaleString('en-US', { timeZone: 'UTC' })} UTC\n\n` +
-            `Enjoy real-time Smart Money signals.\n` +
-            `You can check your remaining time anytime with /status or /my_account`,
-          {
-            parse_mode: 'HTML',
-            reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('📊 My Account', 'sub:my_status')],
-              [Markup.button.callback('💳 Payment Options', 'sub:pay_options')],
-            ]).reply_markup,
-          }
-        );
-      } catch (err) {
-        // User may have blocked the bot
-      }
-    }
-
     return subscriber;
   }
 
@@ -142,92 +101,46 @@ export class SubscriptionService {
       return { title: '🟢 YOUR ACCESS', body, hasAccess: true, keyboard };
     }
 
-    if (subscriber.status === 'trial') {
-      const endsAt = subscriber.trialEndsAt ? subscriber.trialEndsAt.getTime() : now;
-      const diffMs = Math.max(0, endsAt - now);
-      const hours = Math.floor(diffMs / (3600 * 1000));
-      const mins = Math.floor((diffMs % (3600 * 1000)) / (60 * 1000));
-
-      const timeStr = `${hours}h ${mins}m`;
-
-      const body =
-        `🟢 <b>YOUR ACCESS</b>\n\n` +
-        `Status: 🎁 <b>FREE TRIAL</b>\n\n` +
-        `⏱ <b>Time remaining:</b>\n` +
-        `<b>${timeStr}</b>\n\n` +
-        `Group access: ✅ <b>ACTIVE</b>\n\n` +
-        `Available Plans:\n` +
-        `🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} USDC / ${config.subscriptionDurationDays}d\n` +
-        `👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} USDC / ${config.subscriptionDurationDays}d`;
-
-      const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
-        [Markup.button.callback('💳 Choose Plan & Pay', 'sub:pay_options')],
-        [Markup.button.callback('❓ Help & Support', 'sub:help')],
-      ]);
-
-      return { title: '🟢 YOUR ACCESS', body, hasAccess: true, keyboard };
-    }
-
-    if (subscriber.status === 'grace_period') {
-      const endsAt = subscriber.gracePeriodEndsAt ? subscriber.gracePeriodEndsAt.getTime() : now;
-      const diffMs = Math.max(0, endsAt - now);
-      const hours = Math.floor(diffMs / (3600 * 1000));
-      const mins = Math.floor((diffMs % (3600 * 1000)) / (60 * 1000));
-
-      const timeStr = `${hours}h ${mins}m`;
-
-      const body =
-        `🔴 <b>GRACE PERIOD</b>\n\n` +
-        `Status: ⚠️ <b>TRIAL ENDED</b>\n\n` +
-        `⏱ <b>Grace time remaining:</b>\n` +
-        `<b>${timeStr}</b>\n\n` +
-        `⚠️ <i>If payment is not confirmed before the timer ends, you will be automatically removed from the signals group.</i>\n\n` +
-        `Available Plans:\n` +
-        `🚀 <b>PRO:</b> $${config.subscriptionPriceProUsd} / ${config.subscriptionDurationDays}d\n` +
-        `👑 <b>ELITE:</b> $${config.subscriptionPriceEliteUsd} / ${config.subscriptionDurationDays}d`;
-
-      const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback(`💳 Choose Plan & Pay`, 'sub:pay_options')],
-        [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('🔄 Refresh', 'sub:my_status')],
-        [Markup.button.callback('❓ Help & Support', 'sub:help')],
-      ]);
-
-      return { title: '🔴 GRACE PERIOD', body, hasAccess: true, keyboard };
-    }
-
     if (subscriber.status === 'kicked' || subscriber.status === 'expired') {
       const body =
-        `🔴 <b>ACCESS EXPIRED</b>\n\n` +
-        `Your access to FOMO Radar has expired.\n\n` +
-        `You can reactivate your membership at any time. Once your payment is verified, you will immediately receive a new access link.\n\n` +
+        `🔴 <b>VIP ACCESS EXPIRED</b>\n\n` +
+        `Your access to the FOMO Radar VIP signals group has expired.\n\n` +
+        `You can reactivate your membership at any time. Once payment is confirmed on Solana, your access link will be regenerated immediately.\n\n` +
+        `📢 <b>Free Signals:</b> In the meantime, you can follow real-time FOMO & Convergence signals 100% free on our open channel:\n` +
+        `👉 <a href="https://t.me/fomoradar_free">@fomoradar_free</a>\n\n` +
         `Available Plans:\n` +
-        `🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} / ${config.subscriptionDurationDays}d\n` +
-        `👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} / ${config.subscriptionDurationDays}d`;
+        `• 🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} USD / ${config.subscriptionDurationDays}d\n` +
+        `• 👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} USD / ${config.subscriptionDurationDays}d`;
 
       const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('💳 Reactivate Access', 'sub:pay_options')],
+        [Markup.button.callback('💳 Reactivate VIP Pass', 'sub:pay_options')],
+        [Markup.button.url('📢 Open Free Channel', 'https://t.me/fomoradar_free')],
         [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('❓ Help & Support', 'sub:help')],
       ]);
 
       return { title: '🔴 ACCESS EXPIRED', body, hasAccess: false, keyboard };
     }
 
-    // Status 'pending'
+    // Default: Community Free Tier / Pending
     const body =
-      `⏳ <b>REGISTRATION PENDING</b>\n\n` +
-      `You have not entered the signals group yet.\n\n` +
-      `🎁 You have a <b>24-hour free trial</b> ready to activate as soon as you join the group.`;
+      `📊 <b>YOUR ACCOUNT</b>\n\n` +
+      `Tier: ⚪ <b>COMMUNITY FREE TIER</b>\n` +
+      `VIP Group Access: ❌ <b>INACTIVE</b>\n\n` +
+      `📢 <b>FREE SIGNALS FOREVER:</b>\n` +
+      `Follow real-time ⚡ FOMO and 👥 CONVERGENCE alerts 100% free with zero commitment on our community channel:\n` +
+      `👉 <a href="https://t.me/fomoradar_free">@fomoradar_free</a>\n\n` +
+      `💎 <b>UPGRADE TO VIP:</b>\n` +
+      `Unlock Super Moons, Smart Money multi-wallet convergence, D1-D3 filters, and dedicated desk channels:\n` +
+      `• 🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} USD / ${config.subscriptionDurationDays}d\n` +
+      `• 👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} USD / ${config.subscriptionDurationDays}d`;
 
     const keyboard = Markup.inlineKeyboard([
-      subscriber.lastInviteLink
-        ? [Markup.button.url('🚀 Enter Group', subscriber.lastInviteLink)]
-        : [Markup.button.callback('🚀 Get Link', 'sub:get_invite')],
-      [Markup.button.callback('🔄 Already joined, verify', 'sub:check_joined')],
+      [Markup.button.url('📢 Open Free Channel (@fomoradar_free)', 'https://t.me/fomoradar_free')],
+      [Markup.button.callback('💎 View VIP Plans & Pricing', 'sub:pay_options')],
       [Markup.button.callback('🏠 Home', 'sub:home'), Markup.button.callback('❓ Help & Support', 'sub:help')],
     ]);
 
-    return { title: '⏳ PENDING', body, hasAccess: false, keyboard };
+    return { title: '📊 FREE TIER', body, hasAccess: false, keyboard };
   }
 
   /**
