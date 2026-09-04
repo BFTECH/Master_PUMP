@@ -179,11 +179,13 @@ export async function handlePublicStatus(ctx: Context) {
 
 export async function handlePayOptions(ctx: Context) {
   const text =
-    `💎 <b>FOMO RADAR PRO</b>\n\n` +
-    `${config.subscriptionDurationDays} days of full access to the VIP signals channel.\n\n` +
-    `<b>Price:</b>\n` +
-    `$${config.subscriptionPriceUsd} USD / ${config.subscriptionDurationDays} days\n\n` +
-    `Select how you want to pay:`;
+    `💎 <b>FOMO RADAR PRO VIP</b>\n\n` +
+    `<b>Weekly Price:</b> $${config.subscriptionPriceUsd} USD / ${config.subscriptionDurationDays} days\n` +
+    `Full real-time access to Super Moons, Smart Money, Alphas & VIP Signals.\n\n` +
+    `🎁 <b>Referral Program:</b>\n` +
+    `• Earn <b>20% recurring commission</b> ($100 USD/week) for every active VIP trader you invite.\n` +
+    `• Bring <b>5 active referrals</b> and get your own VIP Pass <b>100% FREE</b>!\n\n` +
+    `Select your payment method:`;
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('💵 USDC (Solana)', 'sub:pay_usdc'), Markup.button.callback('◎ SOL (Solana)', 'sub:pay_sol')],
@@ -452,7 +454,11 @@ export async function handlePublicHelp(ctx: Context) {
     `<b>How does the free trial work?</b>\n` +
     `You get 24 hours of full access to the signals group starting from the moment you join.\n\n` +
     `<b>How much does the subscription cost?</b>\n` +
-    `$${config.subscriptionPriceUsd} USD for ${config.subscriptionDurationDays} days of continuous access to all FOMO Radar signals.\n\n` +
+    `$${config.subscriptionPriceUsd} USD per week (${config.subscriptionDurationDays} days) of continuous VIP access to all FOMO Radar signals.\n\n` +
+    `<b>Do you offer a referral program?</b>\n` +
+    `Yes! You earn 20% recurring commission ($100 USD/week) for each active trader who subscribes with your referral link, or invite 5 traders to get your own VIP access 100% FREE.\n\n` +
+    `<b>Is there a free channel?</b>\n` +
+    `Yes! The <b>Fomo radar free</b> group receives real-time ⚡ FOMO and 👥 CONVERGENCE signals so you can test our execution speed without risk. Super Moons & Smart Money Alphas remain strictly VIP.\n\n` +
     `<b>Which tokens are accepted?</b>\n` +
     `We accept USDC (SPL Token on Solana) and native SOL.\n\n` +
     `<b>How do I pay using my mobile phone?</b>\n` +

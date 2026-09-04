@@ -49,6 +49,7 @@ export const config = {
     .filter(Boolean)
     .map(id => parseInt(id, 10)),
   pulseAlertChatId: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID || '',
+  fomoFreeChatId: process.env.FOMO_FREE_CHAT_ID || '-5432865715',
 
   // Subscription / Monetization System
   masterAdminId: 1100961095,

@@ -12,6 +12,7 @@ class FomoAlertService {
   // messageId → whether it was sent as a chart photo or plain text (so updates
   // use the matching edit method). Rebuilt lazily after a restart.
   private mediaTypeByMessageId = new Map<number, 'photo' | 'text'>();
+  private freeMessageIdByMint = new Map<string, number>();
 
   public init(): void {
     if (!config.telegramToken) {
@@ -113,6 +114,15 @@ class FomoAlertService {
           }
         }
 
+        // Dual Channel Routing: Send FOMO & CONVERGENCE to Free Channel with VIP conversion banner
+        const isFreeEligible = intelligence.signalClass === 'FOMO' || intelligence.signalClass === 'CONVERGENCE';
+        const freeChatId = config.fomoFreeChatId;
+        if (this.bot && freeChatId && isFreeEligible) {
+          this.sendOrUpdateFreeAlert(item, signalType, intelligence, freeChatId, keyboard).catch(err => {
+            logger.warn(`[FOMO_ALERT] Error sending to free channel: ${err.message}`);
+          });
+        }
+
         // --- Cache for UI Dashboard (Bounded: max 5) ---
         const existingIdx = this.recentSignals.findIndex(s => s.title === item.tokenSymbol);
         const newSig = {
@@ -138,6 +148,58 @@ class FomoAlertService {
       logger.error(`[FOMO_ALERT] Failed to send/update canonical alert: ${err.message}`);
     }
     return undefined;
+  }
+
+  /**
+   * Sends or edits a canonical alert for the public Free Channel (Fomo Radar Free).
+   * Appends a high-conversion call-to-action to upgrade to VIP ($500/week).
+   */
+  private async sendOrUpdateFreeAlert(
+    item: ConvergenceBufferItem,
+    signalType: 'FOMO_TOP_TRADER' | 'FOMO_TOKEN',
+    intelligence: any,
+    freeChatId: string,
+    keyboard: any
+  ): Promise<void> {
+    if (!this.bot) return;
+    const baseMessage = this.formatCanonicalAlert(item, signalType, intelligence);
+    const freeMessage =
+      baseMessage +
+      `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
+      `🔒 <b>WANT 10x ALPHAS &amp; SUPER MOONS?</b>\n` +
+      `VIP members get all Super Moon &amp; Smart Money co-investments ($500/week).\n` +
+      `👉 <b>Upgrade to VIP:</b> @Pump22_bot`;
+
+    const freeKeyboard = Markup.inlineKeyboard([
+      ...keyboard.reply_markup.inline_keyboard,
+      [Markup.button.url('⭐ Join VIP ($500/week)', 'https://t.me/Pump22_bot')]
+    ]);
+
+    const existingMsgId = this.freeMessageIdByMint.get(item.mint);
+    if (existingMsgId) {
+      try {
+        await this.bot.telegram.editMessageText(freeChatId, existingMsgId, undefined, freeMessage, {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: false },
+          reply_markup: freeKeyboard.reply_markup,
+        });
+        return;
+      } catch (e: any) {
+        // Edit might fail if message is too old or unmodified; continue to fallback
+      }
+    }
+
+    try {
+      const sent = await this.bot.telegram.sendMessage(freeChatId, freeMessage, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: false },
+        reply_markup: freeKeyboard.reply_markup,
+      });
+      this.freeMessageIdByMint.set(item.mint, sent.message_id);
+      logger.info(`[FOMO_ALERT] Sent alert to FREE channel ${freeChatId} for ${item.mint} [${intelligence.signalClass}] (msgId: ${sent.message_id})`);
+    } catch (err: any) {
+      logger.warn(`[FOMO_ALERT] Failed to send to free channel: ${err.message}`);
+    }
   }
 
   /**
