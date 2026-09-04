@@ -89,14 +89,14 @@ export class SubscriptionLifecycleCron {
           `🔴 <b>YOUR FREE TRIAL HAS ENDED</b>\n\n` +
             `Your access to the signals group is still protected for <b>${config.gracePeriodHours} hours</b>.\n\n` +
             `To continue receiving signals without interruption:\n` +
-            `💎 <b>FOMO Radar PRO</b>\n` +
-            `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days\n\n` +
+            `🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} USDC / ${config.subscriptionDurationDays}d\n` +
+            `👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} USDC / ${config.subscriptionDurationDays}d\n\n` +
             `⏱ <b>Grace time remaining:</b> 1h 59m\n\n` +
             `<i>If payment is not confirmed within the next 2 hours, you will be automatically removed from the group.</i>`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('💳 Pay Now', 'sub:pay_options')],
+              [Markup.button.callback('💳 Choose Plan & Pay', 'sub:pay_options')],
               [Markup.button.callback('📊 My Account', 'sub:my_status')],
             ]).reply_markup,
           }
@@ -138,11 +138,12 @@ export class SubscriptionLifecycleCron {
           sub.telegramId,
           `⏳ <b>Your trial ends in approximately 6 hours.</b>\n\n` +
             `To continue enjoying exclusive access to FOMO Radar:\n\n` +
-            `💎 <b>${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days</b>`,
+            `🚀 <b>PRO Trader:</b> $${config.subscriptionPriceProUsd} USDC / ${config.subscriptionDurationDays}d\n` +
+            `👑 <b>ELITE Syndicate:</b> $${config.subscriptionPriceEliteUsd} USDC / ${config.subscriptionDurationDays}d`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('💳 Continue / Renew', 'sub:pay_options')],
+              [Markup.button.callback('💳 View Plans & Pricing', 'sub:pay_options')],
             ]).reply_markup,
           }
         );
@@ -211,7 +212,7 @@ export class SubscriptionLifecycleCron {
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback(`💳 Pay ${config.subscriptionPriceUsd} USDC`, 'sub:pay_options')],
+              [Markup.button.callback('💳 View Plans & Pricing', 'sub:pay_options')],
             ]).reply_markup,
           }
         );
@@ -261,8 +262,9 @@ export class SubscriptionLifecycleCron {
           `🔴 <b>Your access to FOMO Radar has expired.</b>\n\n` +
             `The 2-hour grace period has concluded without a confirmed payment.\n\n` +
             `You can reactivate your membership at any time. Upon payment, you will automatically receive a new link to re-enter the signals group.\n\n` +
-            `💎 <b>FOMO Radar PRO</b>\n` +
-            `${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`,
+            `Available Plans:\n` +
+            `🚀 <b>PRO:</b> $${config.subscriptionPriceProUsd} USDC / ${config.subscriptionDurationDays}d\n` +
+            `👑 <b>ELITE:</b> $${config.subscriptionPriceEliteUsd} USDC / ${config.subscriptionDurationDays}d`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
@@ -310,13 +312,13 @@ export class SubscriptionLifecycleCron {
         await this.bot.telegram.sendMessage(
           sub.telegramId,
           `💎 <b>RENEWAL NOTICE</b>\n\n` +
-            `Your FOMO Radar PRO membership expires on <b>${expiresDateStr} UTC</b>.\n\n` +
-            `You can renew today; any remaining days will be preserved and added to your next ${config.subscriptionDurationDays}-day period.\n\n` +
-            `💵 ${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days`,
+            `Your FOMO Radar membership expires on <b>${expiresDateStr} UTC</b>.\n\n` +
+            `You can renew or upgrade today; any remaining days will be preserved and added to your next ${config.subscriptionDurationDays}-day period.\n\n` +
+            `🚀 PRO: $${config.subscriptionPriceProUsd} USDC · 👑 ELITE: $${config.subscriptionPriceEliteUsd} USDC`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('🔄 Renew Membership', 'sub:pay_options')],
+              [Markup.button.callback('🔄 Renew / Upgrade Plan', 'sub:pay_options')],
               [Markup.button.callback('📊 My Account', 'sub:my_status')],
             ]).reply_markup,
           }
@@ -354,12 +356,13 @@ export class SubscriptionLifecycleCron {
           sub.telegramId,
           `⚠️ <b>YOUR MEMBERSHIP HAS EXPIRED</b>\n\n` +
             `Your access is still active during a <b>${config.gracePeriodHours}-hour</b> grace period.\n\n` +
-            `Renew your membership to maintain uninterrupted access to signals:\n` +
-            `💎 <b>${config.subscriptionPriceUsd} USDC / ${config.subscriptionDurationDays} days</b>`,
+            `Renew or upgrade your membership to maintain uninterrupted access to signals:\n` +
+            `🚀 <b>PRO:</b> $${config.subscriptionPriceProUsd} USDC / ${config.subscriptionDurationDays}d\n` +
+            `👑 <b>ELITE:</b> $${config.subscriptionPriceEliteUsd} USDC / ${config.subscriptionDurationDays}d`,
           {
             parse_mode: 'HTML',
             reply_markup: Markup.inlineKeyboard([
-              [Markup.button.callback('🔄 Renew Membership', 'sub:pay_options')],
+              [Markup.button.callback('🔄 Renew / Upgrade Plan', 'sub:pay_options')],
               [Markup.button.callback('📊 My Account', 'sub:my_status')],
             ]).reply_markup,
           }

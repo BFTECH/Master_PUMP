@@ -101,7 +101,7 @@ async function runTestSuite() {
 
     const graceStatusData = SubscriptionService.formatAccountStatus(graceSub!);
     assert(graceStatusData.title === '🔴 GRACE PERIOD', 'Título correcto para período de gracia');
-    assert(graceStatusData.body.includes(`${config.subscriptionPriceUsd} USDC`), `Informa del precio de ${config.subscriptionPriceUsd} USDC para continuar`);
+    assert(graceStatusData.body.includes(`${config.subscriptionPriceProUsd}`), `Informa del precio de PRO (${config.subscriptionPriceProUsd}) para continuar`);
 
     // =========================================================================
     // 5. TESTS DE EXPULSIÓN (SOFT KICK)
@@ -122,11 +122,14 @@ async function runTestSuite() {
     // 6. TESTS DE COTIZACIÓN Y PAGOS (USDC + SOL)
     // =========================================================================
     console.log('\n💳 6. Tests de Cotización y Pagos Multimoneda:');
-    const usdcQuote = PaymentQuoteService.getQuote('USDC', testTelegramId);
-    assert(usdcQuote.requiredAmount === config.subscriptionPriceUsd, `Cotización USDC es fija en ${config.subscriptionPriceUsd} USDC`);
+    const usdcQuote = PaymentQuoteService.getQuote('USDC', testTelegramId, 'PRO');
+    assert(usdcQuote.requiredAmount === config.subscriptionPriceProUsd, `Cotización PRO USDC es fija en ${config.subscriptionPriceProUsd} USDC`);
     assert(usdcQuote.tokenMint === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Token Mint de USDC es el oficial de Solana');
 
-    const solQuote = PaymentQuoteService.getQuote('SOL', testTelegramId);
+    const usdcEliteQuote = PaymentQuoteService.getQuote('USDC', testTelegramId, 'ELITE');
+    assert(usdcEliteQuote.requiredAmount === config.subscriptionPriceEliteUsd, `Cotización ELITE USDC es fija en ${config.subscriptionPriceEliteUsd} USDC`);
+
+    const solQuote = PaymentQuoteService.getQuote('SOL', testTelegramId, 'PRO');
     assert(solQuote.requiredAmount > 0, 'Cotización SOL es mayor a 0');
     assert(solQuote.priceUsd > 0, 'Precio de referencia SOL/USD es dinámico y mayor a 0');
     assert(solQuote.minAcceptedAmount < solQuote.requiredAmount, 'Aplica tolerancia del 2% a la cotización de SOL');
