@@ -15,6 +15,11 @@
  *   fomo_scraper_cookies.json        — cookies (privy-token, privy-session, …)
  *   fomo_scraper_localstorage.json   — Privy localStorage (privy:refresh_token, …)
  *
+ * The scraper WRITES BACK the live privy state (rotated refresh_token, access
+ * token and cookies) to both files after every successful token refresh, so
+ * restarts boot with the current session instead of a revoked one — the
+ * session survives for its full 30-day refresh-token lifetime.
+ *
  * Export localStorage with:
  *   copy(JSON.stringify(Object.fromEntries(Object.entries(localStorage)
  *     .filter(([k]) => k.startsWith('privy')))))
@@ -241,6 +246,96 @@ function loadLocalStorage() {
   } catch (e) {
     console.error('[SCRAPER] failed to parse localStorage file:', e.message);
     return {};
+  }
+}
+
+// ─── Session write-back (survive restarts) ───────────────────────────────────
+// Privy rotates the refresh_token (and access token) inside the browser on
+// every renewal, but the on-disk session was only ever loaded — never written
+// back. After the first in-browser refresh the disk refresh_token goes stale,
+// so any restart boots with a revoked token and dies permanently ("token
+// refresh FAILED … re-export cookies + localStorage"). Persist the browser's
+// live privy state back to disk after every successful refresh (and at boot)
+// so the session survives restarts for its full 30-day refresh-token lifetime.
+// Must run while the page is on fomo.family: localStorage is origin-scoped, so
+// reading it from about:blank returns an empty store.
+function readBrowserPrivy(page) {
+  return safeEvaluate(page, () => {
+    const out = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.indexOf('privy') === 0) out[k] = localStorage.getItem(k);
+    }
+    return out;
+  });
+}
+
+function isUsablePrivyValue(v) {
+  // Never clobber a good disk value with a rotated-out placeholder ("deprecated")
+  // or an empty/null entry — those mean the token was invalidated, not renewed.
+  return typeof v === 'string' && v.length > 0 && v !== '"deprecated"' && v !== 'deprecated';
+}
+
+async function persistSession(page, reason) {
+  try {
+    const fresh = await readBrowserPrivy(page);
+    const usableKeys = Object.keys(fresh).filter((k) => isUsablePrivyValue(fresh[k]));
+    if (usableKeys.length === 0) {
+      console.warn(`[SCRAPER] persist(${reason}): browser has no usable privy state — skipping write-back`);
+      return false;
+    }
+
+    const disk = loadLocalStorage();
+    const merged = { ...disk };
+    const changed = [];
+    for (const k of usableKeys) {
+      if (disk[k] !== fresh[k]) {
+        merged[k] = fresh[k];
+        changed.push(k);
+      }
+    }
+    if (changed.length === 0) {
+      console.log(`[SCRAPER] persist(${reason}): privy state unchanged — nothing to write`);
+      return false;
+    }
+
+    const tmp = LOCALSTORAGE_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(merged, null, 2));
+    fs.renameSync(tmp, LOCALSTORAGE_FILE);
+    const rt = changed.indexOf('privy:refresh_token') >= 0;
+    console.log(`[SCRAPER] persist(${reason}): wrote ${changed.length} rotated key(s) back to ${path.basename(LOCALSTORAGE_FILE)}${rt ? ' (refresh_token rotated ✓)' : ''} — ${changed.join(', ')}`);
+
+    // Cookies: refresh the live privy-* cookie values (access token rotates too).
+    try {
+      const live = await page.cookies('https://fomo.family');
+      const privyCookies = live.filter((c) => c.name.indexOf('privy-') === 0);
+      if (privyCookies.length > 0) {
+        const byName = new Map(loadCookies().map((c) => [c.name, c]));
+        for (const c of privyCookies) {
+          byName.set(c.name, {
+            name: c.name,
+            value: String(c.value),
+            domain: c.domain || '.fomo.family',
+            path: c.path || '/',
+            expires: c.expires || -1,
+            httpOnly: !!c.httpOnly,
+            secure: !!c.secure,
+            sameSite: mapSameSite(c.sameSite),
+          });
+        }
+        const tmpC = COOKIES_FILE + '.tmp';
+        fs.writeFileSync(tmpC, JSON.stringify([...byName.values()], null, 2));
+        fs.renameSync(tmpC, COOKIES_FILE);
+        console.log(`[SCRAPER] persist(${reason}): refreshed ${privyCookies.length} privy cookie(s)`);
+      }
+    } catch (e) {
+      console.warn(`[SCRAPER] persist(${reason}): cookie refresh skipped (${e.message})`);
+    }
+    return true;
+  } catch (e) {
+    // A write-back failure must never break the crawl.
+    console.warn(`[SCRAPER] persist(${reason}): FAILED (${e.message}) — continuing without write-back`);
+    return false;
   }
 }
 
@@ -500,6 +595,10 @@ async function crawlMode(browser) {
     console.warn(`[SCRAPER] no fresh token at startup (exp ${exp0 ? new Date(exp0 * 1000).toISOString() : 'unknown'}) — will re-bootstrap on first pass.`);
   }
 
+  // Persist whatever Privy already rotated during bootstrap (safety net — the
+  // real write-backs happen on each reBootstrap below).
+  if (token0) await persistSession(page, 'boot');
+
   // Drop the heavy SPA — it crashes after ~45s in headless. We only need the
   // token + --disable-web-security + the Origin header for the API calls.
   await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
@@ -513,6 +612,12 @@ async function crawlMode(browser) {
       await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
       await sleep(BOOTSTRAP_MS);
       const t = await waitForFreshToken(page);
+      if (t) {
+        // Persist the rotated privy state (refresh_token + access token + cookies)
+        // while the page is still on fomo.family — so the next restart boots
+        // with the CURRENT refresh token instead of the revoked one.
+        await persistSession(page, 'refresh');
+      }
       await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
       return t; // null → no fresh token (session likely expired)
     } catch (e) {
