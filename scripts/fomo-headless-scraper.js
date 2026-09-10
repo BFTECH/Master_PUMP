@@ -669,6 +669,8 @@ async function crawlMode(browser) {
         await sendHeartbeat({
           lastPassAt: Date.now(),
           tokenExp: decodeExp(token) ?? 1,
+          refreshFailing: true,
+          refreshFailedAt: Date.now(),
           handlesCount: handles.length,
           found: 0,
           totalForwarded,
