@@ -49,6 +49,9 @@ fomo_scraper_cookies.json
 fomo_scraper_localstorage.json
 .fomo-scraper-profile/
 fomo_forensic_raw.json
+# Estado del presupuesto de peticiones del scraper (runtime, específico de cada host)
+fomo_scraper_identities.json
+fomo_scraper_tiers.json
 Cookies
 Cookies-journal
 Cookies-wal

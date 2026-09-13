@@ -81,6 +81,29 @@ let workSetLimit = null;   // 50 | 80 | 100 | null (off)
 let workSetHandles = [];   // current working set (ordered: curated overlay first, then leaderboard)
 let workSetFetchedAt = 0;
 
+// ─── Request budget (discretion without losing effectiveness) ───────────────
+// The 2026-09-10 restriction came from polling every work-set handle in lockstep
+// every minute: 2 remote calls per handle (userHandle + swaps) x 80 handles
+// every ~60s => ~160 calls/pass, ~45/min, ~64k/day. That is 5-10x the whole
+// footprint of the real app (whose panels refetch every 10-30s) and, worse, it
+// is a fixed, perfectly periodic, 24/7 pattern in a fixed order. Two layers fix
+// it without touching signal latency:
+//   1) handle->userId cache  : userId/wallet are stable, so 2 calls become 1.
+//   2) hot/warm/cold tiers   : poll by observed activity instead of hitting
+//                              the full set every pass.
+// See scripts/fomo-headless-scraper.js notes; knobs are env-overridable so the
+// cadence can be retuned without a deploy.
+const IDENTITY_CACHE_FILE = process.env.FOMO_SCRAPER_IDENTITY_CACHE || path.join(__dirname, '..', 'fomo_scraper_identities.json');
+const HANDLE_ID_TTL_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_ID_TTL_MS || String(24 * 3600 * 1000), 10); // 24h
+const TIER_STATE_FILE = process.env.FOMO_SCRAPER_TIER_STATE || path.join(__dirname, '..', 'fomo_scraper_tiers.json');
+const HOT_WINDOW_MS = parseInt(process.env.FOMO_SCRAPER_HOT_WINDOW_MS || String(2 * 3600 * 1000), 10);   // traded < 2h ago
+const WARM_WINDOW_MS = parseInt(process.env.FOMO_SCRAPER_WARM_WINDOW_MS || String(72 * 3600 * 1000), 10); // traded < 72h ago
+const HOT_EVERY_MS = parseInt(process.env.FOMO_SCRAPER_HOT_EVERY_MS || '60000', 10);      // hot  → every pass (~60-90s)
+const WARM_EVERY_MS = parseInt(process.env.FOMO_SCRAPER_WARM_EVERY_MS || '240000', 10);    // warm → ~every 4 min
+const COLD_MIN_MS = parseInt(process.env.FOMO_SCRAPER_COLD_MIN_MS || '1800000', 10);       // cold → rotating shard, 30-60 min
+const COLD_MAX_MS = parseInt(process.env.FOMO_SCRAPER_COLD_MAX_MS || '3600000', 10);
+const PASS_MAX_HANDLES = parseInt(process.env.FOMO_SCRAPER_PASS_MAX_HANDLES || '60', 10);  // hard bound per pass
+
 async function fetchWorkSetConfig() {
   try {
     const r = await axios.get(`${LOCAL_API}/api/fomo/work-set-config`, { timeout: 5000 });
@@ -184,6 +207,200 @@ function recordActivity(handle, n) {
   cur.count += n;
   cur.lastAt = Date.now();
   handleActivity.set(handle, cur);
+}
+
+// ─── Request budget 1/2: handle → userId cache (halves the remote calls) ────
+// Each poll used to cost TWO calls: /v2/users/userHandle/{handle} (to learn the
+// userId + wallet) and /v2/users/{id}/swaps. The userId/wallet pair is stable
+// (846 identities resolved in Mongo, a single wallet change ever), so caching it
+// cuts the footprint in half with ZERO latency cost: same endpoint for swaps,
+// same freshness. Entries are re-verified once per HANDLE_ID_TTL_MS (24h) so a
+// changed userId self-heals within a day, and a 404 on a cached id invalidates
+// the entry immediately (see the crawl loop).
+const identityCache = new Map(); // handle -> { id, address, idAt }
+let identityCacheDirty = false;
+
+function loadIdentityCache() {
+  try {
+    if (!fs.existsSync(IDENTITY_CACHE_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(IDENTITY_CACHE_FILE, 'utf-8'));
+    for (const [h, v] of Object.entries(parsed || {})) {
+      if (v && v.id) identityCache.set(h, { id: String(v.id), address: v.address || null, idAt: Number(v.idAt) || 0 });
+    }
+    console.log(`[SCRAPER] identity cache: ${identityCache.size} handle→userId entries loaded`);
+  } catch (e) {
+    console.warn(`[SCRAPER] identity cache load failed: ${e.message}`);
+  }
+}
+
+function saveIdentityCache() {
+  if (!identityCacheDirty) return;
+  try {
+    const out = {};
+    for (const [h, v] of identityCache) out[h] = v;
+    const tmp = IDENTITY_CACHE_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(out));
+    fs.renameSync(tmp, IDENTITY_CACHE_FILE);
+    identityCacheDirty = false;
+  } catch (e) {
+    console.warn(`[SCRAPER] identity cache save failed: ${e.message}`);
+  }
+}
+
+function rememberIdentity(handle, id, address) {
+  if (!id) return;
+  const prev = identityCache.get(handle);
+  const addr = address || (prev && prev.address) || null;
+  if (prev && prev.id === String(id) && prev.address === addr) return;
+  identityCache.set(handle, { id: String(id), address: addr, idAt: Date.now() });
+  identityCacheDirty = true;
+}
+
+// Returns the cached entry only while it is fresh; a stale entry is re-verified
+// by the next poll (which pays the userHandle lookup once per 24h).
+function cachedIdentity(handle) {
+  const e = identityCache.get(handle);
+  if (!e || !e.id) return null;
+  if (Date.now() - e.idAt > HANDLE_ID_TTL_MS) return null;
+  return e;
+}
+
+// ─── Request budget 2/2: hot/warm/cold polling tiers ────────────────────────
+// Activity is bursty and concentrated: of 307 handles that traded in 30 days,
+// only 51 traded on >=3 days and 176 on a single day — so hitting all 80 every
+// minute buys nothing for the dormant ones. Tiers keep the tight cadence exactly
+// where it matters (the $45K market-cap ceiling penalises late detection) and
+// spread the rest over a rotating shard:
+//   HOT  (traded <2h ago)  → every pass (~60-90s)
+//   WARM (traded <72h ago) → ~every 4 min
+//   COLD (dormant)         → rotating shard, once every 30-60 min
+// A handle that produces new swaps is promoted to HOT, so a trader waking up
+// gets the fast cadence on the very next pass. Unknown handles (new leaderboard
+// entries, first boot) are due immediately, so the baseline is still learned.
+const tierState = new Map(); // handle -> { lastActivityAt, lastPolledAt, nextDueAt, polls, swaps, tier }
+let tierStateDirty = false;
+
+function loadTierState() {
+  try {
+    if (!fs.existsSync(TIER_STATE_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(TIER_STATE_FILE, 'utf-8'));
+    for (const [h, v] of Object.entries(parsed || {})) {
+      if (v) tierState.set(h, {
+        lastActivityAt: Number(v.lastActivityAt) || 0,
+        lastPolledAt: Number(v.lastPolledAt) || 0,
+        nextDueAt: Number(v.nextDueAt) || 0,
+        polls: Number(v.polls) || 0,
+        swaps: Number(v.swaps) || 0,
+        tier: v.tier || 'cold',
+      });
+    }
+    console.log(`[SCRAPER] tier state: ${tierState.size} handles loaded (${tierCounts().hot} hot / ${tierCounts().warm} warm / ${tierCounts().cold} cold)`);
+  } catch (e) {
+    console.warn(`[SCRAPER] tier state load failed: ${e.message}`);
+  }
+}
+
+function saveTierState() {
+  if (!tierStateDirty) return;
+  try {
+    const out = {};
+    for (const [h, v] of tierState) out[h] = v;
+    const tmp = TIER_STATE_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(out));
+    fs.renameSync(tmp, TIER_STATE_FILE);
+    tierStateDirty = false;
+  } catch (e) {
+    console.warn(`[SCRAPER] tier state save failed: ${e.message}`);
+  }
+}
+
+// Last trade time of a handle, straight from the swaps payload (swap.createdAt
+// is FOMO's own trade timestamp). Using the payload instead of "we just saw it"
+// keeps the tiers honest across restarts, when the in-memory seen-swap set is
+// empty and every recent swap looks new.
+function lastTradeAt(data) {
+  const swaps = data && data.responseObject && Array.isArray(data.responseObject.swaps)
+    ? data.responseObject.swaps : null;
+  if (!swaps || swaps.length === 0) return 0;
+  const now = Date.now();
+  let mx = 0;
+  for (const s of swaps) {
+    const t = Date.parse(s && s.createdAt);
+    // Ignore unparseable/clock-skewed values so one bad row can't fake activity.
+    if (!isNaN(t) && t <= now + 5 * 60 * 1000 && t > mx) mx = t;
+  }
+  return mx;
+}
+
+function tierOf(handle, now) {
+  const s = tierState.get(handle);
+  if (!s || !s.lastActivityAt) return 'cold';
+  if (now - s.lastActivityAt <= HOT_WINDOW_MS) return 'hot';
+  if (now - s.lastActivityAt <= WARM_WINDOW_MS) return 'warm';
+  return 'cold';
+}
+
+function tierCounts() {
+  const c = { hot: 0, warm: 0, cold: 0 };
+  for (const h of tierState.keys()) c[tierOf(h, Date.now())]++;
+  return c;
+}
+
+// Records the poll outcome and schedules the next visit for this handle.
+// ±25% spread on the periodic tiers so no two cycles are identical.
+function scheduleNext(handle, now, lastTradeMs, newSwaps) {
+  const s = tierState.get(handle) || { lastActivityAt: 0, lastPolledAt: 0, nextDueAt: 0, polls: 0, swaps: 0, tier: 'cold' };
+  s.lastPolledAt = now;
+  s.polls += 1;
+  if (newSwaps > 0) s.swaps += newSwaps;
+  if (lastTradeMs > s.lastActivityAt) s.lastActivityAt = lastTradeMs;
+  // Store BEFORE computing the tier: tierOf() reads the map, so on the very
+  // first poll of a handle the entry must already exist or an active trader
+  // would be misclassified as COLD (30-60 min) on its first visit.
+  tierState.set(handle, s);
+  const spread = (base) => Math.round(base * (0.75 + Math.random() * 0.5));
+  const tier = tierOf(handle, now);
+  s.tier = tier;
+  s.nextDueAt = now + (tier === 'hot' ? spread(HOT_EVERY_MS)
+    : tier === 'warm' ? spread(WARM_EVERY_MS)
+    : COLD_MIN_MS + jitter(COLD_MAX_MS - COLD_MIN_MS));
+  tierStateDirty = true;
+}
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// Picks the handles due right now: hot first (latency), then warm/cold most
+// overdue (fair rotation). The order inside each tier is shuffled because a
+// repetition of the exact same sequence every cycle is itself a fingerprint.
+function selectDueHandles(pool, now, limit = PASS_MAX_HANDLES) {
+  const due = [];
+  let deferred = 0;
+  for (const h of pool) {
+    const s = tierState.get(h);
+    const next = s && s.nextDueAt ? s.nextDueAt : 0; // unknown → due immediately
+    if (next > now) { deferred++; continue; }
+    due.push({ h, next, tier: tierOf(h, now) });
+  }
+  const rank = { hot: 0, warm: 1, cold: 2 };
+  due.sort((a, b) => (rank[a.tier] - rank[b.tier]) || (a.next - b.next));
+  const taken = due.slice(0, limit);
+  const byTier = { hot: [], warm: [], cold: [] };
+  for (const d of taken) byTier[d.tier].push(d.h);
+  return {
+    handles: [...shuffle(byTier.hot), ...shuffle(byTier.warm), ...shuffle(byTier.cold)],
+    hot: byTier.hot.length,
+    warm: byTier.warm.length,
+    cold: byTier.cold.length,
+    due: due.length,
+    deferred,
+    pool: pool.length,
+  };
 }
 
 // Choose which handles to crawl this pass. Full crawl on the first pass and
@@ -403,8 +620,11 @@ async function waitForFreshToken(page, timeoutMs = 90000) {
 
 // Fetch the swaps for one handle directly from the fomo API (runs in page ctx
 // so the browser TLS fingerprint passes Cloudflare).
-async function fetchSwaps(page, token, handle) {
-  return safeEvaluate(page, async ({ api, token, handle }) => {
+// `cachedId` (from the identity cache) skips the userHandle lookup, halving the
+// per-poll cost: the userId is stable, so only the swaps call is needed. When a
+// cached id is used we also return the cached wallet so identity stays in sync.
+async function fetchSwaps(page, token, handle, cachedId = null) {
+  return safeEvaluate(page, async ({ api, token, handle, cachedId }) => {
     const H = {
       Authorization: 'Bearer ' + token,
       'Content-Type': 'application/json',
@@ -413,19 +633,23 @@ async function fetchSwaps(page, token, handle) {
       // valid value and made /swaps return an empty list for every handle.
       'X-Supported-Chains': '56,143,4663,8453,1399811149',
     };
-    const u = await fetch(`${api}/v2/users/userHandle/${handle}`, { headers: H });
-    if (u.status !== 200) return { error: 'userHandle status ' + u.status };
-    const ud = await u.json();
-    const id = ud?.responseObject?.id;
-    if (!id) return { error: 'no userId for ' + handle };
-    // FOMO's authoritative wallet for this handle (the user's connected/identity
-    // wallet). Resolved even when the handle has no recent swaps.
-    const address = ud?.responseObject?.address || null;
+    let id = cachedId || null;
+    let address = null;
+    if (!id) {
+      const u = await fetch(`${api}/v2/users/userHandle/${handle}`, { headers: H });
+      if (u.status !== 200) return { error: 'userHandle status ' + u.status };
+      const ud = await u.json();
+      id = ud?.responseObject?.id;
+      if (!id) return { error: 'no userId for ' + handle };
+      // FOMO's authoritative wallet for this handle (the user's connected/identity
+      // wallet). Resolved even when the handle has no recent swaps.
+      address = ud?.responseObject?.address || null;
+    }
     const s = await fetch(`${api}/v2/users/${id}/swaps`, { headers: H });
-    if (s.status !== 200) return { error: 'swaps status ' + s.status };
+    if (s.status !== 200) return { error: 'swaps status ' + s.status, id };
     const sd = await s.json();
     return { id, address, data: sd };
-  }, { api: FOMO_API, token, handle });
+  }, { api: FOMO_API, token, handle, cachedId });
 }
 
 // ─── 24h leaderboard (priority crawl source) ───────────────────────────────
@@ -702,6 +926,11 @@ async function crawlMode(browser) {
   const handles = loadHandles();
   console.log(`[SCRAPER] crawl handles (${handles.length}): ${handles.slice(0, 10).join(', ')}${handles.length > 10 ? ' …' : ''}`);
 
+  // Request-budget state (survives restarts: the known userIds, the polling
+  // tiers and the next-due schedule of every handle).
+  loadIdentityCache();
+  loadTierState();
+
   const page = await browser.newPage();
   await setupPage(page);
   pageRef = page; // self-healing: relaunchBrowser() swaps this reference
@@ -854,10 +1083,15 @@ async function crawlMode(browser) {
 
     let crawlList;
     let isFullPass;
+    let tierInfo = null;
     if (workSetActive) {
-      // Work-set mode: crawl the leaderboard top-N + curated overlay every pass
-      // (fast cadence). Fall back to the static file if the leaderboard is empty.
-      crawlList = workSetHandles.length > 0 ? workSetHandles : handles;
+      // Work-set mode: the pool is the leaderboard top-N + curated overlay, but
+      // only the handles DUE right now are crawled (hot every pass, warm ~4min,
+      // cold in a rotating 30-60min shard) instead of the whole set every
+      // minute. Falls back to the static file if the leaderboard is empty.
+      const pool = workSetHandles.length > 0 ? workSetHandles : handles;
+      tierInfo = selectDueHandles(pool, Date.now());
+      crawlList = tierInfo.handles;
       isFullPass = false;
     } else {
       // Legacy mode: priority passes + periodic full pass over the static file.
@@ -866,14 +1100,24 @@ async function crawlMode(browser) {
       const topTraders = isFullPass ? [] : await fetchTopTraders();
       crawlList = pickHandles(handles, pass, lbHandles, topTraders);
     }
-    if (crawlList.length !== handles.length) {
-      console.log(`[SCRAPER] pass #${pass} ${workSetActive ? 'work-set' : 'priority'} crawl (${crawlList.length}/${handles.length} handles)`);
+    if (workSetActive) {
+      console.log(`[SCRAPER] pass #${pass} work-set crawl: ${crawlList.length}/${tierInfo.pool} due (hot ${tierInfo.hot}, warm ${tierInfo.warm}, cold ${tierInfo.cold}; ${tierInfo.deferred} deferred by tier)`);
+      if (crawlList.length === 0) {
+        // Nothing due this cycle (all tiers already served) — idle instead of
+        // re-polling. This is the discretionary behaviour we want: quiet passes.
+        console.log(`[SCRAPER] pass #${pass} idle — nothing due, sleeping before next cycle`);
+      }
+    } else if (crawlList.length !== handles.length) {
+      console.log(`[SCRAPER] pass #${pass} priority crawl (${crawlList.length}/${handles.length} handles)`);
     }
     let deadPage = false; // set when the renderer dies mid-pass → relaunch below
     for (const handle of crawlList) {
+      // Identity cache: skip the userHandle lookup when the userId is known.
+      const cached = cachedIdentity(handle);
+      let droppedCache = false;
       let res;
       try {
-        res = await fetchSwaps(pageRef, token, handle);
+        res = await fetchSwaps(pageRef, token, handle, cached ? cached.id : null);
       } catch (e) {
         console.error(`[SCRAPER] @${handle} fetch error: ${e.message}`);
         res = null;
@@ -890,20 +1134,40 @@ async function crawlMode(browser) {
           if ((apiFailStatus === 401 || apiFailStatus === 403) && apiFailCount <= 3) {
             console.error(`[SCRAPER] ❌ API ${apiFailStatus} on @${handle} (${res.error}) — cuenta restringida / sin autorización`);
           }
+          // A cached userId that no longer resolves is dropped so the next poll
+          // re-learns it instead of failing until the TTL expires. The id must
+          // NOT be re-remembered below, or the bad entry would live another TTL.
+          if (cached && /status 404/.test(res.error)) {
+            identityCache.delete(handle);
+            identityCacheDirty = true;
+            droppedCache = true;
+            console.warn(`[SCRAPER] cached userId for @${handle} rejected (404) — will re-resolve next pass`);
+          }
         }
-        if (res.address) await forwardIdentity(handle, res.address);
+        // Learn/refresh the stable handle→userId mapping from the authoritative
+        // response (no extra request when the cache already had it).
+        if (!droppedCache) rememberIdentity(handle, res.id, res.address);
+        const addr = res.address || (cached && cached.address) || null;
+        if (addr) await forwardIdentity(handle, addr);
+        let newSwaps = 0;
         if (res.data) {
           noteApiSuccess();
-          const n = await forwardSwaps(handle, res.data);
-          found += n;
-          totalForwarded += n;
-          recordActivity(handle, n);
+          newSwaps = await forwardSwaps(handle, res.data);
+          found += newSwaps;
+          totalForwarded += newSwaps;
+          recordActivity(handle, newSwaps);
         }
+        // Tier bookkeeping from the swap timestamps themselves (not from "we
+        // just looked"), so tiers stay honest across restarts.
+        scheduleNext(handle, Date.now(), lastTradeAt(res.data), newSwaps);
       }
       await sleep(HANDLE_DELAY_MS + jitter(HANDLE_JITTER_MS));
     }
 
     console.log(`[SCRAPER] pass #${pass} done — ${found} new swaps (total ${totalForwarded})`);
+    // Persist the request-budget state once per pass (atomic; cheap).
+    saveIdentityCache();
+    saveTierState();
 
     // Heartbeat after every pass → ScraperHealthCron can detect crash/stale session.
     await sendHeartbeat({
