@@ -42,9 +42,18 @@ const PROFILE_DIR = process.env.FOMO_SCRAPER_PROFILE || path.join(__dirname, '..
 const HANDLES_FILE = process.env.FOMO_SCRAPER_HANDLES_FILE || path.join(__dirname, '..', 'fomo_scraper_handles.txt');
 const COOKIES_FILE = process.env.FOMO_SCRAPER_COOKIES || path.join(__dirname, '..', 'fomo_scraper_cookies.json');
 const LOCALSTORAGE_FILE = process.env.FOMO_SCRAPER_LOCALSTORAGE || path.join(__dirname, '..', 'fomo_scraper_localstorage.json');
-const CRAWL_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_INTERVAL_MS || '45000', 10); // 45s after a full pass
-const PRIORITY_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_PRIORITY_INTERVAL_MS || '15000', 10); // 15s after a priority pass
-const HANDLE_DELAY_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_DELAY_MS || '500', 10); // 0.5s between handles (rate limit)
+// Cadence deliberately conservative: FOMO restricts accounts that hammer the
+// API (the account issuing bursts for 80 handles every 15s got restricted on
+// 2026-09-10). Slower + jittered = less bot-like footprint.
+const CRAWL_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_INTERVAL_MS || '90000', 10); // 90s after a full pass
+const PRIORITY_INTERVAL_MS = parseInt(process.env.FOMO_SCRAPER_PRIORITY_INTERVAL_MS || '60000', 10); // 60s after a priority pass
+const HANDLE_DELAY_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_DELAY_MS || '1500', 10); // 1.5s between handles (rate limit)
+const HANDLE_JITTER_MS = parseInt(process.env.FOMO_SCRAPER_HANDLE_JITTER_MS || '700', 10); // extra random delay per handle
+const PASS_JITTER_MS = parseInt(process.env.FOMO_SCRAPER_PASS_JITTER_MS || '15000', 10); // extra random delay per pass
+const jitter = (max) => (max > 0 ? Math.floor(Math.random() * max) : 0);
+// Relaunch the browser after this many consecutive refresh failures: it means
+// the renderer is dead and the same page can never recover (see relaunchBrowser).
+const RELAUNCH_AFTER_REFRESH_FAILURES = parseInt(process.env.FOMO_SCRAPER_RELAUNCH_AFTER_FAILURES || '3', 10);
 
 // ─── Priority crawl (fast pass over top traders) ───────────────────────────
 // A full pass over 309 handles takes ~4-5 min, so a BUY near the end of the
@@ -113,6 +122,12 @@ function withPageLock(fn) {
 
 function isDetachedFrame(e) {
   return /detached frame|execution context was destroyed|cannot find context/i.test(String(e && e.message));
+}
+
+// The browser/page is unusable (renderer crashed or was closed) — no amount of
+// retrying on the same page will help, only a relaunch will.
+function isDeadPageError(e) {
+  return /target closed|protocol error|session closed|browser closed|browser has disconnected|page crashed/i.test(String(e && e.message));
 }
 
 async function safeEvaluate(page, fn, ...args) {
@@ -470,12 +485,17 @@ async function refreshLeaderboard(page, token, limit = PRIORITY_SIZE, force = fa
   if (!force && leaderboardHandles.length > 0 && now - leaderboardFetchedAt < LEADERBOARD_TTL_MS) {
     return leaderboardHandles;
   }
-  try {
-    const r = await fetchLeaderboard(page, token, limit);
+  try {      const r = await fetchLeaderboard(page, token, limit);
     if (r && !r.error && Array.isArray(r.rows) && r.rows.length > 0) {
+      noteApiSuccess();
       leaderboardHandles = r.rows.slice(0, limit);
       leaderboardFetchedAt = now;
       console.log(`[SCRAPER] 24h leaderboard top ${leaderboardHandles.length}: ${leaderboardHandles.slice(0, 10).join(', ')}${leaderboardHandles.length > 10 ? ' …' : ''}`);
+    } else if (r && r.error) {
+      // Never swallow this: a 401/403 here means the account is restricted and
+      // the crawl will ingest nothing. Reported via the heartbeat.
+      noteApiFailure(r.error);
+      console.error(`[SCRAPER] leaderboard rejected: ${r.error}`);
     }
   } catch (e) {
     console.error(`[SCRAPER] leaderboard fetch error: ${e.message}`);
@@ -545,14 +565,72 @@ async function forwardIdentity(handle, address) {
   }
 }
 
-// ─── Crawl mode (direct API) ────────────────────────────────────────────────
-async function crawlMode(browser) {
-  const handles = loadHandles();
-  console.log(`[SCRAPER] crawl handles (${handles.length}): ${handles.slice(0, 10).join(', ')}${handles.length > 10 ? ' …' : ''}`);
+// ─── API authorization tracking ─────────────────────────────────────────────
+// A restricted/blocked FOMO account answers 401/403 even though the JWT itself
+// is valid (a bogus token gives 401 from the JWT middleware, a valid token from
+// a restricted account gives 403 from the authorization layer). That used to be
+// swallowed and looked like a quiet "0 swaps" pass for days, so we track it and
+// report it in the heartbeat → ScraperHealthCron alerts immediately.
+let apiFailStatus = 0;
+let apiFailCount = 0;
+let apiOkStreak = 0;
 
+function noteApiFailure(errMsg) {
+  const m = /(\d{3})/.exec(String(errMsg || ''));
+  const status = m ? parseInt(m[1], 10) : 0;
+  if (status >= 400) {
+    apiFailStatus = status;
+    apiFailCount++;
+    apiOkStreak = 0;
+  }
+}
+
+function noteApiSuccess() {
+  apiOkStreak++;
+  apiFailStatus = 0;
+  apiFailCount = 0;
+}
+
+// ─── Browser lifecycle (self-healing) ───────────────────────────────────────
+// The headless renderer eventually dies (detached frame / crashed target) while
+// the Node process keeps running healthy. reBootstrap() then fails forever
+// because it keeps navigating the SAME dead page, so the access token can never
+// be refreshed — on 2026-09-10 that produced a 3-day silent outage. Fix:
+// relaunch the browser (fresh page + re-injected session) instead of retrying a
+// page that is gone for good.
+let pageRef = null;
+let lastRelaunchAt = 0;
+const RELAUNCH_COOLDOWN_MS = 60000; // never relaunch in a tight loop
+
+const LAUNCH_ARGS = [
+  '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+  '--disable-blink-features=AutomationControlled',
+  '--disable-web-security',
+];
+
+// Chromium leaves Singleton* lock files behind when it crashes; a stale lock
+// makes the relaunch fail, so clear them before launching.
+function clearProfileLocks() {
+  for (const f of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+    try { fs.unlinkSync(path.join(PROFILE_DIR, f)); } catch (e) { /* absent */ }
+  }
+}
+
+async function launchBrowser() {
+  clearProfileLocks();
+  const browser = await puppeteer.launch({
+    headless: 'new',
+    userDataDir: PROFILE_DIR,
+    args: LAUNCH_ARGS,
+    defaultViewport: { width: 1920, height: 1080 },
+  });
   const page = await browser.newPage();
   await setupPage(page);
+  return { browser, page };
+}
 
+// Injects the persisted Privy session (localStorage + cookies) into a page.
+async function prepareSession(page) {
   const ls = loadLocalStorage();
   if (Object.keys(ls).length > 0) {
     await page.evaluateOnNewDocument((entries) => {
@@ -575,11 +653,60 @@ async function crawlMode(browser) {
 
   const cookies = loadCookies();
   if (cookies.length > 0) {
-    await page.setCookie(...cookies);
+    try { await page.setCookie(...cookies); } catch (e) { console.error(`[SCRAPER] setCookie warning: ${e.message}`); }
     console.log(`[SCRAPER] loaded ${cookies.length} session cookies`);
   } else {
     console.warn('[SCRAPER] WARNING: no cookies loaded.');
   }
+}
+
+// Relaunches the browser, re-injects the session and waits for a fresh token.
+// Returns the token on success, or null when even a brand-new browser cannot
+// get one (Privy session revoked / account restricted → needs a new export).
+async function relaunchBrowser(reason) {
+  if (Date.now() - lastRelaunchAt < RELAUNCH_COOLDOWN_MS) return null;
+  lastRelaunchAt = Date.now();
+  console.error(`[SCRAPER] ♻️  relaunching browser — reason: ${reason}`);
+
+  const deadPage = pageRef;
+  pageRef = null;
+  try {
+    const deadBrowser = deadPage ? deadPage.browser() : null;
+    if (deadBrowser) await deadBrowser.close().catch(() => {});
+  } catch (e) { /* browser already dead */ }
+
+  try {
+    const { page } = await launchBrowser();
+    pageRef = page;
+    await prepareSession(page);
+    await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
+    await sleep(BOOTSTRAP_MS);
+    const t = await waitForFreshToken(page);
+    const exp = decodeExp(t);
+    if (t && exp && exp > Date.now() / 1000) {
+      console.log(`[SCRAPER] ♻️  browser relaunched OK — token ready (exp ${new Date(exp * 1000).toISOString()})`);
+      await persistSession(page, 'relaunch');
+      await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+      return t;
+    }
+    console.error('[SCRAPER] relaunch: no fresh token after restart (session revoked / account restricted)');
+    return null;
+  } catch (e) {
+    console.error(`[SCRAPER] relaunch failed: ${e.message}`);
+    return null;
+  }
+}
+
+// ─── Crawl mode (direct API) ────────────────────────────────────────────────
+async function crawlMode(browser) {
+  const handles = loadHandles();
+  console.log(`[SCRAPER] crawl handles (${handles.length}): ${handles.slice(0, 10).join(', ')}${handles.length > 10 ? ' …' : ''}`);
+
+  const page = await browser.newPage();
+  await setupPage(page);
+  pageRef = page; // self-healing: relaunchBrowser() swaps this reference
+
+  await prepareSession(page);
 
   // Load fomo.family once so Privy boots and refreshes the access token.
   await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
@@ -609,26 +736,30 @@ async function crawlMode(browser) {
   // the pass rather than crawl with a dead token.
   async function reBootstrap() {
     try {
-      await safeGoto(page, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
+      await safeGoto(pageRef, FOMO_HOME, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.error('[SCRAPER] home nav error:', e.message));
       await sleep(BOOTSTRAP_MS);
-      const t = await waitForFreshToken(page);
+      const t = await waitForFreshToken(pageRef);
       if (t) {
         // Persist the rotated privy state (refresh_token + access token + cookies)
         // while the page is still on fomo.family — so the next restart boots
         // with the CURRENT refresh token instead of the revoked one.
-        await persistSession(page, 'refresh');
+        await persistSession(pageRef, 'refresh');
       }
-      await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+      await safeGoto(pageRef, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
       return t; // null → no fresh token (session likely expired)
     } catch (e) {
-      // A detached-frame/navigation failure here must NOT kill the scraper:
-      // recover the page and return null so the caller skips the pass (the
-      // caller already handles null as "token refresh failed — skipping").
+      // A detached-frame / crashed-target failure means the page is gone for
+      // good: retrying it forever is what caused the 3-day outage, so relaunch
+      // the whole browser instead (no-op when it is just a transient nav error).
       console.error(`[SCRAPER] reBootstrap failed (${e.message}) — skipping pass`);
+      if (isDetachedFrame(e) || isDeadPageError(e)) {
+        const tok = await relaunchBrowser(`reBootstrap: ${String(e.message).slice(0, 60)}`);
+        if (tok) return tok;
+      }
       await sleep(2000);
       try {
-        await safeGoto(page, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
-      } catch (_) { /* page may be broken; next pass will retry navigation */ }
+        await safeGoto(pageRef, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+      } catch (_) { /* page may be broken; the next failure triggers a relaunch */ }
       return null;
     }
   }
@@ -636,6 +767,7 @@ async function crawlMode(browser) {
   let token = token0;
   let pass = 0;
   let totalForwarded = 0;
+  let consecutiveRefreshFailures = 0; // ≥ RELAUNCH_AFTER_REFRESH_FAILURES → relaunch
 
   // Work-set mode: read the bot-configured limit (50|80|100) once at boot.
   workSetLimit = await fetchWorkSetConfig();
@@ -653,6 +785,9 @@ async function crawlMode(browser) {
     found: 0,
     totalForwarded: 0,
     pass: 0,
+    refreshFailing: false, // clear any stale failure flag from a previous run
+    apiFailStatus: 0,
+    apiFailCount: 0,
   });
 
   while (true) {
@@ -663,7 +798,8 @@ async function crawlMode(browser) {
       const fresh = await reBootstrap();
       const e2 = decodeExp(fresh);
       if (!fresh || !e2 || e2 <= Date.now() / 1000) {
-        console.error(`[SCRAPER] token refresh FAILED (exp ${e2 ? new Date(e2 * 1000).toISOString() : 'unknown'}) — skipping pass #${pass}; Privy session likely expired (re-export cookies + localStorage).`);
+        consecutiveRefreshFailures++;
+        console.error(`[SCRAPER] token refresh FAILED (exp ${e2 ? new Date(e2 * 1000).toISOString() : 'unknown'}) — skipping pass #${pass} (fallo ${consecutiveRefreshFailures}/${RELAUNCH_AFTER_REFRESH_FAILURES}); Privy session expired or browser dead.`);
         // Keep the heartbeat alive but report the stale/absent token so
         // ScraperHealthCron flags the expired session.
         await sendHeartbeat({
@@ -675,11 +811,24 @@ async function crawlMode(browser) {
           found: 0,
           totalForwarded,
           pass,
+          apiFailStatus,
+          apiFailCount,
         });
+        // A dead renderer can never refresh: relaunch the browser instead of
+        // looping on an unusable page until someone notices.
+        if (consecutiveRefreshFailures >= RELAUNCH_AFTER_REFRESH_FAILURES) {
+          const tok = await relaunchBrowser(`${consecutiveRefreshFailures} refrescos fallidos seguidos`);
+          consecutiveRefreshFailures = 0;
+          if (tok) {
+            token = tok;
+            continue; // fresh page+token → crawl immediately
+          }
+        }
         if (ONCE) break;
         await sleep(CRAWL_INTERVAL_MS);
         continue;
       }
+      consecutiveRefreshFailures = 0;
       token = fresh;
       console.log(`[SCRAPER] token refreshed (exp ${new Date(e2 * 1000).toISOString()})`);
     }
@@ -693,7 +842,7 @@ async function crawlMode(browser) {
     workSetLimit = await fetchWorkSetConfig();
     const workSetActive = !!workSetLimit;
     if (workSetActive && (workSetLimit !== prevLimit || workSetHandles.length === 0 || Date.now() - workSetFetchedAt >= WORK_SET_REFRESH_MS)) {
-      const lb = await refreshLeaderboard(page, token, workSetLimit, true);
+      const lb = await refreshLeaderboard(pageRef, token, workSetLimit, true);
       const tt = await fetchTopTraders();
       workSetHandles = mergeWorkSet(tt, lb, workSetLimit);
       workSetFetchedAt = Date.now();
@@ -713,31 +862,45 @@ async function crawlMode(browser) {
     } else {
       // Legacy mode: priority passes + periodic full pass over the static file.
       isFullPass = FULL_PASS_EVERY <= 1 || pass === 1 || pass % FULL_PASS_EVERY === 0;
-      const lbHandles = isFullPass ? leaderboardHandles : await refreshLeaderboard(page, token, PRIORITY_SIZE);
+      const lbHandles = isFullPass ? leaderboardHandles : await refreshLeaderboard(pageRef, token, PRIORITY_SIZE);
       const topTraders = isFullPass ? [] : await fetchTopTraders();
       crawlList = pickHandles(handles, pass, lbHandles, topTraders);
     }
     if (crawlList.length !== handles.length) {
       console.log(`[SCRAPER] pass #${pass} ${workSetActive ? 'work-set' : 'priority'} crawl (${crawlList.length}/${handles.length} handles)`);
     }
+    let deadPage = false; // set when the renderer dies mid-pass → relaunch below
     for (const handle of crawlList) {
       let res;
       try {
-        res = await fetchSwaps(page, token, handle);
+        res = await fetchSwaps(pageRef, token, handle);
       } catch (e) {
         console.error(`[SCRAPER] @${handle} fetch error: ${e.message}`);
         res = null;
+        // The browser/renderer is gone: stop burning the pass and relaunch now
+        // instead of waiting for the token to go stale (up to ~1h of nothing).
+        if (isDetachedFrame(e) || isDeadPageError(e)) { deadPage = true; break; }
       }
       if (res) {
+        if (res.error) {
+          // A restricted/blocked account answers 401/403 here while the JWT is
+          // still valid. Log it (capped) and report it in the heartbeat so this
+          // cannot masquerade as a quiet "0 swaps" pass for days.
+          noteApiFailure(res.error);
+          if ((apiFailStatus === 401 || apiFailStatus === 403) && apiFailCount <= 3) {
+            console.error(`[SCRAPER] ❌ API ${apiFailStatus} on @${handle} (${res.error}) — cuenta restringida / sin autorización`);
+          }
+        }
         if (res.address) await forwardIdentity(handle, res.address);
         if (res.data) {
+          noteApiSuccess();
           const n = await forwardSwaps(handle, res.data);
           found += n;
           totalForwarded += n;
           recordActivity(handle, n);
         }
       }
-      await sleep(HANDLE_DELAY_MS);
+      await sleep(HANDLE_DELAY_MS + jitter(HANDLE_JITTER_MS));
     }
 
     console.log(`[SCRAPER] pass #${pass} done — ${found} new swaps (total ${totalForwarded})`);
@@ -750,10 +913,19 @@ async function crawlMode(browser) {
       found,
       totalForwarded,
       pass,
+      refreshFailing: false, // explicit: a completed pass means the refresh is working
+      apiFailStatus,
+      apiFailCount,
     });
 
+    // Self-healing: the renderer died while crawling → relaunch and keep going.
+    if (deadPage) {
+      const tok = await relaunchBrowser('pasada con la página/renderer muerto');
+      if (tok) { token = tok; continue; }
+    }
+
     if (ONCE) break;
-    await sleep(isFullPass ? CRAWL_INTERVAL_MS : PRIORITY_INTERVAL_MS);
+    await sleep((isFullPass ? CRAWL_INTERVAL_MS : PRIORITY_INTERVAL_MS) + jitter(PASS_JITTER_MS));
   }
 
   console.log('[SCRAPER] pass complete.');

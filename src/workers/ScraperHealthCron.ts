@@ -14,6 +14,10 @@ interface ScraperHealthDoc {
   totalForwarded?: number;
   found?: number;
   pass?: number;
+  // Last 4xx returned by the FOMO API. 403 = the account is RESTRICTED by FOMO
+  // (the JWT is still valid, so the session looks fine while ingesting nothing).
+  apiFailStatus?: number;
+  apiFailCount?: number;
   updatedAt?: Date;
 }
 
@@ -29,7 +33,9 @@ const EXPIRY_REALERT_MS = 30 * 60 * 1000; // re-warn every 30 min while at risk
  * ScraperHealthCron — watches the fomo-scraper heartbeat (written by the headless
  * scraper via POST /api/fomo/scraper-heartbeat) and sends a Telegram alert when
  * the scraper is down, stuck, has lost its Privy session, is about to lose it
- * (proactive expiry warning), or when the session refresh starts failing.
+ * (proactive expiry warning), when the session refresh starts failing, or when
+ * FOMO starts rejecting the API (401/403 → restricted account, which otherwise
+ * looks like a healthy scraper ingesting nothing).
  *
  * Runs every 5 minutes inside the `pulse-crons` process.
  */
@@ -37,6 +43,7 @@ class ScraperHealthCron {
   private isRunning = false;
   private telegramClient: Telegram | null = null;
   private lastState: 'healthy' | 'unhealthy' | 'unknown' = 'unknown';
+  private lastReason = ''; // alerts again when the failure MODE changes (e.g. session → restricted account)
   private lastAlertAt = 0;
   private lastExpiryWarnAt = 0;
   private lastTokenExp = 0; // detects a successful renewal between checks
@@ -87,6 +94,8 @@ class ScraperHealthCron {
         parse_mode: 'HTML',
         link_preview_options: { is_disabled: true },
       });
+      // Log the title line so a sent alert is verifiable from the logs.
+      logger.warn(`[SCRAPER_HEALTH] alert sent to ${adminId}: ${message.split('\n')[0].replace(/<[^>]+>/g, '')}`);
     } catch (err: any) {
       logger.error(`[SCRAPER_HEALTH] send error: ${err.message}`);
     }
@@ -125,6 +134,14 @@ class ScraperHealthCron {
     if (!doc || !doc.lastPassAt) {
       state = 'unknown';
       reason = 'sin heartbeat (el scraper nunca ha reportado)';
+    } else if (doc.apiFailStatus === 401 || doc.apiFailStatus === 403) {
+      // The JWT authenticates fine but FOMO denies authorization: the account
+      // is restricted. Previously this was swallowed ("0 swaps" passes) and
+      // the outage went unnoticed for days.
+      state = 'unhealthy';
+      reason = doc.apiFailStatus === 403
+        ? `la API de FOMO responde 403 Forbidden — la CUENTA ESTÁ RESTRINGIDA (FOMO bloqueó el acceso; usar otra cuenta o contactar soporte)`
+        : `la API de FOMO responde 401 Unauthorized — la sesión ya no es válida (re-exportar cookies + localStorage)`;
     } else if (doc.refreshFailing) {
       state = 'unhealthy';
       const failedAt = doc.refreshFailedAt ? new Date(doc.refreshFailedAt).toISOString() : 'recientemente';
@@ -140,6 +157,7 @@ class ScraperHealthCron {
     }
 
     const changed = state !== this.lastState;
+    const reasonChanged = state === 'unhealthy' && reason !== this.lastReason;
     const shouldRealert = state === 'unhealthy' && now - this.lastAlertAt > REALERT_MS;
 
     if (state === 'healthy') {
@@ -152,7 +170,7 @@ class ScraperHealthCron {
         );
         this.lastAlertAt = now;
       }
-    } else if (changed || shouldRealert) {
+    } else if (changed || shouldRealert || reasonChanged) {
       await this.send(
         `⚠️ <b>fomo-scraper DEGRADADO</b>\n\n` +
         `Motivo: ${reason}\n` +
@@ -164,6 +182,7 @@ class ScraperHealthCron {
     }
 
     this.lastState = state;
+    this.lastReason = state === 'unhealthy' ? reason : '';
   }
 }
 
