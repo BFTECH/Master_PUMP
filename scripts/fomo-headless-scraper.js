@@ -1173,7 +1173,9 @@ async function crawlMode(browser) {
     await sendHeartbeat({
       lastPassAt: Date.now(),
       tokenExp: decodeExp(token),
-      handlesCount: workSetActive ? crawlList.length : handles.length,
+      // Report the monitored set, not the due subset: an idle (discretionary)
+      // pass crawls 0 handles but the bot status must not read "0 handles".
+      handlesCount: workSetActive ? (workSetHandles.length || handles.length) : handles.length,
       found,
       totalForwarded,
       pass,
