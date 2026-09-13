@@ -169,8 +169,11 @@ module.exports = {
     },
     {
       name: 'fomo-scraper',
-      script: './scripts/fomo-headless-scraper.js',
-      node_args: '--max-old-space-size=128',
+      // Wrapper de bash: pone `ulimit -c 0` antes de lanzar Node para que
+      // Chromium no deje core dumps (~60MB por crash) en el directorio del
+      // proyecto. Los node_args viven dentro del wrapper.
+      script: './scripts/fomo-scraper-run.sh',
+      interpreter: '/bin/bash',
       max_memory_restart: '192M',
       watch: false,
       exp_backoff_restart_delay: 100,
