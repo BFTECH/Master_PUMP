@@ -21,6 +21,7 @@ import { smartWalletPerformanceTrackerCron } from '../engines/smartMoney/SmartWa
 import { dailyGuideCron } from '../workers/DailyGuideCron';
 import { scraperHealthCron } from '../workers/ScraperHealthCron';
 import { resolverApiHealthCron } from '../workers/ResolverApiHealthCron';
+import { latencyReportCron } from '../workers/LatencyReportCron';
 import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
 import { dailySignalTipCron } from '../workers/DailySignalTipCron';
 import { dailyClassReportCron } from '../workers/DailyClassReportCron';
@@ -84,6 +85,10 @@ async function startCrons() {
 
   // Start fomo-resolver-api health cron (alerts on OOM restart bursts or heap near ceiling)
   resolverApiHealthCron.start();
+
+  // Start daily FOMO pipeline latency digest (end-to-end freshness report to the
+  // admin, so the polling tiers can be tuned on measured data, not on guesses).
+  latencyReportCron.start();
 
   // Start FOMO ROI tracker cron (updates ROI since signal for the daily winners report)
   fomoRoiTrackerCron.start();

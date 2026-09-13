@@ -302,6 +302,15 @@ export class ConvergenceDetectorService {
       
       // Process it
       await this.processConvergence(item, event);
+    } else {
+      // Misma wallet ya contada como comprador de este token: no suma comprador
+      // ni reevalúa la señal (el gate de first-buy es por handle+token, así que
+      // este caso es una wallet repetida bajo otro handle).
+      this.hold(
+        item.mint,
+        'WALLET_ALREADY_BUYER',
+        `la wallet ${String(event.wallet).slice(0, 8)}… (handle @${event.handle || 'unknown'}) ya contaba en este token`
+      );
     }
   }
 
@@ -342,6 +351,17 @@ export class ConvergenceDetectorService {
     }, 1000); // 1 second debounce
     
     this.persistTimers.set(item.mint, timer);
+  }
+
+  /**
+   * Retención (HOLD): la señal NO se descarta, se espera un 2º comprador dentro
+   * de la ventana de convergencia. Se registra con una etiqueta única y
+   * greppable ([CONVERGENCE_HOLD]) para que el embudo completo sea visible: antes
+   * estas retenciones solo aparecían dentro del gate que las disparaba y algunas
+   * (wallet repetida, servicio de alertas sin entregar) no dejaban rastro alguno.
+   */
+  private hold(mint: string, gate: string, detail: string): void {
+    logger.info(`[CONVERGENCE_HOLD] ${mint} — ${gate}: ${detail}`);
   }
 
   private async processConvergence(item: ConvergenceBufferItem, latestEvent: FomoBuyEvent) {
@@ -400,6 +420,10 @@ export class ConvergenceDetectorService {
     const MAX_ZOMBIE_TOKEN_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours (3 days)
     const MIN_POST_CURVE_LIQUIDITY_USD = 15000;
     const MIN_POST_CURVE_LIQ_RATIO = 0.15; // 15% of MC
+    // Un token sin marketCap solo se admite si es demostrablemente joven: sin MC
+    // el techo es inaplicable y el caso peligroso es exactamente un token viejo
+    // (bagholders durmiendo) que pasa como si fuera un microcap recién nacido.
+    const MAX_UNKNOWN_MC_AGE_MS = 6 * 60 * 60 * 1000; // 6h
 
     const mcAtTrigger = item.marketCapAtTrigger || item.tokenIntelligence?.marketCap || 0;
     const ageMs = item.tokenIntelligence?.ageMs;
@@ -409,6 +433,27 @@ export class ConvergenceDetectorService {
       evidence.hasTopTrader || 
       (b.qualityScore !== undefined && b.qualityScore >= 95)
     );
+
+    // ── UNKNOWN-MC GUARD ───────────────────────────────────────────────────────
+    // Todos los techos comparan contra mcAtTrigger. Cuando el enriquecimiento
+    // falla, mcAtTrigger es 0 y `0 > techo` es FALSO → el techo se saltaba en
+    // silencio. Sin MC solo se admite un token demostrablemente joven; el resto
+    // se RETIENE (no se descarta: si llega un 2º comprador con datos, se reevalúa).
+    if (mcAtTrigger <= 0) {
+      const ageKnown = typeof ageMs === 'number' && Number.isFinite(ageMs);
+      const isYoung = ageKnown && ageMs <= MAX_UNKNOWN_MC_AGE_MS;
+      const thinLiquidity = typeof liqUsd === 'number' && liqUsd > 0 && liqUsd < MIN_POST_CURVE_LIQUIDITY_USD;
+      if (!isYoung || thinLiquidity) {
+        this.hold(
+          item.mint,
+          'UNKNOWN_MC_GATE',
+          `sin marketCap (fuente ${item.tokenIntelligence?.source || 'unknown'}), ` +
+          `${ageKnown ? `edad ${(ageMs / 3600000).toFixed(1)}h` : 'edad desconocida'}` +
+          `${thinLiquidity ? ` y liquidez frágil $${Math.round(liqUsd!).toLocaleString()}` : ''} — el techo no es evaluable`
+        );
+        return;
+      }
+    }
 
     if (effectiveClass === 'FOMO' && mcAtTrigger > FOMO_CLASS_MAX_MC) {
       logger.info(
@@ -476,8 +521,10 @@ export class ConvergenceDetectorService {
 
       // Gate A: Low WinRate Solo Buyer (<20% WinRate over >=10 trades)
       if (hasBadHistory) {
-        logger.info(
-          `[SOLO_LOW_WINRATE_GATE] HOLD alert for ${item.mint} (@${soloBuyer.handle} has ${(soloBuyer.winRate! * 100).toFixed(1)}% WR over ${soloBuyer.tradesObserved} trades — holding for convergence)`
+        this.hold(
+          item.mint,
+          'SOLO_LOW_WINRATE_GATE',
+          `@${soloBuyer.handle} tiene ${(soloBuyer.winRate! * 100).toFixed(1)}% WR en ${soloBuyer.tradesObserved} trades — se retiene por convergencia`
         );
         return;
       }
@@ -490,8 +537,10 @@ export class ConvergenceDetectorService {
         const soloQuality = soloBuyer.qualityScore ?? 0;
         const MIN_SOLO_SMART_MONEY_QS = 95;
         if (soloQuality < MIN_SOLO_SMART_MONEY_QS) {
-          logger.info(
-            `[SOLO_SMART_MONEY_SUPER_ALPHA_GATE] HOLD alert for ${item.mint} (@${soloBuyer.handle} QS ${soloQuality.toFixed(0)} < ${MIN_SOLO_SMART_MONEY_QS} Super Alpha floor — holding for convergence)`
+          this.hold(
+            item.mint,
+            'SOLO_SMART_MONEY_SUPER_ALPHA_GATE',
+            `@${soloBuyer.handle} QS ${soloQuality.toFixed(0)} < ${MIN_SOLO_SMART_MONEY_QS} (piso Super Alpha) — se retiene por convergencia`
           );
           return;
         }
@@ -502,8 +551,10 @@ export class ConvergenceDetectorService {
       // Requires confirmed Smart Money with good track record or multi-buyer convergence.
       const isGraduationZone = mcAtTrigger >= 35000 && mcAtTrigger <= 55000;
       if (isGraduationZone && (!isSmartMoneyTrader || hasBadHistory)) {
-        logger.info(
-          `[GRADUATION_CURVE_SOLO_GATE] HOLD alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} in $35K-$55K graduation dump zone with single buyer @${soloBuyer.handle} — holding for convergence)`
+        this.hold(
+          item.mint,
+          'GRADUATION_CURVE_SOLO_GATE',
+          `MC $${Math.round(mcAtTrigger).toLocaleString()} en la zona de dump de graduación ($35K-$55K) con comprador único @${soloBuyer.handle} — se retiene por convergencia`
         );
         return;
       }
@@ -535,6 +586,10 @@ export class ConvergenceDetectorService {
         item.messageId = messageId;
         item.signaled = true;
         this.debouncedPersist(item);
+      } else if (!messageId) {
+        // El servicio declinó entregar (señales pausadas o sin chat configurado).
+        // Antes esto no dejaba rastro: la convergencia quedaba "evaluada" sin señal.
+        this.hold(item.mint, 'ALERT_NOT_DELIVERED', 'el servicio de alertas no entregó (pausado o sin chat configurado)');
       }
     } catch (err: any) {
       logger.error(`[CONVERGENCE] Error sending alert for ${item.mint}: ${err.message}`);

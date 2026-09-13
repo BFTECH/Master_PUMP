@@ -200,10 +200,28 @@ async function main() {
     return o;
   };
 
+  // Peores handles en flujo normal (excluye backfill) — se calculan antes de la
+  // salida para que el resumen diario (cron) también los tenga.
+  const worst = [...handleStats.entries()]
+    .map(([h, arr]) => ({ handle: h, ...stats(arr) }))
+    .filter((x) => x.n >= 2)
+    .sort((a, b) => (b.p95 || 0) - (a.p95 || 0))
+    .slice(0, 10);
+
   if (JSON_OUT) {
     const out = {};
     for (const k of buckets.keys()) out[k] = stageOf(k);
-    console.log(JSON.stringify({ windowHours: HOURS, totalEvents: total, groups: out }, null, 2));
+    console.log(JSON.stringify({
+      windowHours: HOURS,
+      totalEvents: total,
+      coverage: {
+        withDetect, withProbe, withSignal, backfill, nonSolana,
+        signalsMatched, feedCandidates: candidates,
+        identityCacheEntries: (() => { try { return Object.keys(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fomo_scraper_identities.json'), 'utf-8'))).length; } catch (e) { return 0; } })(),
+      },
+      groups: out,
+      worst,
+    }, null, 2));
     await mongoose.disconnect();
     return;
   }
@@ -228,14 +246,9 @@ async function main() {
   for (const t of ['hot', 'warm', 'cold', 'baseline']) printGroup(`CAPA ${t.toUpperCase()}`, stageOf(`capa:${t}`), t === 'baseline' ? '(primer poll, sin capa previa)' : '');
   printGroup('CADENA SOLANA (la única que puede generar señal)', stageOf('cadena:solana'));
 
-  const worst = [...handleStats.entries()]
-    .map(([h, arr]) => ({ h, ...stats(arr) }))
-    .filter((x) => x.n >= 2)
-    .sort((a, b) => (b.p95 || 0) - (a.p95 || 0))
-    .slice(0, 10);
   if (worst.length > 0) {
     console.log('\n  Peores handles en flujo normal (p95 de detección → candidatos a subir de capa):');
-    for (const w of worst) console.log(`    @${w.h.padEnd(22)} n=${pad(w.n, 3)}  p50=${pad(secs(w.p50), 5)}s  p95=${pad(secs(w.p95), 5)}s  max=${pad(secs(w.max), 6)}s`);
+    for (const w of worst) console.log(`    @${w.handle.padEnd(22)} n=${pad(w.n, 3)}  p50=${pad(secs(w.p50), 5)}s  p95=${pad(secs(w.p95), 5)}s  max=${pad(secs(w.max), 6)}s`);
   }
 
   console.log('\n  Lectura rápida:');

@@ -47,6 +47,9 @@ class FomoFeedSignalSource extends EventEmitter {
   private watermarkMs = 0; // never backfill events older than this (time-sensitive)
   private lastIdentityRefresh = 0;
   private identityByHandle = new Map<string, IdentityMeta>();
+  // Embudo del feed, por pasada: así cada descarte es visible y contable (antes
+  // solo se veía "emitted N" y el resto del embudo era invisible).
+  private funnel = { stale: 0, nonSolana: 0, notBuy: 0, noIdentity: 0 };
 
   public async start(): Promise<void> {
     if (this.isRunning) return;
@@ -144,8 +147,14 @@ class FomoFeedSignalSource extends EventEmitter {
         );
       }
       if (events.length > 0) {
-        logger.info(`[FEED_SIGNAL] processed ${events.length} events, emitted ${emitted} BUY signals`);
+        const f = this.funnel;
+        logger.info(
+          `[FEED_SIGNAL] processed ${events.length} events, emitted ${emitted} BUY signals — ` +
+          `descartados: ${f.stale} viejos(>${Math.round(config.feedSignalMaxAgeMs / 60000)}min), ` +
+          `${f.nonSolana} no-Solana, ${f.notBuy} no-BUY, ${f.noIdentity} sin identidad`
+        );
       }
+      this.funnel = { stale: 0, nonSolana: 0, notBuy: 0, noIdentity: 0 };
     } catch (err: any) {
       logger.error(`[FEED_SIGNAL] loop error: ${err.message}`);
     }
@@ -157,6 +166,19 @@ class FomoFeedSignalSource extends EventEmitter {
    * a known active handle. Returns true if a signal was emitted.
    */
   private async processEvent(ev: any): Promise<boolean> {
+    // 0. FRESHNESS GATE (primero: es lo más barato y lo que más descarta).
+    // Tras un reinicio/corte el primer poll reenvía el historial reciente de cada
+    // handle: son trades de horas/días atrás. Señalizarlos no aporta (el token ya
+    // se movió; el techo de MC los tira igual) y cuesta una llamada de
+    // enriquecimiento por token. Los swaps siguen en la DB para ROI/forense; solo
+    // no se convierten en señal.
+    const tradeMs = new Date(ev.createdAt).getTime();
+    const ageMs = Date.now() - tradeMs;
+    if (!Number.isFinite(ageMs) || ageMs > config.feedSignalMaxAgeMs) {
+      this.funnel.stale++;
+      return false;
+    }
+
     // FOMO's swap feed is multi-chain; only emit signals for Solana-native
     // swaps. (Solana network id = 1399811149, see fomo_js/chains-9f2hf8KG.js
     // `E`.) Cross-chain swaps (e.g. Solana USDC → Robinhood token) carry an EVM
@@ -164,7 +186,7 @@ class FomoFeedSignalSource extends EventEmitter {
     const SOLANA_NETWORK_ID = 1399811149;
     const inNetwork = Number(ev.inNetworkId ?? ev.rawSwap?.inNetworkId);
     const outNetwork = Number(ev.outNetworkId ?? ev.rawSwap?.outNetworkId);
-    if (inNetwork !== SOLANA_NETWORK_ID || outNetwork !== SOLANA_NETWORK_ID) return false;
+    if (inNetwork !== SOLANA_NETWORK_ID || outNetwork !== SOLANA_NETWORK_ID) { this.funnel.nonSolana++; return false; }
 
     const legs = analyzeLegs({
       inTokenAddress: ev.inTokenAddress,
@@ -174,11 +196,11 @@ class FomoFeedSignalSource extends EventEmitter {
     });
 
     // Only BUY signals feed the convergence pipeline (SELL/UNKNOWN are ignored).
-    if (!legs.valid || legs.direction !== 'BUY' || !legs.tokenAddress) return false;
+    if (!legs.valid || legs.direction !== 'BUY' || !legs.tokenAddress) { this.funnel.notBuy++; return false; }
 
     const handle = String(ev.fomoHandle || '').toLowerCase().replace(/^@/, '');
     const ident = this.identityByHandle.get(handle);
-    if (!ident) return false; // only known, active FOMO handles produce signals
+    if (!ident) { this.funnel.noIdentity++; return false; } // only known, active FOMO handles produce signals
 
     const quoteSymbol = (legs.quoteSymbol && legs.quoteSymbol !== 'UNKNOWN') ? legs.quoteSymbol : 'SOL';
     const event: FomoBuyEvent = {

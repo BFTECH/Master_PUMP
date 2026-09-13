@@ -121,6 +121,12 @@ export const config = {
   feedSignalEnabled: process.env.FEED_SIGNAL !== 'false', // Default true
   feedSignalPollIntervalMs: parseInt(process.env.FEED_SIGNAL_POLL_MS || '10000', 10), // 10s
   feedSignalWindowMs: parseInt(process.env.FEED_SIGNAL_WINDOW_MS || '300000', 10), // 5m lookback on boot
+  // Frescura máxima para EMITIR señal. Tras un reinicio/corte, el primer poll
+  // reenvía el historial reciente de cada handle (trades de horas atrás): esos
+  // swaps quedan en la DB para ROI/forense, pero NO deben generar señal (el token
+  // ya se movió → los descarta el techo de MC) ni gastar una llamada de
+  // enriquecimiento por token. 15 min es seguro: la detección tiene p95 ~6 min.
+  feedSignalMaxAgeMs: parseInt(process.env.FEED_SIGNAL_MAX_AGE_MS || String(15 * 60 * 1000), 10),
   feedSignalIdentityRefreshMs: parseInt(process.env.FEED_SIGNAL_IDENTITY_REFRESH_MS || '60000', 10), // 60s
 
   // FOMO ConvergenceDetector aggregation window (spec §REGLA 5). Configurable
