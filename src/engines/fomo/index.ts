@@ -102,7 +102,10 @@ async function snapshotInitialRoi(mint: string): Promise<void> {
 function routeBuyEvent(event: FomoBuyEvent): void {
   // Path 1: main Convergence pipeline (Telegram alerts + aggregation)
   ConvergenceDetector.registerFomoBuy(event).catch((err: any) => {
-    logger.debug(`[FOMO→CONVERGENCE] registerFomoBuy error (${event.wallet}→${event.tokenMint}): ${err.message}`);
+    // Un error aquí significa una señal PERDIDA, así que se loguea como warn: en
+    // debug era invisible con el nivel de log de producción (el evento quedaba
+    // sin traza: ni gate, ni HOLD, ni evaluación).
+    logger.warn(`[FOMO→CONVERGENCE] registerFomoBuy error (@${event.handle} ${event.tokenMint}): ${err.message}`);
   });
 
   // Path 2: BuyEvent ledger (observability only)

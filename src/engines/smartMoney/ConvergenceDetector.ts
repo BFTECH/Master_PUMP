@@ -184,7 +184,10 @@ export class ConvergenceDetectorService {
       event.signature
     );
     if (!firstBuy.isFirst) {
-      // Ignored: repeat BUY (or duplicate event) by the same trader on the same token.
+      // Ignored: repeat BUY (or duplicate event) by the same trader on the same
+      // token. Visible en el resumen periódico de FomoFirstBuyFilter
+      // ([FOMO_FIRST_BUY] stats ... repeatRatio), que es la fuente única de esa
+      // métrica — no se duplica aquí.
       MetricsCollector.incrementFomoFirstBuyRejected();
       return;
     }
