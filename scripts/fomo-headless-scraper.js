@@ -400,6 +400,8 @@ function selectDueHandles(pool, now, limit = PASS_MAX_HANDLES) {
     due: due.length,
     deferred,
     pool: pool.length,
+    // Pool position (1 = best) attached to every poll as latency-probe context.
+    rank: new Map(pool.map((h, i) => [h, i + 1])),
   };
 }
 
@@ -738,7 +740,7 @@ async function sendHeartbeat(info) {
 
 // ─── Forward swaps to the local ingestion API ───────────────────────────────
 const seenSwapIds = new Set();
-async function forwardSwaps(handle, data) {
+async function forwardSwaps(handle, data, probe = null) {
   const swaps = data?.responseObject?.swaps;
   if (!Array.isArray(swaps) || swaps.length === 0) return 0;
   const toSend = [];
@@ -752,7 +754,17 @@ async function forwardSwaps(handle, data) {
 
   try {
     await axios.post(`${LOCAL_API}/api/fomo/trade-event`,
-      { fomoHandle: handle, data: { ...data, responseObject: { swaps: toSend } } },
+      {
+        fomoHandle: handle,
+        // Latency probe (measurement only — nothing in the pipeline reads it to
+        // make decisions): the moment this poll FIRST saw the swaps, which tier
+        // scheduled the poll and where the handle sat in the work-set.
+        detectedAt: new Date().toISOString(),
+        tier: probe ? probe.tier : null,
+        rank: probe ? probe.rank : null,
+        pass: probe ? probe.pass : null,
+        data: { ...data, responseObject: { swaps: toSend } },
+      },
       { timeout: 10000 });
     console.log(`[SCRAPER] → @${handle} ${toSend.length} swaps forwarded`);
   } catch (e) {
@@ -1152,7 +1164,17 @@ async function crawlMode(browser) {
         let newSwaps = 0;
         if (res.data) {
           noteApiSuccess();
-          newSwaps = await forwardSwaps(handle, res.data);
+          // The tier that scheduled THIS poll (read before scheduleNext(), so it
+          // is the frequency the swap was actually waited on — the number the
+          // latency report attributes the detection delay to).
+          // 'baseline' = first poll of a handle we had no state for (it was due
+          // immediately, so no polling tier caused its latency). Labelling it
+          // 'cold' would flatter the cold tier with first-sight timings.
+          newSwaps = await forwardSwaps(handle, res.data, {
+            tier: tierState.has(handle) ? tierOf(handle, Date.now()) : 'baseline',
+            rank: tierInfo && tierInfo.rank ? (tierInfo.rank.get(handle) || null) : null,
+            pass,
+          });
           found += newSwaps;
           totalForwarded += newSwaps;
           recordActivity(handle, newSwaps);

@@ -411,8 +411,18 @@ async function main() {
                               // (monotonic-safe cursor for the feed signal loop;
                               // createdAt is fomo's own trade time and can arrive
                               // out of order → late events were skipped forever).
+                              // detectedAt/latencyProbe are the latency MEASUREMENT
+                              // (primer avistamiento en el poll + capa que lo
+                              // agendó): $setOnInsert para que un re-envío del
+                              // mismo swap no reescriba la primera detección.
                               $setOnInsert: {
                                   ingestedAt: new Date(),
+                                  detectedAt: payload.detectedAt ? new Date(payload.detectedAt) : undefined,
+                                  latencyProbe: (payload.tier || payload.rank || payload.pass) ? {
+                                      tier: payload.tier || null,
+                                      rank: payload.rank || null,
+                                      pass: payload.pass || null,
+                                  } : undefined,
                               },
                           },
                           upsert: true,

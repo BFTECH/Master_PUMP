@@ -39,6 +39,22 @@ export interface IFomoTradeEvent extends Document {
   // status above (the feed is the authoritative realtime activity source).
   feedSignaledAt?: Date;
 
+  // ── Latency probe (measurement ONLY — no decision reads these) ────────────
+  // detectedAt = the moment the scraper poll FIRST returned this swap (set on
+  // insert only, so a re-forward never rewrites the first sighting). Together
+  // with createdAt (trade time), ingestedAt (arrival) and feedSignaledAt
+  // (consumption) it yields the end-to-end freshness chain:
+  //   createdAt → detectedAt → ingestedAt → feedSignaledAt
+  // latencyProbe records the polling tier that scheduled that poll, the handle's
+  // position in the work-set and the pass number, so percentiles can be sliced
+  // per tier (see scripts/fomo-latency-report.js).
+  detectedAt?: Date;
+  latencyProbe?: {
+    tier?: 'hot' | 'warm' | 'cold' | null;
+    rank?: number | null;
+    pass?: number | null;
+  };
+
   // ── Ingestion timestamp (when OUR pipeline received it) ───────────────────
   // createdAt is the trade's ORIGINAL timestamp from fomo (swap.createdAt), which
   // can lag behind ingestion (relay latency / scraper re-crawl), causing the feed
@@ -102,6 +118,8 @@ const FomoTradeEventSchema = new Schema<IFomoTradeEvent>({
 
   feedSignaledAt: { type: Date },
   ingestedAt: { type: Date },
+  detectedAt: { type: Date },
+  latencyProbe: { type: Schema.Types.Mixed },
   rawSwap: { type: Schema.Types.Mixed },
 
   gtSnapshot: {
@@ -126,6 +144,8 @@ FomoTradeEventSchema.index({ processed: 1 });
 // sorted by ingestedAt) that runs every FEED_SIGNAL_POLL_MS — avoids a full collection
 // scan + in-memory sort on the 50k+ event collection (audit point 7).
 FomoTradeEventSchema.index({ feedSignaledAt: 1, ingestedAt: -1 });
+// Serves the latency report window scan (scripts/fomo-latency-report.js).
+FomoTradeEventSchema.index({ ingestedAt: -1, 'latencyProbe.tier': 1 });
 
 // TTL Index: Auto-expire raw swap events after 14 days to keep collection bounded
 FomoTradeEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 14 });
