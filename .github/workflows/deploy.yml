@@ -46,7 +46,7 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           port: ${{ secrets.VPS_SSH_PORT }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          source: "dist/,package.json,package-lock.json,ecosystem.config.js"
+          source: "dist/,package.json,package-lock.json,ecosystem.config.js,scripts/"
           target: "/var/www/master_pump"
           strip_components: 0
 
@@ -68,7 +68,7 @@ jobs:
             ADMIN_CHAT_ID="1100961095"
 
             # Detener procesos PM2 primero para liberar RAM antes de npm install
-            for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers pulse-crons pulse-fomo fomo-resolver-api tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done
+            for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers pulse-crons pulse-fomo fomo-resolver-api fomo-scraper kolscan-trades kolscan-leaderboard tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done
 
             if npm install --omit=dev --no-audit --no-fund && \
                pm2 start ecosystem.config.js --env production; then

@@ -33,12 +33,18 @@ class KolscanTradeIngestor {
     this.ws = null;
     this.wsReconnectTimer = null;
     this.reconnectAttempts = 0;
+    this.isConnected = false;
+    this.lastConnectedAt = null;
+    this.lastEventAt = null;
     this.metrics = {
       received: 0,
       emitted: 0,
       duplicates: 0,
       postErrors: 0,
-      queueDrops: 0
+      queueDrops: 0,
+      lastLatencyMs: null,
+      avgLatencyMs: 0,
+      latencyCount: 0
     };
   }
 
@@ -76,9 +82,16 @@ class KolscanTradeIngestor {
     // Iniciar despachador de la cola
     setInterval(() => this.processQueue(), 50);
 
-    // Logging de métricas cada 60 segundos
+    // Logging de salud y métricas cada 60 segundos
     setInterval(() => {
-      console.log(`[KOLSCAN_TRADES] Stats: recv=${this.metrics.received}, emit=${this.metrics.emitted}, dedup=${this.metrics.duplicates}, err=${this.metrics.postErrors}, qLen=${this.queue.length}`);
+      const timeSinceEventSec = this.lastEventAt ? Math.round((Date.now() - this.lastEventAt) / 1000) : 'none';
+      const latencyStr = this.metrics.avgLatencyMs > 0 ? `${this.metrics.avgLatencyMs}ms` : 'N/A';
+      console.log(`[KOLSCAN_TRADES] Health: ws=${this.isConnected ? 'ONLINE' : 'OFFLINE'} | wallets=${this.activeWallets.size} | lastEvent=${timeSinceEventSec}s ago | avgLatency=${latencyStr}`);
+      console.log(`[KOLSCAN_TRADES] Stats: recv=${this.metrics.received}, emit=${this.metrics.emitted}, dedup=${this.metrics.duplicates}, drops=${this.metrics.queueDrops}, err=${this.metrics.postErrors}, qLen=${this.queue.length}`);
+
+      if (this.isConnected && this.activeWallets.size > 0 && this.lastEventAt && (Date.now() - this.lastEventAt > 10 * 60 * 1000)) {
+        console.warn(`[KOLSCAN_TRADES] [HEALTH_WARN] No trade events received in the last 10 minutes despite active WS connection.`);
+      }
     }, 60000);
   }
 
@@ -92,6 +105,8 @@ class KolscanTradeIngestor {
     this.ws = new WebSocket(PUMPPORTAL_WS_URL);
 
     this.ws.on('open', () => {
+      this.isConnected = true;
+      this.lastConnectedAt = Date.now();
       console.log(`[KOLSCAN_TRADES] WebSocket connected! Subscribing to tracked wallets...`);
       this.reconnectAttempts = 0;
       this.subscribeTrackedWallets();
@@ -107,10 +122,12 @@ class KolscanTradeIngestor {
     });
 
     this.ws.on('error', (err) => {
+      this.isConnected = false;
       console.error(`[KOLSCAN_TRADES] WebSocket error:`, err.message);
     });
 
     this.ws.on('close', (code, reason) => {
+      this.isConnected = false;
       console.warn(`[KOLSCAN_TRADES] WebSocket closed (code=${code}). Reconnecting...`);
       this.scheduleReconnect();
     });
@@ -146,10 +163,13 @@ class KolscanTradeIngestor {
 
   handleMessage(msg) {
     // Estructura esperada de PumpPortal Trade:
-    // { txType: 'buy'|'sell', mint: '...', traderPublicKey: '...', solAmount: 1.5, tokenAmount: 100000, signature: '...' }
+    // { txType: 'buy'|'sell', mint: '...', traderPublicKey: '...', solAmount: 1.5, tokenAmount: 100000, signature: '...', timestamp: ... }
     if (!msg || !msg.txType || !msg.traderPublicKey || !msg.mint) return;
 
+    const receivedAt = Date.now();
+    this.lastEventAt = receivedAt;
     this.metrics.received++;
+
     const traderWallet = msg.traderPublicKey;
     const kolInfo = this.activeWallets.get(traderWallet);
 
@@ -159,6 +179,24 @@ class KolscanTradeIngestor {
     // Solo nos interesan eventos de COMPRA (BUY)
     const isBuy = msg.txType.toLowerCase() === 'buy';
     if (!isBuy) return;
+
+    // Calcular latencia desde el timestamp de la transacción si viene en el payload
+    let txTime = null;
+    if (msg.timestamp) {
+      txTime = new Date(msg.timestamp).getTime();
+    } else if (msg.blockTime) {
+      txTime = Number(msg.blockTime) * 1000;
+    }
+
+    let latencyMs = null;
+    if (txTime && !isNaN(txTime) && txTime <= receivedAt) {
+      latencyMs = Math.max(0, receivedAt - txTime);
+      this.metrics.lastLatencyMs = latencyMs;
+      this.metrics.latencyCount++;
+      this.metrics.avgLatencyMs = Math.round(
+        this.metrics.avgLatencyMs === 0 ? latencyMs : (this.metrics.avgLatencyMs * 0.8 + latencyMs * 0.2)
+      );
+    }
 
     const signature = msg.signature || `${traderWallet}_${msg.mint}_${Date.now()}`;
 
@@ -175,7 +213,7 @@ class KolscanTradeIngestor {
 
     const swapPayload = {
       fomoHandle: kolInfo.handle,
-      detectedAt: new Date().toISOString(),
+      detectedAt: new Date(receivedAt).toISOString(),
       tier: kolInfo.tier || 'SMART_MONEY',
       rank: kolInfo.rank || 99,
       data: {
@@ -191,7 +229,7 @@ class KolscanTradeIngestor {
               outAmount: Math.round(tokenAmount),
               outHumanAmount: tokenAmount,
               provider: 'kolscan',
-              createdAt: new Date(),
+              createdAt: new Date(receivedAt),
               inNetworkId: 1399811149,
               outNetworkId: 1399811149,
               rawSwap: {
@@ -199,7 +237,8 @@ class KolscanTradeIngestor {
                 kolRank: kolInfo.rank,
                 kolName: kolInfo.displayName,
                 winRate: kolInfo.winRate,
-                profitSol: kolInfo.profitSol
+                profitSol: kolInfo.profitSol,
+                ingestLatencyMs: latencyMs
               }
             }
           ]
@@ -222,8 +261,8 @@ class KolscanTradeIngestor {
   enqueue(item) {
     if (this.queue.length >= MAX_QUEUE_SIZE) {
       this.metrics.queueDrops++;
-      this.queue.shift(); // Descartar el más viejo para no fugar memoria
-      console.warn(`[KOLSCAN_TRADES] Queue full (${MAX_QUEUE_SIZE}). Dropped oldest trade.`);
+      this.queue.shift(); // Descartar el más antiguo (FIFO drop) sin bloquear ni fugar RAM
+      console.warn(`[KOLSCAN_TRADES] [QUEUE_OVERFLOW] Queue full (${MAX_QUEUE_SIZE}). Dropped oldest trade. Total drops: ${this.metrics.queueDrops}`);
     }
     this.queue.push(item);
   }

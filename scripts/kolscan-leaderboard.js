@@ -96,15 +96,22 @@ function parseTradersFromHtml(html) {
   const jsonStr = html.substring(start, end);
   const allTraders = JSON.parse(jsonStr);
 
-  // Filtrado de calidad estricto:
+  // Filtrado de calidad flexible:
   // 1. Timeframe = 1 (Diario) preferente, o Timeframe = 7 (Semanal)
-  // 2. PnL > 0 (rentable)
-  // 3. Wins + Losses > 0 (descartar 0/0 - inactivos)
+  // 2. Actividad real: descartar traders sin operaciones (wins === 0 && losses === 0)
+  // 3. No descartar rígidamente por PnL <= 0: para alertas de First-Buy, traders activos con buenas entradas tempranas son valiosos.
+  //    El PnL se usa para modular el qualityScore/reputación, no como hard gate.
   const qualityTraders = [];
   const seenWallets = new Set();
 
-  // Primero los diarios (timeframe 1)
-  const daily = allTraders.filter(t => t.timeframe === 1 && (t.wins > 0 || t.losses > 0) && t.profit > 0);
+  const isCandidate = (t) => {
+    const wins = Number(t.wins) || 0;
+    const losses = Number(t.losses) || 0;
+    return (wins > 0 || losses > 0) && (wins + losses) >= 2;
+  };
+
+  // Primero los diarios activos (timeframe 1)
+  const daily = allTraders.filter(t => t.timeframe === 1 && isCandidate(t));
   for (const t of daily) {
     if (!seenWallets.has(t.wallet_address)) {
       seenWallets.add(t.wallet_address);
@@ -112,12 +119,23 @@ function parseTradersFromHtml(html) {
     }
   }
 
-  // Si faltan, rellenar con semanales consistentes (timeframe 7)
-  const weekly = allTraders.filter(t => t.timeframe === 7 && (t.wins > 0 || t.losses > 0) && t.profit > 0);
+  // Rellenar con semanales activos (timeframe 7)
+  const weekly = allTraders.filter(t => t.timeframe === 7 && isCandidate(t));
   for (const t of weekly) {
     if (!seenWallets.has(t.wallet_address) && qualityTraders.length < 100) {
       seenWallets.add(t.wallet_address);
       qualityTraders.push(t);
+    }
+  }
+
+  // Relleno adicional de respaldo si hay pocos candidatos
+  if (qualityTraders.length < 50) {
+    const others = allTraders.filter(t => (Number(t.wins) > 0 || Number(t.losses) > 0));
+    for (const t of others) {
+      if (!seenWallets.has(t.wallet_address) && qualityTraders.length < 100) {
+        seenWallets.add(t.wallet_address);
+        qualityTraders.push(t);
+      }
     }
   }
 
@@ -158,23 +176,24 @@ async function syncLeaderboardToDb(traders) {
     let tierName = 'SMART_MONEY';
     let reputation = 'TRUSTED';
     let tiers = ['SMART_MONEY'];
+    const pnlModifier = profitSol > 0 ? Math.min(8, Math.round(profitSol / 5)) : -5;
     let qualityScore = 75;
 
     if (rank <= 10) {
       tierName = 'TOP_10';
       reputation = 'ELITE';
       tiers = ['TOP_10', 'SMART_MONEY'];
-      qualityScore = Math.min(99, Math.round(85 + (winRate * 14)));
+      qualityScore = Math.max(70, Math.min(99, Math.round(85 + (winRate * 10) + pnlModifier)));
     } else if (rank <= 50) {
       tierName = 'TOP_50';
-      reputation = 'ELITE';
+      reputation = profitSol > 0 ? 'ELITE' : 'TRUSTED';
       tiers = ['TOP_50', 'SMART_MONEY'];
-      qualityScore = Math.min(95, Math.round(75 + (winRate * 15)));
+      qualityScore = Math.max(60, Math.min(95, Math.round(75 + (winRate * 12) + pnlModifier)));
     } else {
       tierName = 'SMART_MONEY';
-      reputation = 'TRUSTED';
+      reputation = profitSol > 0 ? 'TRUSTED' : 'STANDARD';
       tiers = ['SMART_MONEY'];
-      qualityScore = Math.min(88, Math.round(65 + (winRate * 15)));
+      qualityScore = Math.max(50, Math.min(88, Math.round(65 + (winRate * 12) + pnlModifier)));
     }
 
     // 1. Upsert en SmartWallet
