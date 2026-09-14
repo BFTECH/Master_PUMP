@@ -104,6 +104,50 @@ const COLD_MIN_MS = parseInt(process.env.FOMO_SCRAPER_COLD_MIN_MS || '1800000', 
 const COLD_MAX_MS = parseInt(process.env.FOMO_SCRAPER_COLD_MAX_MS || '3600000', 10);
 const PASS_MAX_HANDLES = parseInt(process.env.FOMO_SCRAPER_PASS_MAX_HANDLES || '60', 10);  // hard bound per pass
 
+// ─── Request budget 3/3: non-metronomic cadence, daily ceiling, coffee breaks ─
+// Three levers on the *shape* of the traffic, not just its volume:
+//   1. Weighted cadence — the wait between passes is drawn from a distribution
+//      instead of a fixed 90s. A metronome with an exact period is a signature
+//      in itself; the mean stays ~95s, so this costs no freshness at all.
+//   2. Daily ceiling — a hard per-24h request budget. When the projected pace
+//      would blow it, the wait stretches (bounded) instead of hammering through
+//      a throttle — grinding during a soft block is what turns it permanent.
+//   3. Coffee breaks — an occasional 3-6 min pause every 20-30 min, like a
+//      person who leaves the tab open and steps away.
+const BUDGET_STATE_FILE = process.env.FOMO_SCRAPER_BUDGET_STATE || path.join(__dirname, '..', 'fomo_scraper_budget.json');
+// 24000/day = 1000 req/h. The current cadence (≈104s wait + ~50s pass, ~53
+// req/pass) implies ~1240 req/h ≈ 30K/day, so this ceiling genuinely bites: it
+// stretches the cycle from ~150s to ~190s (−20% volume) while keeping the HOT
+// detection p95 well under the 349s measured before the tiers. Lower it (e.g.
+// 20000 → cycle ~229s) to be more discreet, raise it (30000 → no stretch at
+// all) to prioritise freshness. 0 = ceiling off.
+const DAY_BUDGET = parseInt(process.env.FOMO_SCRAPER_DAY_BUDGET || '24000', 10); // FOMO API requests per rolling 24h (0 = off)
+const BUDGET_MAX_STRETCH = parseFloat(process.env.FOMO_SCRAPER_BUDGET_MAX_STRETCH || '4');
+const BUDGET_EXHAUSTED_SLEEP_MS = parseInt(process.env.FOMO_SCRAPER_BUDGET_EXHAUSTED_SLEEP_MS || String(15 * 60 * 1000), 10);
+const BREAK_EVERY_MIN_MS = parseInt(process.env.FOMO_SCRAPER_BREAK_EVERY_MIN_MS || String(20 * 60 * 1000), 10);
+const BREAK_EVERY_MAX_MS = parseInt(process.env.FOMO_SCRAPER_BREAK_EVERY_MAX_MS || String(30 * 60 * 1000), 10);
+const BREAK_MIN_MS = parseInt(process.env.FOMO_SCRAPER_BREAK_MIN_MS || String(3 * 60 * 1000), 10);
+const BREAK_MAX_MS = parseInt(process.env.FOMO_SCRAPER_BREAK_MAX_MS || String(6 * 60 * 1000), 10);
+
+// 'ms:weight,…' — weights only need to be proportional (normalised internally).
+function parseCadence(spec, fallback) {
+  const out = [];
+  for (const part of String(spec || '').split(',')) {
+    const [ms, w] = part.split(':');
+    const m = parseInt(ms, 10);
+    const weight = parseFloat(w);
+    if (Number.isFinite(m) && m > 0 && Number.isFinite(weight) && weight > 0) out.push({ ms: m, w: weight });
+  }
+  return out.length > 0 ? out : fallback;
+}
+const CADENCE = parseCadence(process.env.FOMO_SCRAPER_CADENCE, [
+  { ms: 60000, w: 0.30 }, { ms: 90000, w: 0.35 }, { ms: 120000, w: 0.25 }, { ms: 180000, w: 0.10 },
+]); // mean ≈ 97s (before: fixed 90s)
+const PRIORITY_CADENCE = parseCadence(process.env.FOMO_SCRAPER_PRIORITY_CADENCE, [
+  { ms: 45000, w: 0.35 }, { ms: 60000, w: 0.40 }, { ms: 90000, w: 0.25 },
+]); // mean ≈ 62s (before: fixed 60s)
+const randomBetween = (a, b) => a + Math.floor(Math.random() * (Math.max(a, b) - a + 1));
+
 async function fetchWorkSetConfig() {
   try {
     const r = await axios.get(`${LOCAL_API}/api/fomo/work-set-config`, { timeout: 5000 });
@@ -312,6 +356,101 @@ function saveTierState() {
   } catch (e) {
     console.warn(`[SCRAPER] tier state save failed: ${e.message}`);
   }
+}
+
+// ─── Request budget: persisted counters ─────────────────────────────────────
+// Rolling 24h window of the requests actually sent to FOMO's API (only
+// prod-api.fomo.family — Privy token refreshes are a different host and are not
+// counted). Persisted so a restart/crash-loop cannot reset the ceiling and spend
+// 2× the budget unnoticed.
+const budgetState = { spent: 0, windowStart: Date.now(), lastBreakAt: 0, nextBreakAt: 0, passes: 0, lastPassReqs: 0, lastPassMs: 0 };
+let budgetDirty = false;
+let passRequests = 0; // requests spent in the current pass (resets each pass)
+
+function loadBudgetState() {
+  try {
+    if (DAY_BUDGET > 0 && fs.existsSync(BUDGET_STATE_FILE)) {
+      const v = JSON.parse(fs.readFileSync(BUDGET_STATE_FILE, 'utf-8')) || {};
+      budgetState.spent = Number(v.spent) || 0;
+      budgetState.windowStart = Number(v.windowStart) || Date.now();
+      budgetState.lastBreakAt = Number(v.lastBreakAt) || 0;
+      budgetState.nextBreakAt = Number(v.nextBreakAt) || 0;
+      budgetState.passes = Number(v.passes) || 0;
+      budgetState.lastPassReqs = Number(v.lastPassReqs) || 0;
+      budgetState.lastPassMs = Number(v.lastPassMs) || 0;
+      console.log(`[SCRAPER] budget: ${budgetState.spent}/${DAY_BUDGET} requests in the current 24h window (${budgetState.lastPassReqs} req/last pass)`);
+    }
+  } catch (e) {
+    console.warn(`[SCRAPER] budget state load failed: ${e.message}`);
+  }
+}
+
+function saveBudgetState() {
+  if (!budgetDirty) return;
+  try {
+    const tmp = BUDGET_STATE_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(budgetState));
+    fs.renameSync(tmp, BUDGET_STATE_FILE);
+    budgetDirty = false;
+  } catch (e) {
+    console.warn(`[SCRAPER] budget state save failed: ${e.message}`);
+  }
+}
+
+function rollBudgetWindow(now) {
+  if (DAY_BUDGET <= 0) return;
+  if (now - budgetState.windowStart >= 24 * 3600 * 1000) {
+    console.log(`[SCRAPER] budget window rolled — ${budgetState.spent} requests in the previous 24h (ceiling ${DAY_BUDGET}, ${budgetState.passes} passes)`);
+    budgetState.spent = 0;
+    budgetState.windowStart = now;
+    budgetState.passes = 0;
+    budgetDirty = true;
+  }
+}
+
+// Single accounting point for every FOMO API request we make.
+function noteRequests(n) {
+  const count = Number(n) || 0;
+  if (count <= 0) return;
+  passRequests += count;
+  if (DAY_BUDGET > 0) {
+    budgetState.spent += count;
+    budgetDirty = true;
+  }
+}
+
+// Weighted draw: same mean as the old fixed interval, non-metronomic shape.
+function drawCadence(isFullPass) {
+  const table = isFullPass ? CADENCE : PRIORITY_CADENCE;
+  const total = table.reduce((a, o) => a + o.w, 0);
+  let r = Math.random() * total;
+  for (const o of table) { r -= o.w; if (r <= 0) return o.ms; }
+  return table[table.length - 1].ms;
+}
+
+// Stretches the wait when the projected pace would exhaust the ceiling before
+// the window ends. Uses the LAST pass's real request count (not a guess), so a
+// pass that only polled 12 handles does not reserve budget for 60.
+function budgetAdjustedWait(baseMs, now) {
+  if (DAY_BUDGET <= 0) return baseMs;
+  const remaining = DAY_BUDGET - budgetState.spent;
+  if (remaining <= 0) return BUDGET_EXHAUSTED_SLEEP_MS;
+  const hoursLeft = Math.max(0.05, (budgetState.windowStart + 24 * 3600 * 1000 - now) / 3600000);
+  const allowedPerHour = remaining / hoursLeft;
+  const nextCost = Math.max(1, budgetState.lastPassReqs || 1);
+  // The budget caps the whole CYCLE (wait + pass), not just the wait: using the
+  // wait alone would land ~20% under the ceiling because the pass itself also
+  // spends. lastPassMs is the measured duration of the previous pass.
+  const cycleNeeded = (nextCost / allowedPerHour) * 3600000;
+  const waitNeeded = cycleNeeded - (budgetState.lastPassMs || 0);
+  return Math.min(Math.max(baseMs, waitNeeded), baseMs * BUDGET_MAX_STRETCH);
+}
+
+// Returns the break length in ms when one is due (0 otherwise).
+function dueBreakMs(now) {
+  if (BREAK_MAX_MS <= 0 || BREAK_MAX_MS < BREAK_MIN_MS) return 0;
+  if (!budgetState.nextBreakAt) budgetState.nextBreakAt = now + randomBetween(BREAK_EVERY_MIN_MS, BREAK_EVERY_MAX_MS);
+  return now >= budgetState.nextBreakAt ? randomBetween(BREAK_MIN_MS, BREAK_MAX_MS) : 0;
 }
 
 // Last trade time of a handle, straight from the swaps payload (swap.createdAt
@@ -637,20 +776,23 @@ async function fetchSwaps(page, token, handle, cachedId = null) {
     };
     let id = cachedId || null;
     let address = null;
+    // reqs = real HTTP calls this poll costs, reported to the Node side for the
+    // daily budget. With a cached userId it is 1 (/swaps only).
+    const reqs = cachedId ? 1 : 2;
     if (!id) {
       const u = await fetch(`${api}/v2/users/userHandle/${handle}`, { headers: H });
-      if (u.status !== 200) return { error: 'userHandle status ' + u.status };
+      if (u.status !== 200) return { error: 'userHandle status ' + u.status, reqs: 1 };
       const ud = await u.json();
       id = ud?.responseObject?.id;
-      if (!id) return { error: 'no userId for ' + handle };
+      if (!id) return { error: 'no userId for ' + handle, reqs: 1 };
       // FOMO's authoritative wallet for this handle (the user's connected/identity
       // wallet). Resolved even when the handle has no recent swaps.
       address = ud?.responseObject?.address || null;
     }
     const s = await fetch(`${api}/v2/users/${id}/swaps`, { headers: H });
-    if (s.status !== 200) return { error: 'swaps status ' + s.status, id };
+    if (s.status !== 200) return { error: 'swaps status ' + s.status, id, reqs };
     const sd = await s.json();
-    return { id, address, data: sd };
+    return { id, address, data: sd, reqs };
   }, { api: FOMO_API, token, handle, cachedId });
 }
 
@@ -712,6 +854,7 @@ async function refreshLeaderboard(page, token, limit = PRIORITY_SIZE, force = fa
     return leaderboardHandles;
   }
   try {      const r = await fetchLeaderboard(page, token, limit);
+    noteRequests(1); // the leaderboard endpoint was actually hit (not the TTL cache)
     if (r && !r.error && Array.isArray(r.rows) && r.rows.length > 0) {
       noteApiSuccess();
       leaderboardHandles = r.rows.slice(0, limit);
@@ -939,9 +1082,11 @@ async function crawlMode(browser) {
   console.log(`[SCRAPER] crawl handles (${handles.length}): ${handles.slice(0, 10).join(', ')}${handles.length > 10 ? ' …' : ''}`);
 
   // Request-budget state (survives restarts: the known userIds, the polling
-  // tiers and the next-due schedule of every handle).
+  // tiers, the next-due schedule of every handle and the 24h request budget).
   loadIdentityCache();
   loadTierState();
+  loadBudgetState();
+  rollBudgetWindow(Date.now());
 
   const page = await browser.newPage();
   await setupPage(page);
@@ -1075,6 +1220,9 @@ async function crawlMode(browser) {
     }
 
     let found = 0;
+    passRequests = 0; // per-pass request accounting for the daily budget
+    const passStartMs = Date.now();
+    rollBudgetWindow(passStartMs);
 
     // ── Work-set refresh: re-read the bot config every pass (cheap localhost
     // call) so a change from the bot applies within one crawl cycle. Rebuild the
@@ -1133,11 +1281,16 @@ async function crawlMode(browser) {
       } catch (e) {
         console.error(`[SCRAPER] @${handle} fetch error: ${e.message}`);
         res = null;
+        // A failed poll still cost a request: count it (1, the conservative side).
+        noteRequests(1);
         // The browser/renderer is gone: stop burning the pass and relaunch now
         // instead of waiting for the token to go stale (up to ~1h of nothing).
         if (isDetachedFrame(e) || isDeadPageError(e)) { deadPage = true; break; }
       }
       if (res) {
+        // Budget accounting: 1 request per poll with a cached userId (2 only on
+        // the once-a-day re-resolve). Counted even when the poll errored.
+        noteRequests(res.reqs || 1);
         if (res.error) {
           // A restricted/blocked account answers 401/403 here while the JWT is
           // still valid. Log it (capped) and report it in the heartbeat so this
@@ -1186,10 +1339,14 @@ async function crawlMode(browser) {
       await sleep(HANDLE_DELAY_MS + jitter(HANDLE_JITTER_MS));
     }
 
-    console.log(`[SCRAPER] pass #${pass} done — ${found} new swaps (total ${totalForwarded})`);
+    console.log(`[SCRAPER] pass #${pass} done — ${found} new swaps (total ${totalForwarded}); ${passRequests} FOMO API requests this pass`);
     // Persist the request-budget state once per pass (atomic; cheap).
+    budgetState.lastPassReqs = passRequests;
+    budgetState.lastPassMs = Date.now() - passStartMs;
+    budgetState.passes += 1;
     saveIdentityCache();
     saveTierState();
+    saveBudgetState();
 
     // Heartbeat after every pass → ScraperHealthCron can detect crash/stale session.
     await sendHeartbeat({
@@ -1204,6 +1361,11 @@ async function crawlMode(browser) {
       refreshFailing: false, // explicit: a completed pass means the refresh is working
       apiFailStatus,
       apiFailCount,
+      // Request budget: what the scraper actually spent in the rolling 24h and
+      // what the last pass cost, so ScraperHealthCron can flag a runaway pace.
+      requests24h: budgetState.spent,
+      dayBudget: DAY_BUDGET,
+      lastPassReqs: budgetState.lastPassReqs,
     });
 
     // Self-healing: the renderer died while crawling → relaunch and keep going.
@@ -1213,7 +1375,29 @@ async function crawlMode(browser) {
     }
 
     if (ONCE) break;
-    await sleep((isFullPass ? CRAWL_INTERVAL_MS : PRIORITY_INTERVAL_MS) + jitter(PASS_JITTER_MS));
+
+    // Final wait = weighted (non-metronomic) base + jitter, stretched by the
+    // daily ceiling, plus an occasional coffee break.
+    const baseWait = drawCadence(isFullPass) + jitter(PASS_JITTER_MS);
+    const nowWait = Date.now();
+    rollBudgetWindow(nowWait);
+    const waitMs = budgetAdjustedWait(baseWait, nowWait);
+    const breakMs = dueBreakMs(nowWait);
+    if (breakMs > 0) {
+      console.log(`[SCRAPER] pausa de ${(breakMs / 60000).toFixed(1)} min (presupuesto 24h ${budgetState.spent}/${DAY_BUDGET} req)`);
+      // Schedule the NEXT break before sleeping: if the process dies during the
+      // pause, the restart must not treat the same break as still due.
+      budgetState.lastBreakAt = Date.now();
+      budgetState.nextBreakAt = budgetState.lastBreakAt + randomBetween(BREAK_EVERY_MIN_MS, BREAK_EVERY_MAX_MS);
+      budgetDirty = true;
+      saveBudgetState();
+      await sleep(breakMs);
+    }
+    if (DAY_BUDGET > 0 && waitMs > baseWait * 1.15) {
+      console.log(`[SCRAPER] cadencia estirada a ${Math.round(waitMs / 1000)}s (presupuesto 24h ${budgetState.spent}/${DAY_BUDGET} req)`);
+    }
+    saveBudgetState();
+    await sleep(waitMs);
   }
 
   console.log('[SCRAPER] pass complete.');
