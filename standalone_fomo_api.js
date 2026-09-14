@@ -26,7 +26,7 @@ const tokenSnapCache = new Map(); // token → { at, snapshot }
 // Bound the snapshot cache to avoid unbounded heap growth (OOM). The dedup
 // only needs ~60s freshness, but we keep a small 5-min buffer plus a hard cap.
 const SNAP_CACHE_TTL_MS = 5 * 60 * 1000;
-const SNAP_CACHE_MAX = 50;
+const SNAP_CACHE_MAX = 20;
 
 function pruneTokenSnapCache() {
   const now = Date.now();
@@ -298,40 +298,46 @@ async function main() {
             { new: true }
           );
 
-          // 2. Upsert the active identity. NOTE: we do NOT use setActiveWallet
-          //    here — it mixes $setOnInsert.previousWallets with $addToSet on the
-          //    same path, which MongoDB rejects on wallet rotation.
-          const identity = await FomoIdentity.findOneAndUpdate(
-            { handle, wallet: address },
-            {
-              $set: {
-                isActive: true,
-                verified: true,
-                verificationSource: 'fomoscan_extension', // same field the extension reads
-                source: 'fomoscan',
-                asOf: payload.evidence?.observedAt ? new Date(payload.evidence.observedAt) : new Date(),
-                lastVerifiedAt: new Date(),
-                lastUpdated: new Date(),
-              },
-              $setOnInsert: {
-                handle,
-                wallet: address,
-                firstSeenAt: new Date(),
-                discoveredAt: new Date(),
-                tiers: ['VERIFIED'],
-                previousWallets: [],
-                previousHandles: [],
-              },
-            },
-            { upsert: true, new: true }
-          );
-
-          // 3. Record the wallet rotation on the new identity's history.
-          if (prevActive && prevActive.wallet) {
-            await FomoIdentity.updateOne(
-              { _id: identity._id },
-              { $addToSet: { previousWallets: prevActive.wallet } }
-            );
+          // 2. Find or create the identity by wallet (wallet is uniquely indexed).
+          // Finding by { handle, wallet } with upsert caused E11000 duplicate key error
+          // when the wallet already existed under a previous handle.
+          let identity = await FomoIdentity.findOne({ wallet: address });
+          if (identity) {
+            const prevHandle = identity.handle;
+            identity.handle = handle;
+            identity.isActive = true;
+            identity.verified = true;
+            identity.verificationSource = 'fomoscan_extension';
+            identity.source = 'fomoscan';
+            identity.asOf = payload.evidence?.observedAt ? new Date(payload.evidence.observedAt) : new Date();
+            identity.lastVerifiedAt = new Date();
+            identity.lastUpdated = new Date();
+            if (prevHandle && prevHandle !== handle) {
+              if (!Array.isArray(identity.previousHandles)) identity.previousHandles = [];
+              if (!identity.previousHandles.includes(prevHandle)) identity.previousHandles.push(prevHandle);
+            }
+            if (prevActive && prevActive.wallet) {
+              if (!Array.isArray(identity.previousWallets)) identity.previousWallets = [];
+              if (!identity.previousWallets.includes(prevActive.wallet)) identity.previousWallets.push(prevActive.wallet);
+            }
+            await identity.save();
+          } else {
+            identity = await FomoIdentity.create({
+              handle,
+              wallet: address,
+              isActive: true,
+              verified: true,
+              verificationSource: 'fomoscan_extension',
+              source: 'fomoscan',
+              asOf: payload.evidence?.observedAt ? new Date(payload.evidence.observedAt) : new Date(),
+              firstSeenAt: new Date(),
+              discoveredAt: new Date(),
+              lastVerifiedAt: new Date(),
+              lastUpdated: new Date(),
+              tiers: ['VERIFIED'],
+              previousWallets: prevActive?.wallet ? [prevActive.wallet] : [],
+              previousHandles: [],
+            });
           }
 
           console.log(`[STANDALONE] ✅ identity-resolve @${handle} → ${address.substring(0, 12)}...`);
