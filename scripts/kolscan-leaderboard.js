@@ -65,80 +65,74 @@ function fetchHtml(url) {
 }
 
 function parseTradersFromHtml(html) {
-  const key = '"initLeaderboard":';
-  const idx = html.indexOf(key);
-  if (idx === -1) {
-    throw new Error('Key "initLeaderboard" not found in Kolscan HTML');
-  }
-
-  const start = html.indexOf('[', idx);
-  if (start === -1) {
-    throw new Error('Could not find start "[" of initLeaderboard');
-  }
-
-  let depth = 0;
-  let end = -1;
-  for (let i = start; i < html.length; i++) {
-    if (html[i] === '[') depth++;
-    else if (html[i] === ']') {
-      depth--;
-      if (depth === 0) {
-        end = i + 1;
-        break;
-      }
-    }
-  }
-
-  if (end === -1) {
-    throw new Error('Could not find matching closing "]" for initLeaderboard');
-  }
-
-  const jsonStr = html.substring(start, end);
-  const allTraders = JSON.parse(jsonStr);
-
-  // Filtrado de calidad flexible:
-  // 1. Timeframe = 1 (Diario) preferente, o Timeframe = 7 (Semanal)
-  // 2. Actividad real: descartar traders sin operaciones (wins === 0 && losses === 0)
-  // 3. No descartar rígidamente por PnL <= 0: para alertas de First-Buy, traders activos con buenas entradas tempranas son valiosos.
-  //    El PnL se usa para modular el qualityScore/reputación, no como hard gate.
   const qualityTraders = [];
   const seenWallets = new Set();
+  const profilesMap = new Map();
 
-  const isCandidate = (t) => {
-    const wins = Number(t.wins) || 0;
-    const losses = Number(t.losses) || 0;
-    return (wins > 0 || losses > 0) && (wins + losses) >= 2;
-  };
-
-  // Primero los diarios activos (timeframe 1)
-  const daily = allTraders.filter(t => t.timeframe === 1 && isCandidate(t));
-  for (const t of daily) {
-    if (!seenWallets.has(t.wallet_address)) {
-      seenWallets.add(t.wallet_address);
-      qualityTraders.push(t);
-    }
-  }
-
-  // Rellenar con semanales activos (timeframe 7)
-  const weekly = allTraders.filter(t => t.timeframe === 7 && isCandidate(t));
-  for (const t of weekly) {
-    if (!seenWallets.has(t.wallet_address) && qualityTraders.length < 100) {
-      seenWallets.add(t.wallet_address);
-      qualityTraders.push(t);
-    }
-  }
-
-  // Relleno adicional de respaldo si hay pocos candidatos
-  if (qualityTraders.length < 50) {
-    const others = allTraders.filter(t => (Number(t.wins) > 0 || Number(t.losses) > 0));
-    for (const t of others) {
-      if (!seenWallets.has(t.wallet_address) && qualityTraders.length < 100) {
-        seenWallets.add(t.wallet_address);
-        qualityTraders.push(t);
+  // 1. Extraer metadatos complementarios (Twitter, Telegram) si vienen en el stream Next.js
+  const profileMatches = html.matchAll(/\{"wallet_address":"([1-9A-HJ-NP-Za-km-z]{32,44})"[^\}]+\}/g);
+  for (const m of profileMatches) {
+    try {
+      const obj = JSON.parse(m[0]);
+      if (obj.wallet_address) {
+        profilesMap.set(obj.wallet_address, obj);
       }
+    } catch (_) {}
+  }
+
+  // 2. Extraer filas renderizadas en el SSR de Leaderboard
+  const rowRegex = /href="\/account\/([1-9A-HJ-NP-Za-km-z]{32,44})(?:\?timeframe=\d+)?"[\s\S]*?<h1[^>]*>([^<]+)<\/h1>[\s\S]*?<p[^>]*>(\d+)<\/p>\s*\/\s*<p[^>]*>(\d+)<\/p>[\s\S]*?([+-]?[\d,.]+)\s*(?:<!--\s*-->\s*)?Sol/g;
+  const rows = [...html.matchAll(rowRegex)];
+
+  for (const r of rows) {
+    const wallet = r[1];
+    if (seenWallets.has(wallet)) continue;
+    seenWallets.add(wallet);
+
+    const name = r[2].trim();
+    const wins = parseInt(r[3], 10) || 0;
+    const losses = parseInt(r[4], 10) || 0;
+    const profitClean = r[5].replace(/,/g, '');
+    const profit = parseFloat(profitClean) || 0;
+
+    const extra = profilesMap.get(wallet) || {};
+
+    qualityTraders.push({
+      wallet_address: wallet,
+      name: name || extra.name || `trader_${wallet.slice(0, 6)}`,
+      wins: wins,
+      losses: losses,
+      profit: profit,
+      twitter: extra.twitter || null,
+      telegram: extra.telegram || null,
+      timeframe: 1
+    });
+  }
+
+  // 3. Si por alguna variación del HTML no coincidió el regex de fila pero tenemos perfiles JSON:
+  if (qualityTraders.length === 0 && profilesMap.size > 0) {
+    for (const [wallet, p] of profilesMap.entries()) {
+      if (seenWallets.has(wallet)) continue;
+      seenWallets.add(wallet);
+      qualityTraders.push({
+        wallet_address: wallet,
+        name: p.name || `trader_${wallet.slice(0, 6)}`,
+        wins: 1,
+        losses: 0,
+        profit: 10,
+        twitter: p.twitter || null,
+        telegram: p.telegram || null,
+        timeframe: 1
+      });
+      if (qualityTraders.length >= 100) break;
     }
   }
 
+  if (qualityTraders.length === 0) {
+    throw new Error('No traders could be extracted from Kolscan HTML (neither HTML rows nor JSON stream)');
+  }
+
+  console.log(`[KOLSCAN_LB] Successfully parsed ${qualityTraders.length} traders from Kolscan SSR.`);
   return qualityTraders;
 }
 

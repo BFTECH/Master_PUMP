@@ -50,6 +50,11 @@ class ScraperHealthCron {
   }
 
   public start(): void {
+    if (config.signalProvider !== 'fomo') {
+      logger.info(`[SCRAPER_HEALTH] signalProvider is '${config.signalProvider}'. Skipping fomo-scraper health check.`);
+      return;
+    }
+
     cron.schedule('*/5 * * * *', async () => {
       if (this.isRunning) return;
       this.isRunning = true;

@@ -1,0 +1,281 @@
+{
+  "updatedAt": "2026-09-14T18:10:00.000Z",
+  "count": 25,
+  "wallets": [
+    {
+      "wallet": "5YRgrP3mjGzrzirYYN5HAQH19cTYREYwGxW6XRJQUzij",
+      "handle": "slingoor",
+      "displayName": "slingoor",
+      "rank": 1,
+      "tier": "TOP_10",
+      "winRate": 0.2287,
+      "profitSol": 2418.89,
+      "twitter": "https://x.com/slingoor",
+      "telegram": null
+    },
+    {
+      "wallet": "J6TDXvarvpBdPXTaTU8eJbtso1PUCYKGkVtMKUUY8iEa",
+      "handle": "pain",
+      "displayName": "Pain",
+      "rank": 2,
+      "tier": "TOP_10",
+      "winRate": 0.2,
+      "profitSol": 1061.77,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "DemfvB4iwd3NmVquvWqWbB92yVZWFFqybqBeJGdyEeM6",
+      "handle": "japbitch",
+      "displayName": "japbitch",
+      "rank": 3,
+      "tier": "TOP_10",
+      "winRate": 0.5,
+      "profitSol": 304.77,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "4vw54BmAogeRV3vPKWyFet5yf8DTLcREzdSzx4rw9Ud9",
+      "handle": "decu",
+      "displayName": "decu",
+      "rank": 4,
+      "tier": "TOP_10",
+      "winRate": 0.6202,
+      "profitSol": 197.29,
+      "twitter": "https://x.com/notdecu",
+      "telegram": "https://t.me/DecusCalls"
+    },
+    {
+      "wallet": "4DdrfiDHpmx55i4SPssxVzS9ZaKLb8qr45NKY9Er9nNh",
+      "handle": "mr_frog",
+      "displayName": "Mr. Frog",
+      "rank": 5,
+      "tier": "TOP_10",
+      "winRate": 0.9323,
+      "profitSol": 160.66,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "AuPp4YTMTyqxYXQnHc5KUc6pUuCSsHQpBJhgnD45yqrf",
+      "handle": "dani",
+      "displayName": "Dani",
+      "rank": 6,
+      "tier": "TOP_10",
+      "winRate": 0.5,
+      "profitSol": 150.17,
+      "twitter": "https://x.com/DaniWorldwide",
+      "telegram": null
+    },
+    {
+      "wallet": "Bi4rd5FH5bYEN8scZ7wevxNZyNmKHdaBcvewdPFxYdLt",
+      "handle": "theo",
+      "displayName": "theo",
+      "rank": 7,
+      "tier": "TOP_10",
+      "winRate": 0.5271,
+      "profitSol": 115.58,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "CyaE1VxvBrahnPWkqm5VsdCvyS2QmNht2UFrKJHga54o",
+      "handle": "cented",
+      "displayName": "Cented",
+      "rank": 8,
+      "tier": "TOP_10",
+      "winRate": 0.5238,
+      "profitSol": 98.56,
+      "twitter": "https://x.com/Cented7",
+      "telegram": null
+    },
+    {
+      "wallet": "ADC1QV9raLnGGDbnWdnsxazeZ4Tsiho4vrWadYswA2ph",
+      "handle": "ducky",
+      "displayName": "Ducky",
+      "rank": 9,
+      "tier": "TOP_10",
+      "winRate": 0.5,
+      "profitSol": 94.19,
+      "twitter": "https://x.com/zXDuckyXz",
+      "telegram": null
+    },
+    {
+      "wallet": "CAPn1yH4oSywsxGU456jfgTrSSUidf9jgeAnHceNUJdw",
+      "handle": "cap",
+      "displayName": "cap",
+      "rank": 10,
+      "tier": "TOP_10",
+      "winRate": 0.4865,
+      "profitSol": 93.49,
+      "twitter": "https://x.com/himothy",
+      "telegram": "https://t.me/capskitchen"
+    },
+    {
+      "wallet": "67Nwfi9hgwqhxGoovT2JGLU67uxfomLwQAWncjXXzU6U",
+      "handle": "silver",
+      "displayName": "Silver",
+      "rank": 11,
+      "tier": "TOP_50",
+      "winRate": 0.4074,
+      "profitSol": 79.21,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "ardinRsN1mNYVeoJWTBsWeYeXvuR9UUDGMsCDKpb6AT",
+      "handle": "trunoest",
+      "displayName": "trunoest",
+      "rank": 12,
+      "tier": "TOP_50",
+      "winRate": 0.602,
+      "profitSol": 74.11,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "89HbgWduLwoxcofWpmn1EiF9wEdpgkNDEyPjzZ72mkDi",
+      "handle": "alxcooks",
+      "displayName": "AlxCooks",
+      "rank": 13,
+      "tier": "TOP_50",
+      "winRate": 0.375,
+      "profitSol": 65.4,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "AstaWuJuQiAS3AfqmM3xZxrJhkkZNXtW4VyaGQfqV6JL",
+      "handle": "asta",
+      "displayName": "asta",
+      "rank": 14,
+      "tier": "TOP_50",
+      "winRate": 0.5,
+      "profitSol": 59.32,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "EeXvxkcGqMDZeTaVeawzxm9mbzZwqDUMmfG3bF7uzumH",
+      "handle": "milito",
+      "displayName": "milito",
+      "rank": 15,
+      "tier": "TOP_50",
+      "winRate": 0.3333,
+      "profitSol": 58.54,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "As7HjL7dzzvbRbaD3WCun47robib2kmAKRXMvjHkSMB5",
+      "handle": "otta",
+      "displayName": "Otta",
+      "rank": 16,
+      "tier": "TOP_50",
+      "winRate": 0.3077,
+      "profitSol": 58.37,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "4yo9CUuTBbds9NFhZd4MzPiZZkUvveXdTnAH8qMsE8ku",
+      "handle": "gfree",
+      "displayName": "Gfree",
+      "rank": 17,
+      "tier": "TOP_50",
+      "winRate": 0.3239,
+      "profitSol": 57.89,
+      "twitter": "https://x.com/G_free9",
+      "telegram": null
+    },
+    {
+      "wallet": "iPUp3qkm39ycMGbywWFMUyvaDhiiPGXeWXaDtmHNe6C",
+      "handle": "nikolas",
+      "displayName": "Nikolas (aura arc)",
+      "rank": 18,
+      "tier": "TOP_50",
+      "winRate": 0.3333,
+      "profitSol": 56.38,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "98T65wcMEjoNLDTJszBHGZEX75QRe8QaANXokv4yw3Mp",
+      "handle": "leck",
+      "displayName": "Leck",
+      "rank": 19,
+      "tier": "TOP_50",
+      "winRate": 0.5217,
+      "profitSol": 55.32,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "8nqtxpFpuXwfXG4pBLsDkkuMMPK9FjSkBMCn542HiM3v",
+      "handle": "dov_7",
+      "displayName": "dov 7",
+      "rank": 20,
+      "tier": "TOP_50",
+      "winRate": 0.4615,
+      "profitSol": 55.27,
+      "twitter": "https://x.com/dovvvv7",
+      "telegram": null
+    },
+    {
+      "wallet": "J9TYAsWWidbrcZybmLSfrLzryANf4CgJBLdvwdGuC8MB",
+      "handle": "johnson",
+      "displayName": "Johnson",
+      "rank": 21,
+      "tier": "TOP_50",
+      "winRate": 0.4615,
+      "profitSol": 49.54,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "FqamE7xrahg7FEWoByrx1o8SeyHt44rpmE6ZQfT7zrve",
+      "handle": "eustazz",
+      "displayName": "EustazZ",
+      "rank": 22,
+      "tier": "TOP_50",
+      "winRate": 0.6173,
+      "profitSol": 47.83,
+      "twitter": "https://x.com/Eustazzeus",
+      "telegram": "https://t.me/EustazzCooks"
+    },
+    {
+      "wallet": "EaVboaPxFCYanjoNWdkxTbPvt57nhXGu5i6m9m6ZS2kK",
+      "handle": "danny",
+      "displayName": "danny",
+      "rank": 23,
+      "tier": "TOP_50",
+      "winRate": 0.1579,
+      "profitSol": 46.34,
+      "twitter": "https://x.com/cladzsol",
+      "telegram": null
+    },
+    {
+      "wallet": "DKgvpfttzmJqZXdavDwTxwSVkajibjzJnN2FA99dyciK",
+      "handle": "trader_dkgvpf",
+      "displayName": "DKgvpfttzmJqZXdavDwTxwSVkajibjzJnN2FA99dyciK",
+      "rank": 24,
+      "tier": "TOP_50",
+      "winRate": 0.5,
+      "profitSol": 45.0,
+      "twitter": null,
+      "telegram": null
+    },
+    {
+      "wallet": "FzVQSzj8JJr6WMGqbUHzx2XH1KkrfxRrRPv6WcbbZmND",
+      "handle": "dustnukes",
+      "displayName": "DustNukes",
+      "rank": 25,
+      "tier": "TOP_50",
+      "winRate": 0.45,
+      "profitSol": 42.0,
+      "twitter": "https://x.com/DustNukes",
+      "telegram": "https://t.me/dustsdungeon"
+    }
+  ]
+}

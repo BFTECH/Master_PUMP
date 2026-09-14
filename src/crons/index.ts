@@ -1,6 +1,7 @@
 import { connectDB } from '../utils/db';
 import { logger } from '../shared/logger';
 import { startMemoryMonitoring } from '../shared/memMonitor';
+import { config } from '../shared/config';
 
 // ─── PROCESS-LEVEL CRASH GUARDS ──────────────────────────────────────────────
 process.on('unhandledRejection', (reason: any) => {
@@ -80,8 +81,10 @@ async function startCrons() {
   // Start Weekly Consolidated Class Report cron (Sundays at 7:30 PM VET / America/Caracas)
   weeklyClassReportCron.start();
 
-  // Start FOMO scraper health cron (alerts if the headless scraper goes down or loses session)
-  scraperHealthCron.start();
+  // Start FOMO scraper health cron (only when FOMO is the active signal provider)
+  if (config.signalProvider === 'fomo') {
+    scraperHealthCron.start();
+  }
 
   // Start fomo-resolver-api health cron (alerts on OOM restart bursts or heap near ceiling)
   resolverApiHealthCron.start();
