@@ -122,8 +122,11 @@ class FomoAlertService {
           }
         }
 
-        // Dual Channel Routing: Send FOMO & CONVERGENCE to Free Channel with VIP conversion banner
-        const isFreeEligible = intelligence.signalClass === 'FOMO' || intelligence.signalClass === 'CONVERGENCE';
+        // Dual Channel Routing: Send FOMO, CONVERGENCE & FOMO_SMART_MONEY to Free Channel with VIP conversion banner
+        const isFreeEligible =
+          intelligence.signalClass === 'FOMO' ||
+          intelligence.signalClass === 'CONVERGENCE' ||
+          intelligence.signalClass === 'FOMO_SMART_MONEY';
         const freeChatId = config.fomoFreeChatId;
         if (this.bot && freeChatId && isFreeEligible) {
           this.sendOrUpdateFreeAlert(item, signalType, intelligence, freeChatId, keyboard).catch(err => {
