@@ -8,7 +8,7 @@ if [ -z "$REPO" ]; then
     exit 1
 fi
 
-GH_TOKEN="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"
+GH_TOKEN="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"
 PRIVATE_KEY_PATH="/root/.ssh/id_rsa_github"
 VPS_HOST="3.236.84.175"
 VPS_USER="root"

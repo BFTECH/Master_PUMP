@@ -138,5 +138,5 @@ El pipeline FOMO es la única fuente de señales. Reglas clave que NO debes romp
 
 *   **GitHub Personal Access Token (PAT):**
     The current active token for repository operations (e.g., `git push`) is:
-    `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`
+    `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`
     Always use this token when updating remote URLs or interacting with GitHub.
