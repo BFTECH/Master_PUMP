@@ -1134,14 +1134,11 @@ async function crawlMode(browser) {
       await safeGoto(pageRef, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
       return t; // null → no fresh token (session likely expired)
     } catch (e) {
-      // A detached-frame / crashed-target failure means the page is gone for
-      // good: retrying it forever is what caused the 3-day outage, so relaunch
-      // the whole browser instead (no-op when it is just a transient nav error).
+      // When the page is dead (detached frame / crashed target), don't try to
+      // relaunch here — doing so consumed the 60s cooldown and prevented the
+      // main loop's relaunch from firing. Let the consecutiveRefreshFailures
+      // counter in the main loop handle escalation to relaunch → process.exit.
       console.error(`[SCRAPER] reBootstrap failed (${e.message}) — skipping pass`);
-      if (isDetachedFrame(e) || isDeadPageError(e)) {
-        const tok = await relaunchBrowser(`reBootstrap: ${String(e.message).slice(0, 60)}`);
-        if (tok) return tok;
-      }
       await sleep(2000);
       try {
         await safeGoto(pageRef, 'about:blank', { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
@@ -1203,12 +1200,20 @@ async function crawlMode(browser) {
         // A dead renderer can never refresh: relaunch the browser instead of
         // looping on an unusable page until someone notices.
         if (consecutiveRefreshFailures >= RELAUNCH_AFTER_REFRESH_FAILURES) {
+          // Terminal escalation: after 3× the relaunch threshold (default 9
+          // consecutive failures), exit so PM2 restarts with a clean state.
+          if (consecutiveRefreshFailures >= RELAUNCH_AFTER_REFRESH_FAILURES * 3) {
+            console.error(`[SCRAPER] ☠️  ${consecutiveRefreshFailures} consecutive refresh failures — exiting for PM2 restart`);
+            process.exit(1);
+          }
           const tok = await relaunchBrowser(`${consecutiveRefreshFailures} refrescos fallidos seguidos`);
-          consecutiveRefreshFailures = 0;
           if (tok) {
+            consecutiveRefreshFailures = 0;
             token = tok;
             continue; // fresh page+token → crawl immediately
           }
+          // Do NOT reset consecutiveRefreshFailures here — the relaunch failed,
+          // so the counter must keep climbing toward the terminal exit threshold.
         }
         if (ONCE) break;
         await sleep(CRAWL_INTERVAL_MS);
