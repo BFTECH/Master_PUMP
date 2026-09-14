@@ -118,6 +118,7 @@ export const config = {
   // The swap FEED is the authoritative realtime activity source: the on-chain
   // wallet monitor watches FomoIdentity.wallet (the user's CONNECTED/identity
   // wallet), which is mostly dormant on-chain — trades execute via FOMO's relay.
+  signalProvider: process.env.SIGNAL_PROVIDER || 'kolscan', // 'kolscan' | 'fomo' | 'disabled'
   feedSignalEnabled: process.env.FEED_SIGNAL !== 'false', // Default true
   feedSignalPollIntervalMs: parseInt(process.env.FEED_SIGNAL_POLL_MS || '10000', 10), // 10s
   feedSignalWindowMs: parseInt(process.env.FEED_SIGNAL_WINDOW_MS || '300000', 10), // 5m lookback on boot

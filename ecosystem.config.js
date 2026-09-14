@@ -97,6 +97,7 @@ module.exports = {
         FOMO_POLL_INTERVAL_MS: process.env.FOMO_POLL_INTERVAL_MS || '500',
         FOMO_WALLET_MONITOR: 'false',
         FEED_SIGNAL: 'true',
+        SIGNAL_PROVIDER: process.env.SIGNAL_PROVIDER || 'kolscan',
         // On-chain attribution engine (GeckoTerminal + getParsedTransaction) is
         // no longer needed — handles are resolved directly from the FOMO API by
         // the scraper. Disabled to stop its RPC consumption.
@@ -168,13 +169,26 @@ module.exports = {
       },
     },
     {
-      name: 'fomo-scraper',
-      // Wrapper de bash: pone `ulimit -c 0` antes de lanzar Node para que
-      // Chromium no deje core dumps (~60MB por crash) en el directorio del
-      // proyecto. Los node_args viven dentro del wrapper.
-      script: './scripts/fomo-scraper-run.sh',
-      interpreter: '/bin/bash',
-      max_memory_restart: '192M',
+      name: 'kolscan-trades',
+      script: './scripts/kolscan-trades.js',
+      node_args: '--max-old-space-size=96',
+      max_memory_restart: '160M',
+      watch: false,
+      exp_backoff_restart_delay: 100,
+      max_restarts: 10,
+      min_uptime: '30s',
+      env_production: {
+        NODE_ENV: 'production',
+        MONGO_URI: process.env.MONGO_URI,
+        PUMPPORTAL_WS_URL: process.env.PUMPPORTAL_WS_URL || 'wss://pumpportal.fun/api/data',
+        FOMO_LOCAL_API: 'http://127.0.0.1:3005',
+      },
+    },
+    {
+      name: 'kolscan-leaderboard',
+      script: './scripts/kolscan-leaderboard.js',
+      node_args: '--max-old-space-size=96',
+      max_memory_restart: '160M',
       watch: false,
       exp_backoff_restart_delay: 100,
       max_restarts: 10,

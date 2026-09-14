@@ -53,8 +53,8 @@ class FomoFeedSignalSource extends EventEmitter {
 
   public async start(): Promise<void> {
     if (this.isRunning) return;
-    if (!config.feedSignalEnabled) {
-      logger.warn('[FEED_SIGNAL] disabled (FEED_SIGNAL=false). No feed-based signals will be emitted.');
+    if (!config.feedSignalEnabled || config.signalProvider === 'disabled') {
+      logger.warn('[FEED_SIGNAL] disabled (FEED_SIGNAL=false or SIGNAL_PROVIDER=disabled). No feed-based signals will be emitted.');
       return;
     }
     this.isRunning = true;

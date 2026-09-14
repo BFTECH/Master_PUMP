@@ -105,6 +105,10 @@ export class ConvergenceDetectorService {
   private moonSignalTracker = new Map<string, Map<string, number>>(); // trader -> mint -> ts
   private cleanupTimer: NodeJS.Timeout | null = null;
 
+  // RPC Free Tier Protection: In-flight promise deduplication and TTL result cache
+  private safetyCache = new Map<string, { result: boolean; expiresAt: number }>();
+  private safetyInFlight = new Map<string, Promise<boolean>>();
+
   public async initialize() {
     if (!this.cleanupTimer) {
       // Restore state from MongoDB
@@ -778,25 +782,39 @@ export class ConvergenceDetectorService {
   }
 
   private async evaluateCriticalSafety(mint: string): Promise<boolean> {
-    try {
-      // NOTE: We intentionally do NOT call OnChainValidator.validateConvergence here.
-      // That method runs its own RPC checks and then hands the snapshot to
-      // SignalEngine.processValidatedSnapshot, which creates a legacy Alert doc
-      // (smart_money_entry) and enqueues a BullMQ job to alertsQueue — a path with
-      // no active worker. Calling it here would (a) duplicate the RPC cost of the
-      // checks below and (b) spawn phantom alerts/zombie jobs on every signal.
-      // We only run the two lightweight safety checks directly (audit point 3).
-      const bundledSupply = await (OnChainValidator as any).checkBundledSupply(mint);
-      const deployerRisk = await (OnChainValidator as any).checkDeployerRisk(mint, 'helius');
-      
-      if (deployerRisk === 'HIGH' || (bundledSupply?.value !== undefined && bundledSupply.value > 80)) {
-         return false; // Critical risk
-      }
-      return true;
-    } catch (e) {
-      // If validation fails (e.g. RPC timeout), we default to true to not drop legitimate FOMO
-      return true; 
+    const now = Date.now();
+    // 1. Check TTL cache (30 minutes)
+    const cached = this.safetyCache.get(mint);
+    if (cached && cached.expiresAt > now) {
+      return cached.result;
     }
+
+    // 2. In-flight promise deduplication: share validation promise if already in-flight
+    const inFlight = this.safetyInFlight.get(mint);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const validationPromise = (async () => {
+      try {
+        const bundledSupply = await (OnChainValidator as any).checkBundledSupply(mint);
+        const deployerRisk = await (OnChainValidator as any).checkDeployerRisk(mint, 'helius');
+        
+        const isSafe = !(deployerRisk === 'HIGH' || (bundledSupply?.value !== undefined && bundledSupply.value > 80));
+        
+        // Cache result for 30 minutes
+        this.safetyCache.set(mint, { result: isSafe, expiresAt: Date.now() + 30 * 60 * 1000 });
+        return isSafe;
+      } catch (e) {
+        // If validation fails (e.g. RPC timeout), we default to true to not drop legitimate FOMO
+        return true; 
+      } finally {
+        this.safetyInFlight.delete(mint);
+      }
+    })();
+
+    this.safetyInFlight.set(mint, validationPromise);
+    return validationPromise;
   }
 
 
@@ -829,6 +847,12 @@ export class ConvergenceDetectorService {
       }
       if (byMint.size === 0) {
         this.moonSignalTracker.delete(trader);
+      }
+    }
+    // Prune expired safetyCache entries
+    for (const [mint, item] of this.safetyCache.entries()) {
+      if (now > item.expiresAt) {
+        this.safetyCache.delete(mint);
       }
     }
   }

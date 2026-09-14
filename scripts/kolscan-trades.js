@@ -1,0 +1,269 @@
+/**
+ * kolscan-trades.js — Ingestor de trades en tiempo real para Master PUMP
+ * ======================================================================
+ * 1. Carga las wallets activas de Kolscan (kolscan_active_wallets.json).
+ * 2. Se conecta al stream en tiempo real de trades (PumpPortal WebSocket).
+ * 3. Incorpora una cola acotada en memoria (BoundedQueue max 500) y deduplicación por firma.
+ * 4. Despacha los eventos BUY a http://127.0.0.1:3005/api/fomo/trade-event.
+ * 5. Mantiene métricas de latencia, trades descartados y procesados.
+ *
+ * Consumo de RAM: < 35 MB.
+ * Consumo de RPCs: 0 llamadas RPC.
+ */
+
+const WebSocket = require('ws');
+const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+
+const ACTIVE_WALLETS_PATH = path.join(__dirname, '..', 'kolscan_active_wallets.json');
+const LOCAL_API = process.env.FOMO_LOCAL_API || 'http://127.0.0.1:3005';
+const PUMPPORTAL_WS_URL = process.env.PUMPPORTAL_WS_URL || 'wss://pumpportal.fun/api/data';
+const MAX_QUEUE_SIZE = 500;
+const DEDUP_CACHE_SIZE = 5000;
+
+class KolscanTradeIngestor {
+  constructor() {
+    this.activeWallets = new Map(); // wallet -> kolInfo
+    this.seenSignatures = new Set();
+    this.signatureOrder = [];
+    this.queue = [];
+    this.isProcessingQueue = false;
+    this.ws = null;
+    this.wsReconnectTimer = null;
+    this.reconnectAttempts = 0;
+    this.metrics = {
+      received: 0,
+      emitted: 0,
+      duplicates: 0,
+      postErrors: 0,
+      queueDrops: 0
+    };
+  }
+
+  loadActiveWallets() {
+    try {
+      if (!fs.existsSync(ACTIVE_WALLETS_PATH)) {
+        console.warn(`[KOLSCAN_TRADES] Active wallets file not found at ${ACTIVE_WALLETS_PATH}. Waiting for leaderboard sync...`);
+        return;
+      }
+      const data = JSON.parse(fs.readFileSync(ACTIVE_WALLETS_PATH, 'utf8'));
+      if (Array.isArray(data.wallets)) {
+        this.activeWallets.clear();
+        for (const w of data.wallets) {
+          this.activeWallets.set(w.wallet, w);
+        }
+        console.log(`[KOLSCAN_TRADES] Loaded ${this.activeWallets.size} active wallets from ${ACTIVE_WALLETS_PATH}`);
+      }
+    } catch (err) {
+      console.error(`[KOLSCAN_TRADES] Error loading active wallets:`, err.message);
+    }
+  }
+
+  start() {
+    console.log('══════════════════════════════════════════════');
+    console.log(' Kolscan Realtime Trade Ingestor');
+    console.log('══════════════════════════════════════════════');
+    this.loadActiveWallets();
+
+    // Refrescar wallets en memoria cada 5 minutos
+    setInterval(() => this.loadActiveWallets(), 5 * 60 * 1000);
+
+    // Iniciar conexión WebSocket
+    this.connectWebSocket();
+
+    // Iniciar despachador de la cola
+    setInterval(() => this.processQueue(), 50);
+
+    // Logging de métricas cada 60 segundos
+    setInterval(() => {
+      console.log(`[KOLSCAN_TRADES] Stats: recv=${this.metrics.received}, emit=${this.metrics.emitted}, dedup=${this.metrics.duplicates}, err=${this.metrics.postErrors}, qLen=${this.queue.length}`);
+    }, 60000);
+  }
+
+  connectWebSocket() {
+    if (this.ws) {
+      try { this.ws.terminate(); } catch (_) {}
+      this.ws = null;
+    }
+
+    console.log(`[KOLSCAN_TRADES] Connecting to WebSocket: ${PUMPPORTAL_WS_URL}...`);
+    this.ws = new WebSocket(PUMPPORTAL_WS_URL);
+
+    this.ws.on('open', () => {
+      console.log(`[KOLSCAN_TRADES] WebSocket connected! Subscribing to tracked wallets...`);
+      this.reconnectAttempts = 0;
+      this.subscribeTrackedWallets();
+    });
+
+    this.ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        this.handleMessage(msg);
+      } catch (err) {
+        console.error(`[KOLSCAN_TRADES] Error parsing WS message:`, err.message);
+      }
+    });
+
+    this.ws.on('error', (err) => {
+      console.error(`[KOLSCAN_TRADES] WebSocket error:`, err.message);
+    });
+
+    this.ws.on('close', (code, reason) => {
+      console.warn(`[KOLSCAN_TRADES] WebSocket closed (code=${code}). Reconnecting...`);
+      this.scheduleReconnect();
+    });
+  }
+
+  subscribeTrackedWallets() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const walletKeys = Array.from(this.activeWallets.keys());
+    if (walletKeys.length === 0) {
+      console.warn(`[KOLSCAN_TRADES] No tracked wallets to subscribe yet.`);
+      return;
+    }
+
+    // Suscribir wallets al feed de trades
+    const payload = {
+      method: 'subscribeAccountTrade',
+      keys: walletKeys
+    };
+    this.ws.send(JSON.stringify(payload));
+    console.log(`[KOLSCAN_TRADES] Subscribed ${walletKeys.length} KOL wallets to real-time trades.`);
+  }
+
+  scheduleReconnect() {
+    if (this.wsReconnectTimer) return;
+    const delay = Math.min(30000, 1000 * Math.pow(1.5, this.reconnectAttempts));
+    this.reconnectAttempts++;
+    console.log(`[KOLSCAN_TRADES] Reconnecting in ${Math.round(delay / 1000)}s...`);
+    this.wsReconnectTimer = setTimeout(() => {
+      this.wsReconnectTimer = null;
+      this.connectWebSocket();
+    }, delay);
+  }
+
+  handleMessage(msg) {
+    // Estructura esperada de PumpPortal Trade:
+    // { txType: 'buy'|'sell', mint: '...', traderPublicKey: '...', solAmount: 1.5, tokenAmount: 100000, signature: '...' }
+    if (!msg || !msg.txType || !msg.traderPublicKey || !msg.mint) return;
+
+    this.metrics.received++;
+    const traderWallet = msg.traderPublicKey;
+    const kolInfo = this.activeWallets.get(traderWallet);
+
+    // Si la wallet no está en nuestra lista de KOLs calificados, descartar
+    if (!kolInfo) return;
+
+    // Solo nos interesan eventos de COMPRA (BUY)
+    const isBuy = msg.txType.toLowerCase() === 'buy';
+    if (!isBuy) return;
+
+    const signature = msg.signature || `${traderWallet}_${msg.mint}_${Date.now()}`;
+
+    // Deduplicación en memoria
+    if (this.seenSignatures.has(signature)) {
+      this.metrics.duplicates++;
+      return;
+    }
+
+    this.recordSignature(signature);
+
+    const solAmount = Number(msg.solAmount || msg.vSolIn || 0) || 0;
+    const tokenAmount = Number(msg.tokenAmount || msg.vTokensIn || 0) || 0;
+
+    const swapPayload = {
+      fomoHandle: kolInfo.handle,
+      detectedAt: new Date().toISOString(),
+      tier: kolInfo.tier || 'SMART_MONEY',
+      rank: kolInfo.rank || 99,
+      data: {
+        responseObject: {
+          swaps: [
+            {
+              id: signature,
+              address: traderWallet,
+              inTokenAddress: 'So11111111111111111111111111111111111111112', // SOL
+              inAmount: Math.round(solAmount * 1e9),
+              inHumanAmount: solAmount,
+              outTokenAddress: msg.mint,
+              outAmount: Math.round(tokenAmount),
+              outHumanAmount: tokenAmount,
+              provider: 'kolscan',
+              createdAt: new Date(),
+              inNetworkId: 1399811149,
+              outNetworkId: 1399811149,
+              rawSwap: {
+                signature: signature,
+                kolRank: kolInfo.rank,
+                kolName: kolInfo.displayName,
+                winRate: kolInfo.winRate,
+                profitSol: kolInfo.profitSol
+              }
+            }
+          ]
+        }
+      }
+    };
+
+    this.enqueue(swapPayload);
+  }
+
+  recordSignature(sig) {
+    this.seenSignatures.add(sig);
+    this.signatureOrder.push(sig);
+    if (this.signatureOrder.length > DEDUP_CACHE_SIZE) {
+      const oldest = this.signatureOrder.shift();
+      this.seenSignatures.delete(oldest);
+    }
+  }
+
+  enqueue(item) {
+    if (this.queue.length >= MAX_QUEUE_SIZE) {
+      this.metrics.queueDrops++;
+      this.queue.shift(); // Descartar el más viejo para no fugar memoria
+      console.warn(`[KOLSCAN_TRADES] Queue full (${MAX_QUEUE_SIZE}). Dropped oldest trade.`);
+    }
+    this.queue.push(item);
+  }
+
+  async processQueue() {
+    if (this.isProcessingQueue || this.queue.length === 0) return;
+    this.isProcessingQueue = true;
+
+    try {
+      while (this.queue.length > 0) {
+        const item = this.queue[0];
+        try {
+          await axios.post(`${LOCAL_API}/api/fomo/trade-event`, item, {
+            timeout: 5000,
+            headers: { 'Content-Type': 'application/json' }
+          });
+          this.metrics.emitted++;
+          this.queue.shift(); // Desencolar con éxito
+        } catch (postErr) {
+          this.metrics.postErrors++;
+          console.error(`[KOLSCAN_TRADES] Failed POST to ${LOCAL_API}:`, postErr.message);
+          // Si el servidor local no responde, pausar 500ms antes de reintentar
+          await new Promise(r => setTimeout(r, 500));
+          break;
+        }
+      }
+    } finally {
+      this.isProcessingQueue = false;
+    }
+  }
+}
+
+const ingestor = new KolscanTradeIngestor();
+ingestor.start();
+
+process.on('SIGINT', () => {
+  console.log('[KOLSCAN_TRADES] Stopping ingestor...');
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  console.log('[KOLSCAN_TRADES] Terminating ingestor...');
+  process.exit(0);
+});
