@@ -5,6 +5,15 @@ import { logger } from '../../shared/logger';
 const inviteLinkCache = new Map<number, { url: string, expiry: number }>();
 const authorizationCache = new Map<number, { authorized: boolean; cachedAt: number }>();
 const AUTH_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_CACHE_ENTRIES = 500;
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize = MAX_CACHE_ENTRIES): void {
+  if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 export const authMiddleware: MiddlewareFn<Context> = async (ctx, next) => {
   if (!ctx.from) return;
@@ -40,7 +49,7 @@ export const authMiddleware: MiddlewareFn<Context> = async (ctx, next) => {
       } catch (err) {
         isAuthorized = false;
       }
-      authorizationCache.set(userId, { authorized: isAuthorized, cachedAt: Date.now() });
+      setBounded(authorizationCache, userId, { authorized: isAuthorized, cachedAt: Date.now() });
     }
   } else {
     isAuthorized = true;
@@ -68,7 +77,7 @@ export const authMiddleware: MiddlewareFn<Context> = async (ctx, next) => {
             name: `Auth: ${ctx.from.first_name}`
           });
           inviteUrl = invite.invite_link;
-          inviteLinkCache.set(userId, { url: inviteUrl, expiry: Date.now() + 1000 * 60 * 60 * 24 }); // Cache for 24h
+          setBounded(inviteLinkCache, userId, { url: inviteUrl, expiry: Date.now() + 1000 * 60 * 60 * 24 }); // Cache for 24h
         } catch (e) {
           // Fallback if bot lacks permissions
         }

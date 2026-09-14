@@ -142,8 +142,7 @@ FomoIdentitySchema.statics.setActiveWallet = async function (
         isActive: false,
         deactivatedAt: new Date(),
         lastUpdated: new Date()
-      },
-      $addToSet: { previousWallets: wallet }
+      }
     },
     { new: true }
   );

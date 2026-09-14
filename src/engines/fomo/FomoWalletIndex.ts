@@ -7,6 +7,8 @@ import { FomoTrackedWallet } from './types';
 class FomoWalletIndexService {
   private refreshIntervalMs = 60_000; // 1 minute
   private cachedWallets: FomoTrackedWallet[] = [];
+  private walletMap = new Map<string, FomoTrackedWallet>();
+  private handleMap = new Map<string, FomoTrackedWallet>();
   private lastRefresh = 0;
 
   private refreshPromise: Promise<FomoTrackedWallet[]> | null = null;
@@ -20,7 +22,8 @@ class FomoWalletIndexService {
    */
   public async getActiveFomoWallets(tier?: FomoTier): Promise<FomoTrackedWallet[]> {
     const now = Date.now();
-    if (now - this.lastRefresh < this.refreshIntervalMs && this.cachedWallets.length > 0) {
+    // BUG-08 FIX: Cache empty state properly without requiring length > 0
+    if (this.lastRefresh > 0 && now - this.lastRefresh < this.refreshIntervalMs) {
       return tier
         ? this.cachedWallets.filter(w => w.tiers.includes(tier))
         : this.cachedWallets;
@@ -49,6 +52,8 @@ class FomoWalletIndexService {
 
       if (identities.length === 0) {
         this.cachedWallets = [];
+        this.walletMap.clear();
+        this.handleMap.clear();
         this.lastRefresh = now;
         return [];
       }
@@ -109,16 +114,20 @@ class FomoWalletIndexService {
             roi7d: perf.roi7d,
             roi30d: perf.roi30d,
           } : undefined,
-          lastResolvedAt: identity.lastVerifiedAt || identity.lastUpdated,
+          lastResolvedAt: identity.lastVerifiedAt || identity.lastUpdated || new Date(),
           fomoAsOf: identity.asOf,
         };
       });
 
       this.cachedWallets = wallets;
+      this.walletMap = new Map(wallets.map(w => [w.wallet, w]));
+      this.handleMap = new Map(wallets.map(w => [w.handle.toLowerCase(), w]));
       this.lastRefresh = now;
       return wallets;
     } catch (err: any) {
       logger.error(`[FOMO_INDEX] Error building wallet index: ${err.message}`);
+      // BUG-08 FIX: Backoff on error (30s) to avoid hammering MongoDB in a loop
+      this.lastRefresh = now - this.refreshIntervalMs + 30_000;
       return this.cachedWallets; // Return stale cache on error
     }
   }
@@ -139,27 +148,27 @@ class FomoWalletIndexService {
   }
 
   /**
-   * Checks if a wallet is currently in the active FOMO index.
+   * Checks if a wallet is currently in the active FOMO index (O(1)).
    */
   public async isFomoWallet(wallet: string): Promise<boolean> {
-    const wallets = await this.getActiveFomoWallets();
-    return wallets.some(w => w.wallet === wallet);
+    await this.getActiveFomoWallets();
+    return this.walletMap.has(wallet);
   }
 
   /**
-   * Gets the canonical handle for a given wallet from the index.
+   * Gets the canonical handle for a given wallet from the index (O(1)).
    */
   public async getCanonicalHandle(wallet: string): Promise<string | undefined> {
-    const wallets = await this.getActiveFomoWallets();
-    return wallets.find(w => w.wallet === wallet)?.handle;
+    await this.getActiveFomoWallets();
+    return this.walletMap.get(wallet)?.handle;
   }
 
   /**
-   * Checks if a handle is currently in the active FOMO index.
+   * Checks if a handle is currently in the active FOMO index (O(1)).
    */
   public async isFomoHandle(handle: string): Promise<boolean> {
-    const wallets = await this.getActiveFomoWallets();
-    return wallets.some(w => w.handle.toLowerCase() === handle.toLowerCase());
+    await this.getActiveFomoWallets();
+    return this.handleMap.has(handle.toLowerCase());
   }
 }
 

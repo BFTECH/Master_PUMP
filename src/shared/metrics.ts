@@ -1,5 +1,10 @@
 import { logger } from './logger';
 import { QueueManager } from '../queue/QueueManager';
+import Alert from '../models/Alert';
+import Token from '../models/Token';
+import ExecutionTrade from '../models/ExecutionTrade';
+import { RpcPoolManager } from '../providers/RpcPoolManager';
+import { DmpemRouter } from '../providers/DmpemRouter';
 
 export class MetricsCollector {
   private static eventsProcessed = 0;
@@ -168,9 +173,6 @@ export class MetricsCollector {
 
   private static async computeRealizedMetrics() {
     try {
-      const Alert = require('../models/Alert').default;
-      const Token = require('../models/Token').default;
-      
       const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const recentAlerts = await Alert.find({
         createdAt: { $gte: twentyFourHoursAgo }
@@ -331,7 +333,6 @@ export class MetricsCollector {
       const omr = (totalMissWeight / (totalPumpedTokens + 0.001)) * 100;
 
       // Execution Trade Metrics
-      const ExecutionTrade = require('../models/ExecutionTrade').default;
       const executionTrades = await ExecutionTrade.find({
         createdAt: { $gte: twentyFourHoursAgo }
       }).lean();
@@ -492,7 +493,6 @@ export class MetricsCollector {
     const earlyRFpr = earlyFpr * regimePenalty;
     const lateRFpr = lateFpr * regimePenalty;
 
-    const Token = require('../models/Token').default;
     const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
       Token.countDocuments({ status: 'candidate' }),
       Token.countDocuments({ status: 'promising' }),
@@ -505,8 +505,6 @@ export class MetricsCollector {
     const car = carRaw ? parseFloat(carRaw) * 100 : 100.0;
     const dei = deiRaw ? parseFloat(deiRaw) : 0.0;
 
-    const { RpcPoolManager } = require('../providers/RpcPoolManager');
-    const { DmpemRouter } = require('../providers/DmpemRouter');
     const endpoints = RpcPoolManager.getEndpoints();
     const statsList: any[] = [];
     const prs: Record<string, number> = {};
@@ -708,7 +706,6 @@ export class MetricsCollector {
     const earlyRFpr = earlyFpr * regimePenalty;
     const lateRFpr = lateFpr * regimePenalty;
 
-    const Token = require('../models/Token').default;
     const [candidatesCount, promisingCount, highConvictionCandidatesCount] = await Promise.all([
       Token.countDocuments({ status: 'candidate' }),
       Token.countDocuments({ status: 'promising' }),
@@ -721,8 +718,6 @@ export class MetricsCollector {
     const car = carRaw ? parseFloat(carRaw) * 100 : 100.0;
     const dei = deiRaw ? parseFloat(deiRaw) : 0.0;
 
-    const { RpcPoolManager } = require('../providers/RpcPoolManager');
-    const { DmpemRouter } = require('../providers/DmpemRouter');
     const endpoints = RpcPoolManager.getEndpoints();
     const statsList: any[] = [];
     const prs: Record<string, number> = {};

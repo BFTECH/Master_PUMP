@@ -87,10 +87,11 @@ export class BrowserResolutionReceiverService {
 
       // Upsert SmartWallet as OBSERVED (isolated from Telegram alerts)
       // NOTE: SmartWallet canonical field is `address` (required + unique); `wallet` is a legacy alias.
-      const existingSmart = await SmartWallet.findOne({ address: wallet });
+      const existingSmart = await SmartWallet.findOne({ $or: [{ address: wallet }, { wallet: wallet }] });
       if (!existingSmart) {
         await SmartWallet.create({
           address: wallet,
+          wallet: wallet,
           reputation: 'OBSERVED',
           qualityScore: 0.5,
           fomoHandle: handle,

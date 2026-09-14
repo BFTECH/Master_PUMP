@@ -68,7 +68,7 @@ jobs:
             ADMIN_CHAT_ID="1100961095"
 
             # Detener procesos PM2 primero para liberar RAM antes de npm install
-            for app in tg-bot token-worker pulse-bot pulse-ingestion pulse-workers pulse-crons pulse-fomo fomo-resolver-api fomo-scraper kolscan-trades kolscan-leaderboard tg-bot-legacy token-worker-legacy; do pm2 stop $app || true; pm2 delete $app || true; done
+            for app in pulse-crons pulse-fomo pulse-bot fomo-resolver-api kolscan-trades kolscan-leaderboard fomo-scraper pulse-ingestion pulse-workers; do pm2 stop $app 2>/dev/null || true; pm2 delete $app 2>/dev/null || true; done
 
             if npm install --omit=dev --no-audit --no-fund && \
                pm2 start ecosystem.config.js --env production; then

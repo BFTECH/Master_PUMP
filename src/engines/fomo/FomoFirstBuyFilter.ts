@@ -92,6 +92,7 @@ export interface FirstBuyStats {
 }
 
 export class FomoFirstBuyFilter {
+  private static readonly MAX_CACHE_SIZE = 50_000;
   private sessionKeys = new Set<string>();
   private sessionEventIds = new Set<string>();
   private store: FirstBuyStore;
@@ -103,6 +104,22 @@ export class FomoFirstBuyFilter {
 
   constructor(store?: FirstBuyStore) {
     this.store = store || new MongoFirstBuyStore();
+  }
+
+  private addKeyToCache(key: string): void {
+    if (this.sessionKeys.size >= FomoFirstBuyFilter.MAX_CACHE_SIZE) {
+      const first = this.sessionKeys.values().next().value;
+      if (first !== undefined) this.sessionKeys.delete(first);
+    }
+    this.sessionKeys.add(key);
+  }
+
+  private addEventIdToCache(eventId: string): void {
+    if (this.sessionEventIds.size >= FomoFirstBuyFilter.MAX_CACHE_SIZE) {
+      const first = this.sessionEventIds.values().next().value;
+      if (first !== undefined) this.sessionEventIds.delete(first);
+    }
+    this.sessionEventIds.add(eventId);
   }
 
   /**
@@ -151,8 +168,8 @@ export class FomoFirstBuyFilter {
     });
 
     if (inserted) {
-      this.sessionKeys.add(key);
-      if (eventId) this.sessionEventIds.add(eventId);
+      this.addKeyToCache(key);
+      if (eventId) this.addEventIdToCache(eventId);
       this.first++;
       const decision: FirstBuyDecision = { isFirst: true, reason: 'FIRST', key };
       this.log(decision, canonical, tokenMint, eventId);
@@ -161,8 +178,8 @@ export class FomoFirstBuyFilter {
 
     // Key already exists in DB (seen before this session, or a concurrent
     // insert won the race). It is a repeat regardless.
-    this.sessionKeys.add(key);
-    if (eventId) this.sessionEventIds.add(eventId);
+    this.addKeyToCache(key);
+    if (eventId) this.addEventIdToCache(eventId);
     this.repeat++;
     const decision: FirstBuyDecision = { isFirst: false, reason: 'IGNORE_REPEAT', key };
     this.log(decision, canonical, tokenMint, eventId);

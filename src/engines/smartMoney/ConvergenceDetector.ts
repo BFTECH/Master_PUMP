@@ -109,6 +109,9 @@ export class ConvergenceDetectorService {
   private safetyCache = new Map<string, { result: boolean; expiresAt: number }>();
   private safetyInFlight = new Map<string, Promise<boolean>>();
 
+  // Per-mint lock to serialize concurrent buyer registrations and eliminate race conditions (BUG-01)
+  private mintLocks = new Map<string, Promise<void>>();
+
   public async initialize() {
     if (!this.cleanupTimer) {
       // Restore state from MongoDB
@@ -152,8 +155,31 @@ export class ConvergenceDetectorService {
 
   /**
    * Registers a FOMO buy event.
+   * Serialized per tokenMint to prevent concurrent buyers from overwriting the buffer.
    */
-  public async registerFomoBuy(event: FomoBuyEvent) {
+  public async registerFomoBuy(event: FomoBuyEvent): Promise<void> {
+    const mint = event.tokenMint;
+    if (!mint) return;
+
+    const prevLock = this.mintLocks.get(mint) || Promise.resolve();
+    const currentLock = (async () => {
+      try {
+        await prevLock;
+      } catch (_) {}
+      await this.executeRegisterFomoBuy(event);
+    })();
+
+    this.mintLocks.set(mint, currentLock);
+    try {
+      await currentLock;
+    } finally {
+      if (this.mintLocks.get(mint) === currentLock) {
+        this.mintLocks.delete(mint);
+      }
+    }
+  }
+
+  private async executeRegisterFomoBuy(event: FomoBuyEvent): Promise<void> {
     // 0. BLACKLIST GATE — a blacklisted trader's signals are NEVER presented.
     //    Checked before the signal-source gate so a blocked handle can't leak
     //    into convergence or count as a buyer on any token.

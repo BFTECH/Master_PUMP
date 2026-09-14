@@ -235,7 +235,6 @@ class KolscanTradeIngestor {
     if (!msg || !msg.txType || !msg.traderPublicKey || !msg.mint) return;
 
     const receivedAt = Date.now();
-    this.lastEventAt = receivedAt;
     this.metrics.received++;
 
     const traderWallet = msg.traderPublicKey;
@@ -244,16 +243,30 @@ class KolscanTradeIngestor {
     // Si la wallet no está en nuestra lista de KOLs calificados, descartar
     if (!kolInfo) return;
 
+    // BUG-12 FIX: lastEventAt reflects verified KOL events only
+    this.lastEventAt = receivedAt;
+
     // Solo nos interesan eventos de COMPRA (BUY)
     const isBuy = msg.txType.toLowerCase() === 'buy';
     if (!isBuy) return;
 
-    // Calcular latencia desde el timestamp de la transacción si viene en el payload
+    // BUG-13 FIX: Normalizar timestamp en caso de venir en segundos vs milisegundos
     let txTime = null;
     if (msg.timestamp) {
-      txTime = new Date(msg.timestamp).getTime();
+      const rawTs = Number(msg.timestamp);
+      if (!isNaN(rawTs) && rawTs > 0) {
+        txTime = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+      } else {
+        const parsed = new Date(msg.timestamp).getTime();
+        if (!isNaN(parsed) && parsed > 0) {
+          txTime = parsed < 1e12 ? parsed * 1000 : parsed;
+        }
+      }
     } else if (msg.blockTime) {
-      txTime = Number(msg.blockTime) * 1000;
+      const rawBt = Number(msg.blockTime);
+      if (!isNaN(rawBt) && rawBt > 0) {
+        txTime = rawBt < 1e12 ? rawBt * 1000 : rawBt;
+      }
     }
 
     let latencyMs = null;
@@ -266,7 +279,12 @@ class KolscanTradeIngestor {
       );
     }
 
-    const signature = msg.signature || `${traderWallet}_${msg.mint}_${Date.now()}`;
+    const solAmount = Number(msg.solAmount || msg.vSolIn || 0) || 0;
+    const tokenAmount = Number(msg.tokenAmount || msg.vTokensIn || 0) || 0;
+
+    // BUG-14 FIX: Deterministic signature fallback based on trader, mint, amount, and block/time window
+    const blockRef = txTime ? Math.floor(txTime / 1000) : Math.floor(receivedAt / 15000);
+    const signature = msg.signature || `${traderWallet}_${msg.mint}_${solAmount}_${blockRef}`;
 
     // Deduplicación en memoria
     if (this.seenSignatures.has(signature)) {
@@ -275,9 +293,6 @@ class KolscanTradeIngestor {
     }
 
     this.recordSignature(signature);
-
-    const solAmount = Number(msg.solAmount || msg.vSolIn || 0) || 0;
-    const tokenAmount = Number(msg.tokenAmount || msg.vTokensIn || 0) || 0;
 
     const swapPayload = {
       fomoHandle: kolInfo.handle,

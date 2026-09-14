@@ -154,40 +154,67 @@ async function syncLeaderboardToDb(traders) {
   console.log(`[KOLSCAN_LB] Syncing ${traders.length} filtered quality traders to MongoDB...`);
 
   const activeWalletsCache = [];
+  const seenHandles = new Set();
 
   for (let rank = 1; rank <= traders.length; rank++) {
     const t = traders[rank - 1];
     const wallet = t.wallet_address;
     const rawHandle = (t.name || `trader_${wallet.slice(0, 6)}`).trim();
     // Sanitize handle (alphanumeric + underscore)
-    const handle = rawHandle.toLowerCase().replace(/[^a-z0-9_.-]/g, '_').slice(0, 32);
+    let handle = rawHandle.toLowerCase().replace(/[^a-z0-9_.-]/g, '_').slice(0, 32);
+    // BUG-05 FIX: Collision prevention for identical names/handles
+    if (!handle || seenHandles.has(handle)) {
+      const suffix = `_${wallet.slice(0, 5).toLowerCase()}`;
+      handle = `${handle.slice(0, 32 - suffix.length)}${suffix}`;
+    }
+    seenHandles.add(handle);
+
     const wins = Number(t.wins) || 0;
     const losses = Number(t.losses) || 0;
     const totalTrades = wins + losses;
     const winRate = totalTrades > 0 ? wins / totalTrades : 0;
     const profitSol = Number(t.profit) || 0;
 
+    // BUG-03 FIX: Balanced scoring requiring good win-rate & sample size for ELITE / QS 95+
+    const isSuperAlpha = totalTrades >= 5 && winRate >= 0.55 && profitSol >= 20 && rank <= 20;
+    const isSolidTrader = totalTrades >= 5 && winRate >= 0.50 && profitSol > 0;
+    const pnlModifier = profitSol > 0 ? Math.min(5, Math.round(profitSol / 20)) : -5;
+
     let tierName = 'SMART_MONEY';
-    let reputation = 'TRUSTED';
+    let reputation = 'OBSERVED';
     let tiers = ['SMART_MONEY'];
-    const pnlModifier = profitSol > 0 ? Math.min(8, Math.round(profitSol / 5)) : -5;
-    let qualityScore = 75;
+    let qualityScore = 60;
 
     if (rank <= 10) {
       tierName = 'TOP_10';
-      reputation = 'ELITE';
       tiers = ['TOP_10', 'SMART_MONEY'];
-      qualityScore = Math.max(70, Math.min(99, Math.round(85 + (winRate * 10) + pnlModifier)));
+      if (isSuperAlpha) {
+        reputation = 'ELITE';
+        qualityScore = Math.max(85, Math.min(99, Math.round(85 + (winRate * 15) + pnlModifier)));
+      } else if (isSolidTrader) {
+        reputation = 'ELITE';
+        qualityScore = Math.max(75, Math.min(94, Math.round(75 + (winRate * 15) + pnlModifier)));
+      } else {
+        // Low win-rate trader in top 10 (e.g. 19% win-rate with high PnL) -> not ELITE, max QS 75
+        reputation = profitSol > 0 ? 'TRUSTED' : 'OBSERVED';
+        qualityScore = Math.max(50, Math.min(75, Math.round(55 + (winRate * 20) + Math.min(5, Math.round(profitSol / 50)))));
+      }
     } else if (rank <= 50) {
       tierName = 'TOP_50';
-      reputation = profitSol > 0 ? 'ELITE' : 'TRUSTED';
       tiers = ['TOP_50', 'SMART_MONEY'];
-      qualityScore = Math.max(60, Math.min(95, Math.round(75 + (winRate * 12) + pnlModifier)));
+      if (isSolidTrader) {
+        reputation = 'ELITE';
+        qualityScore = Math.max(70, Math.min(92, Math.round(70 + (winRate * 15) + pnlModifier)));
+      } else {
+        reputation = profitSol > 0 ? 'TRUSTED' : 'OBSERVED';
+        qualityScore = Math.max(50, Math.min(75, Math.round(50 + (winRate * 20) + Math.min(5, Math.round(profitSol / 50)))));
+      }
     } else {
       tierName = 'SMART_MONEY';
-      reputation = profitSol > 0 ? 'TRUSTED' : 'STANDARD';
       tiers = ['SMART_MONEY'];
-      qualityScore = Math.max(50, Math.min(88, Math.round(65 + (winRate * 12) + pnlModifier)));
+      // BUG-02 FIX: Use 'OBSERVED' instead of invalid 'STANDARD' enum
+      reputation = profitSol > 0 ? 'TRUSTED' : 'OBSERVED';
+      qualityScore = Math.max(45, Math.min(70, Math.round(45 + (winRate * 15) + Math.min(5, Math.round(profitSol / 50)))));
     }
 
     // 1. Upsert en SmartWallet
