@@ -26,6 +26,7 @@ const DEDUP_CACHE_SIZE = 5000;
 class KolscanTradeIngestor {
   constructor() {
     this.activeWallets = new Map(); // wallet -> kolInfo
+    this.subscribedWallets = new Set(); // wallets currently subscribed in PumpPortal
     this.seenSignatures = new Set();
     this.signatureOrder = [];
     this.queue = [];
@@ -34,6 +35,8 @@ class KolscanTradeIngestor {
     this.wsReconnectTimer = null;
     this.reconnectAttempts = 0;
     this.isConnected = false;
+    this.isAlive = true;
+    this.pingInterval = null;
     this.lastConnectedAt = null;
     this.lastEventAt = null;
     this.metrics = {
@@ -61,9 +64,38 @@ class KolscanTradeIngestor {
           this.activeWallets.set(w.wallet, w);
         }
         console.log(`[KOLSCAN_TRADES] Loaded ${this.activeWallets.size} active wallets from ${ACTIVE_WALLETS_PATH}`);
+
+        // Sincronizar diferencial de suscripciones en vivo si el WebSocket ya está conectado
+        this.syncSubscriptionsDiff();
       }
     } catch (err) {
       console.error(`[KOLSCAN_TRADES] Error loading active wallets:`, err.message);
+    }
+  }
+
+  syncSubscriptionsDiff() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+
+    const currentKeys = Array.from(this.activeWallets.keys());
+    const toSubscribe = currentKeys.filter(k => !this.subscribedWallets.has(k));
+    const toUnsubscribe = Array.from(this.subscribedWallets).filter(k => !this.activeWallets.has(k));
+
+    if (toSubscribe.length > 0) {
+      this.ws.send(JSON.stringify({
+        method: 'subscribeAccountTrade',
+        keys: toSubscribe
+      }));
+      for (const k of toSubscribe) this.subscribedWallets.add(k);
+      console.log(`[KOLSCAN_TRADES] Subscribed ${toSubscribe.length} newly discovered KOL wallets to live trades.`);
+    }
+
+    if (toUnsubscribe.length > 0) {
+      this.ws.send(JSON.stringify({
+        method: 'unsubscribeAccountTrade',
+        keys: toUnsubscribe
+      }));
+      for (const k of toUnsubscribe) this.subscribedWallets.delete(k);
+      console.log(`[KOLSCAN_TRADES] Unsubscribed ${toUnsubscribe.length} inactive KOL wallets.`);
     }
   }
 
@@ -86,7 +118,7 @@ class KolscanTradeIngestor {
     setInterval(() => {
       const timeSinceEventSec = this.lastEventAt ? Math.round((Date.now() - this.lastEventAt) / 1000) : 'none';
       const latencyStr = this.metrics.avgLatencyMs > 0 ? `${this.metrics.avgLatencyMs}ms` : 'N/A';
-      console.log(`[KOLSCAN_TRADES] Health: ws=${this.isConnected ? 'ONLINE' : 'OFFLINE'} | wallets=${this.activeWallets.size} | lastEvent=${timeSinceEventSec}s ago | avgLatency=${latencyStr}`);
+      console.log(`[KOLSCAN_TRADES] Health: ws=${this.isConnected ? 'ONLINE' : 'OFFLINE'} | wallets=${this.activeWallets.size} | subbed=${this.subscribedWallets.size} | lastEvent=${timeSinceEventSec}s ago | avgLatency=${latencyStr}`);
       console.log(`[KOLSCAN_TRADES] Stats: recv=${this.metrics.received}, emit=${this.metrics.emitted}, dedup=${this.metrics.duplicates}, drops=${this.metrics.queueDrops}, err=${this.metrics.postErrors}, qLen=${this.queue.length}`);
 
       if (this.isConnected && this.activeWallets.size > 0 && this.lastEventAt && (Date.now() - this.lastEventAt > 10 * 60 * 1000)) {
@@ -101,16 +133,41 @@ class KolscanTradeIngestor {
       this.ws = null;
     }
 
+    if (this.pingInterval) {
+      clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    }
+
     console.log(`[KOLSCAN_TRADES] Connecting to WebSocket: ${PUMPPORTAL_WS_URL}...`);
     this.ws = new WebSocket(PUMPPORTAL_WS_URL);
 
     this.ws.on('open', () => {
       this.isConnected = true;
+      this.isAlive = true;
       this.lastConnectedAt = Date.now();
       console.log(`[KOLSCAN_TRADES] WebSocket connected! Subscribing to tracked wallets...`);
       this.reconnectAttempts = 0;
       this.subscribeTrackedWallets();
     });
+
+    this.ws.on('pong', () => {
+      this.isAlive = true;
+    });
+
+    // Keepalive Ping/Pong cada 30s para evitar conexiones zombie silenciosas
+    this.pingInterval = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        if (this.isAlive === false) {
+          console.warn('[KOLSCAN_TRADES] Heartbeat failed (zombie socket). Terminating to force clean reconnect...');
+          this.ws.terminate();
+          return;
+        }
+        this.isAlive = false;
+        try {
+          this.ws.ping();
+        } catch (_) {}
+      }
+    }, 30000);
 
     this.ws.on('message', (raw) => {
       try {
@@ -123,11 +180,17 @@ class KolscanTradeIngestor {
 
     this.ws.on('error', (err) => {
       this.isConnected = false;
+      this.isAlive = false;
       console.error(`[KOLSCAN_TRADES] WebSocket error:`, err.message);
     });
 
     this.ws.on('close', (code, reason) => {
       this.isConnected = false;
+      this.isAlive = false;
+      if (this.pingInterval) {
+        clearInterval(this.pingInterval);
+        this.pingInterval = null;
+      }
       console.warn(`[KOLSCAN_TRADES] WebSocket closed (code=${code}). Reconnecting...`);
       this.scheduleReconnect();
     });
@@ -141,20 +204,25 @@ class KolscanTradeIngestor {
       return;
     }
 
-    // Suscribir wallets al feed de trades
+    this.subscribedWallets.clear();
     const payload = {
       method: 'subscribeAccountTrade',
       keys: walletKeys
     };
     this.ws.send(JSON.stringify(payload));
+    for (const k of walletKeys) {
+      this.subscribedWallets.add(k);
+    }
     console.log(`[KOLSCAN_TRADES] Subscribed ${walletKeys.length} KOL wallets to real-time trades.`);
   }
 
   scheduleReconnect() {
     if (this.wsReconnectTimer) return;
-    const delay = Math.min(30000, 1000 * Math.pow(1.5, this.reconnectAttempts));
+    const baseDelay = Math.min(30000, 1000 * Math.pow(1.5, this.reconnectAttempts));
+    const jitter = Math.floor(Math.random() * 1000);
+    const delay = baseDelay + jitter;
     this.reconnectAttempts++;
-    console.log(`[KOLSCAN_TRADES] Reconnecting in ${Math.round(delay / 1000)}s...`);
+    console.log(`[KOLSCAN_TRADES] Reconnecting in ${(delay / 1000).toFixed(1)}s (attempt ${this.reconnectAttempts})...`);
     this.wsReconnectTimer = setTimeout(() => {
       this.wsReconnectTimer = null;
       this.connectWebSocket();
