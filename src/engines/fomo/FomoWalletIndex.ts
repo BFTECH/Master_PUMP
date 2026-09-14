@@ -9,6 +9,8 @@ class FomoWalletIndexService {
   private cachedWallets: FomoTrackedWallet[] = [];
   private lastRefresh = 0;
 
+  private refreshPromise: Promise<FomoTrackedWallet[]> | null = null;
+
   /**
    * Returns the list of active, verified wallets that the realtime monitor
    * should observe. Optionally filtered by tier.
@@ -19,12 +21,25 @@ class FomoWalletIndexService {
   public async getActiveFomoWallets(tier?: FomoTier): Promise<FomoTrackedWallet[]> {
     const now = Date.now();
     if (now - this.lastRefresh < this.refreshIntervalMs && this.cachedWallets.length > 0) {
-      const filtered = tier
+      return tier
         ? this.cachedWallets.filter(w => w.tiers.includes(tier))
         : this.cachedWallets;
-      return filtered;
     }
 
+    if (!this.refreshPromise) {
+      this.refreshPromise = this.rebuildIndex().finally(() => {
+        this.refreshPromise = null;
+      });
+    }
+
+    const wallets = await this.refreshPromise;
+    return tier
+      ? wallets.filter(w => w.tiers.includes(tier))
+      : wallets;
+  }
+
+  private async rebuildIndex(): Promise<FomoTrackedWallet[]> {
+    const now = Date.now();
     try {
       // 1. Get all active identities (verified or discovered — all are monitored)
       //    The 'verified' flag controls alert tier, not monitoring eligibility.
@@ -101,12 +116,7 @@ class FomoWalletIndexService {
 
       this.cachedWallets = wallets;
       this.lastRefresh = now;
-
-      const filtered = tier
-        ? wallets.filter(w => w.tiers.includes(tier))
-        : wallets;
-
-      return filtered;
+      return wallets;
     } catch (err: any) {
       logger.error(`[FOMO_INDEX] Error building wallet index: ${err.message}`);
       return this.cachedWallets; // Return stale cache on error

@@ -891,7 +891,14 @@ async function forwardSwaps(handle, data, probe = null) {
     if (!s.id || seenSwapIds.has(s.id)) continue;
     seenSwapIds.add(s.id);
     toSend.push(s);
-    if (seenSwapIds.size > 100000) seenSwapIds.clear();
+    if (seenSwapIds.size > 100000) {
+      const toDelete = seenSwapIds.size - 80000;
+      let count = 0;
+      for (const id of seenSwapIds) {
+        seenSwapIds.delete(id);
+        if (++count >= toDelete) break;
+      }
+    }
   }
   if (toSend.length === 0) return 0;
 

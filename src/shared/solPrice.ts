@@ -59,6 +59,11 @@ export function getSolPriceStatus(): { price: number; lastUpdatedAt: number; las
 }
 
 async function refresh(): Promise<void> {
+  if (typeof fetch !== 'function') {
+    lastError = 'Global fetch is not available in current Node runtime';
+    logger.warn(`[SOL_PRICE] fetch is not defined in this runtime — keeping cached price $${cachedPrice.toFixed(2)}`);
+    return;
+  }
   for (const provider of PROVIDERS) {
     try {
       const controller = new AbortController();

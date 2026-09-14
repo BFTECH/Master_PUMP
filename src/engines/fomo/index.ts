@@ -13,6 +13,16 @@ dotenv.config();
 
 import { connectDB } from '../../utils/db';
 import { logger } from '../../shared/logger';
+
+// ─── PROCESS-LEVEL CRASH GUARDS ──────────────────────────────────────────────
+process.on('unhandledRejection', (reason: any) => {
+  logger.error('[PULSE_FOMO] Unhandled Promise Rejection:', reason?.message || reason);
+});
+process.on('uncaughtException', (error: Error) => {
+  logger.error('[PULSE_FOMO] Uncaught Exception:', error.message, error.stack);
+  setTimeout(() => process.exit(1), 1000);
+});
+// ─────────────────────────────────────────────────────────────────────────────
 import { config } from '../../shared/config';
 import { getSolUsdPrice } from '../../shared/solPrice';
 import { fomoWalletMonitor } from './FomoWalletMonitor';

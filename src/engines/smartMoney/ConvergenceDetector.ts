@@ -325,6 +325,7 @@ export class ConvergenceDetectorService {
     
     const timer = setTimeout(async () => {
       this.persistTimers.delete(item.mint);
+      if (!this.buffer.has(item.mint)) return; // Dropped while timer was in flight
       try {
         const expiresAt = new Date(item.firstBuyAt + 30 * 60 * 1000); // 30 mins TTL
         const uniqueBuyersArray = Array.from(item.uniqueBuyers.values());
@@ -819,6 +820,15 @@ export class ConvergenceDetectorService {
       // Keep in buffer for up to 30 mins to allow late updates or to avoid quick resets
       if (now - item.firstBuyAt > 30 * 60 * 1000) {
         this.dropConvergence(mint);
+      }
+    }
+    // Prune stale or empty traders from moonSignalTracker
+    for (const [trader, byMint] of this.moonSignalTracker.entries()) {
+      for (const [mint, ts] of byMint) {
+        if (now - ts > this.moonCapWindowMs) byMint.delete(mint);
+      }
+      if (byMint.size === 0) {
+        this.moonSignalTracker.delete(trader);
       }
     }
   }

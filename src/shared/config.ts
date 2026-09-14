@@ -106,13 +106,13 @@ export const config = {
 
   // FOMO Identity Attribution V2 — the on-chain engine is EVIDENCE, never authority.
   // FomoIdentity = AUTHORITY, IdentityCorrelation = EVIDENCE.
-  attributionV2Enabled: process.env.ATTRIBUTION_V2 !== 'false', // Default true
+  attributionV2Enabled: process.env.ATTRIBUTION_V2 === 'true', // Default false (opt-in; feed is authority)
 
   // FOMO on-chain wallet monitor (evidence path). Watches FomoIdentity.wallet
   // (the user's CONNECTED/identity wallet), which is mostly dormant on-chain —
   // the real trades execute via FOMO's relay. The swap FEED is the authoritative
   // realtime signal source, so this monitor is disabled by default in production.
-  fomoWalletMonitorEnabled: process.env.FOMO_WALLET_MONITOR !== 'false', // Default true
+  fomoWalletMonitorEnabled: process.env.FOMO_WALLET_MONITOR === 'true', // Default false (opt-in; feed is authority)
 
   // FOMO feed-based realtime signal (handle → trade, NO wallet required).
   // The swap FEED is the authoritative realtime activity source: the on-chain

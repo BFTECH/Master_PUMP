@@ -14,6 +14,14 @@ class FomoAlertService {
   private mediaTypeByMessageId = new Map<number, 'photo' | 'text'>();
   private freeMessageIdByMint = new Map<string, number>();
 
+  private setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = 500): void {
+    if (map.size >= max) {
+      const firstKey = map.keys().next().value;
+      if (firstKey !== undefined) map.delete(firstKey);
+    }
+    map.set(key, value);
+  }
+
   public init(): void {
     if (!config.telegramToken) {
       logger.warn('[FOMO_ALERT] No TELEGRAM_TOKEN configured. Alerts disabled.');
@@ -73,7 +81,7 @@ class FomoAlertService {
               });
             } catch (e: any) {
               // The original was likely a text fallback (no photo) — retry as text.
-              this.mediaTypeByMessageId.set(item.messageId, 'text');
+              this.setBounded(this.mediaTypeByMessageId, item.messageId, 'text');
               await this.bot.telegram.editMessageText(chatId, item.messageId, undefined, message, {
                 parse_mode: 'HTML',
                 link_preview_options: { is_disabled: false },
@@ -100,7 +108,7 @@ class FomoAlertService {
               reply_markup: keyboard.reply_markup,
             });
             item.messageId = sent.message_id;
-            this.mediaTypeByMessageId.set(sent.message_id, 'photo');
+            this.setBounded(this.mediaTypeByMessageId, sent.message_id, 'photo');
             logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (with chart) for ${item.mint} (msgId: ${sent.message_id})`);
           } else {
             const sent = await this.bot.telegram.sendMessage(chatId, message, {
@@ -109,7 +117,7 @@ class FomoAlertService {
               reply_markup: keyboard.reply_markup,
             });
             item.messageId = sent.message_id;
-            this.mediaTypeByMessageId.set(sent.message_id, 'text');
+            this.setBounded(this.mediaTypeByMessageId, sent.message_id, 'text');
             logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (text fallback) for ${item.mint} (msgId: ${sent.message_id})`);
           }
         }
@@ -195,7 +203,7 @@ class FomoAlertService {
         link_preview_options: { is_disabled: false },
         reply_markup: freeKeyboard.reply_markup,
       });
-      this.freeMessageIdByMint.set(item.mint, sent.message_id);
+      this.setBounded(this.freeMessageIdByMint, item.mint, sent.message_id);
       logger.info(`[FOMO_ALERT] Sent alert to FREE channel ${freeChatId} for ${item.mint} [${intelligence.signalClass}] (msgId: ${sent.message_id})`);
     } catch (err: any) {
       logger.warn(`[FOMO_ALERT] Failed to send to free channel: ${err.message}`);
