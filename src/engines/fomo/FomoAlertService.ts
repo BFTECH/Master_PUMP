@@ -33,6 +33,47 @@ export function channelCounterKey(channel: 'free' | 'pro', nowMs: number = Date.
 export const CHANNEL_COUNTERS_SINCE_KEY = 'pulse:channel:counters_since';
 
 /**
+ * Telegram stops accepting edits 48h after a message is sent.
+ *
+ * It is the ceiling of usefulness for anything we remember about a published
+ * message: older than this, the stored hint can no longer update anything, so it
+ * bounds Redis growth without ever discarding something still usable.
+ */
+export const TELEGRAM_EDIT_WINDOW_SEC = 48 * 60 * 60;
+
+export const FREE_MESSAGE_ID_TTL_SEC = TELEGRAM_EDIT_WINDOW_SEC;
+
+export function freeMessageIdKey(mint: string): string {
+  return `pulse:fomo:free_msg:${mint}`;
+}
+
+/** How a PRO message was delivered: photo with caption, or plain text. */
+export type ProMediaType = 'photo' | 'text';
+
+export const PRO_MEDIA_TYPE_TTL_SEC = TELEGRAM_EDIT_WINDOW_SEC;
+
+export function proMediaTypeKey(messageId: number): string {
+  return `pulse:fomo:pro_media:${messageId}`;
+}
+
+/**
+ * Whether an edit failure PROVES the message has no caption (i.e. it was sent as
+ * plain text). Telegram answers this exact wording when a caption edit targets a
+ * text message.
+ *
+ * The distinction is the whole point: every other failure (a network blip, a 429,
+ * a timeout) says nothing about the message, and treating it as "it was text"
+ * marked the message as text FOREVER — the retry then failed on a photo, the
+ * update was lost, and every later update of that token took the same broken
+ * path. Matching narrowly is what keeps one transient error from becoming
+ * permanent.
+ */
+export function isNoCaptionError(err: any): boolean {
+  const description = String(err?.description || err?.message || '').toLowerCase();
+  return description.includes('no caption in the message');
+}
+
+/**
  * Whether a signal class is delivered to the public FREE channel.
  *
  * The free channel is the funnel's showcase: it carries the highest-conviction
@@ -50,8 +91,9 @@ class FomoAlertService {
   private bot: Telegraf | null = null;
   public recentSignals: Array<{ title: string, confidence: number, timestamp: number, buyers: string[] }> = [];
   // messageId → whether it was sent as a chart photo or plain text (so updates
-  // use the matching edit method). Rebuilt lazily after a restart.
-  private mediaTypeByMessageId = new Map<number, 'photo' | 'text'>();
+  // use the matching edit method). In-memory cache in front of Redis.
+  private mediaTypeByMessageId = new Map<number, ProMediaType>();
+  // Bounded in-memory cache in front of Redis (see loadFreeMessageId).
   private freeMessageIdByMint = new Map<string, number>();
 
   private setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = 500): void {
@@ -60,6 +102,86 @@ class FomoAlertService {
       if (firstKey !== undefined) map.delete(firstKey);
     }
     map.set(key, value);
+  }
+
+  /**
+   * Message id published in the FREE channel for a mint, if any.
+   *
+   * In-memory alone was NOT enough. The free channel is the funnel's showcase,
+   * and its id lived only in a bounded Map: every restart (deploy, or the memory
+   * recycle) forgot which message belonged to which token, so the next buyer of a
+   * token still alive posted a SECOND free message — while PRO, whose id is
+   * persisted with the convergence, kept updating the one already published.
+   *
+   * Reads through an in-memory cache, then Redis. Never throws: a missing id
+   * costs a duplicate message, not a lost alert.
+   */
+  private async loadFreeMessageId(mint: string): Promise<number | undefined> {
+    const cached = this.freeMessageIdByMint.get(mint);
+    if (cached) return cached;
+    try {
+      const redis = QueueManager.getRedisConnection();
+      if (!redis) return undefined;
+      const raw = await redis.get(freeMessageIdKey(mint));
+      const id = raw ? Number(raw) : NaN;
+      if (!Number.isFinite(id) || id <= 0) return undefined;
+      this.setBounded(this.freeMessageIdByMint, mint, id);
+      return id;
+    } catch (err: any) {
+      logger.debug(`[FOMO_ALERT] free message id lookup failed for ${mint}: ${err.message}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Remembers the FREE channel's message id for a mint (memory + Redis).
+   * Awaited before the send returns, so an immediate recycle of the process —
+   * the exact moment that used to lose it — cannot lose it again.
+   */
+  private async rememberFreeMessageId(mint: string, messageId: number): Promise<void> {
+    this.setBounded(this.freeMessageIdByMint, mint, messageId);
+    try {
+      const redis = QueueManager.getRedisConnection();
+      if (!redis) return;
+      await redis.set(freeMessageIdKey(mint), String(messageId), 'EX', FREE_MESSAGE_ID_TTL_SEC);
+    } catch (err: any) {
+      logger.debug(`[FOMO_ALERT] free message id persist failed for ${mint}: ${err.message}`);
+    }
+  }
+
+  /**
+   * How a PRO message was delivered, if known (memory → Redis).
+   *
+   * Guessing after a restart is not free: the guess is 'photo', so a message
+   * originally sent as text pays a failed caption edit before falling back. With
+   * the type remembered, the first update after a restart edits it correctly.
+   */
+  private async loadMediaType(messageId: number): Promise<ProMediaType | undefined> {
+    const cached = this.mediaTypeByMessageId.get(messageId);
+    if (cached) return cached;
+    try {
+      const redis = QueueManager.getRedisConnection();
+      if (!redis) return undefined;
+      const raw = await redis.get(proMediaTypeKey(messageId));
+      if (raw !== 'photo' && raw !== 'text') return undefined;
+      this.setBounded(this.mediaTypeByMessageId, messageId, raw);
+      return raw;
+    } catch (err: any) {
+      logger.debug(`[FOMO_ALERT] media type lookup failed for ${messageId}: ${err.message}`);
+      return undefined;
+    }
+  }
+
+  /** Remembers how a PRO message was delivered (memory + Redis). */
+  private async rememberMediaType(messageId: number, mediaType: ProMediaType): Promise<void> {
+    this.setBounded(this.mediaTypeByMessageId, messageId, mediaType);
+    try {
+      const redis = QueueManager.getRedisConnection();
+      if (!redis) return;
+      await redis.set(proMediaTypeKey(messageId), mediaType, 'EX', PRO_MEDIA_TYPE_TTL_SEC);
+    } catch (err: any) {
+      logger.debug(`[FOMO_ALERT] media type persist failed for ${messageId}: ${err.message}`);
+    }
   }
 
   /** Best-effort daily counter. Never allowed to affect delivery. */
@@ -127,7 +249,7 @@ class FomoAlertService {
       if (this.bot) {
         if (item.messageId) {
           // Update existing message (keep the original chart snapshot).
-          const mediaType = this.mediaTypeByMessageId.get(item.messageId) || 'photo';
+          const mediaType = (await this.loadMediaType(item.messageId)) || 'photo';
           if (mediaType === 'photo') {
             try {
               await this.bot.telegram.editMessageCaption(chatId, item.messageId, undefined, message, {
@@ -135,8 +257,13 @@ class FomoAlertService {
                 reply_markup: keyboard.reply_markup,
               });
             } catch (e: any) {
-              // The original was likely a text fallback (no photo) — retry as text.
-              this.setBounded(this.mediaTypeByMessageId, item.messageId, 'text');
+              // ONLY a "no caption" answer proves the message was sent as text.
+              // Any other failure (blip, 429, timeout) says nothing about the
+              // message, so it must NOT re-label it: doing that turned one
+              // transient error into a permanent one (text edits on a photo
+              // message fail forever, losing every later update).
+              if (!isNoCaptionError(e)) throw e;
+              await this.rememberMediaType(item.messageId, 'text');
               await this.bot.telegram.editMessageText(chatId, item.messageId, undefined, message, {
                 parse_mode: 'HTML',
                 link_preview_options: { is_disabled: false },
@@ -163,7 +290,7 @@ class FomoAlertService {
               reply_markup: keyboard.reply_markup,
             });
             item.messageId = sent.message_id;
-            this.setBounded(this.mediaTypeByMessageId, sent.message_id, 'photo');
+            await this.rememberMediaType(sent.message_id, 'photo');
             this.countChannelSend('pro').catch(() => {});
             logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (with chart) for ${item.mint} (msgId: ${sent.message_id})`);
           } else {
@@ -173,7 +300,7 @@ class FomoAlertService {
               reply_markup: keyboard.reply_markup,
             });
             item.messageId = sent.message_id;
-            this.setBounded(this.mediaTypeByMessageId, sent.message_id, 'text');
+            await this.rememberMediaType(sent.message_id, 'text');
             this.countChannelSend('pro').catch(() => {});
             logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (text fallback) for ${item.mint} (msgId: ${sent.message_id})`);
           }
@@ -243,7 +370,8 @@ class FomoAlertService {
       [Markup.button.url('⭐ Join VIP (From $99/wk)', 'https://t.me/Pump22_bot')]
     ]);
 
-    const existingMsgId = this.freeMessageIdByMint.get(item.mint);
+    // Survives a restart: the id is read back from Redis on a cold cache.
+    const existingMsgId = await this.loadFreeMessageId(item.mint);
     if (existingMsgId) {
       try {
         await this.bot.telegram.editMessageText(freeChatId, existingMsgId, undefined, freeMessage, {
@@ -263,7 +391,7 @@ class FomoAlertService {
         link_preview_options: { is_disabled: false },
         reply_markup: freeKeyboard.reply_markup,
       });
-      this.setBounded(this.freeMessageIdByMint, item.mint, sent.message_id);
+      await this.rememberFreeMessageId(item.mint, sent.message_id);
       this.countChannelSend('free').catch(() => {});
       logger.info(`[FOMO_ALERT] Sent alert to FREE channel ${freeChatId} for ${item.mint} [${intelligence.signalClass}] (msgId: ${sent.message_id})`);
     } catch (err: any) {
