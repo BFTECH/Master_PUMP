@@ -53,6 +53,26 @@ export class OnChainValidatorService {
     await SignalEngine.processValidatedSnapshot(snapshot);
   }
 
+  /**
+   * Veredicto crítico de seguridad para un mint: supply bundlado + riesgo del
+   * deployer. Devuelve `false` solo con evidencia positiva de peligro
+   * (deployer HIGH o >80% del supply en el top-5 de holders); UNKNOWN no
+   * bloquea, porque la ausencia de dato no es prueba de riesgo.
+   *
+   * Es PÚBLICO y de una sola fuente a propósito: el detector de convergencia
+   * necesita exactamente esta regla y antes la invocaba con
+   * `(OnChainValidator as any).checkBundledSupply/checkDeployerRisk`, dos
+   * métodos privados. Eso compila hoy, pero un rename o una eliminación no
+   * rompía la compilación: lanzaba un TypeError en runtime que el `catch` del
+   * detector se tragaba devolviendo "seguro" — la compuerta de seguridad
+   * quedaba desactivada en silencio.
+   */
+  public async isCriticallySafe(mint: string, provider: string = 'helius'): Promise<boolean> {
+    const bundledSupply = await this.checkBundledSupply(mint);
+    const deployerRisk = await this.checkDeployerRisk(mint, provider);
+    return !(deployerRisk === 'HIGH' || (bundledSupply?.value !== undefined && bundledSupply.value > 80));
+  }
+
   private async checkBundledSupply(mint: string): Promise<{ value: number, status: 'VALID' | 'UNKNOWN' | 'ERROR' }> {
     try {
       const supply = await SupplyResolver.resolveSupply(mint);
@@ -83,6 +103,8 @@ export class OnChainValidatorService {
     }
   }
 
+  // `provider` se conserva en la firma (lo pasa el camino con presupuesto RPC)
+  // aunque hoy la reputación del deployer se resuelve solo contra MongoDB.
   private async checkDeployerRisk(mint: string, provider: string): Promise<'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN'> {
     try {
       const token = await Token.findOne({ mint }).select('creator').lean();

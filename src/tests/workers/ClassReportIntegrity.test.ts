@@ -73,10 +73,16 @@ async function runTests() {
     return { sort: () => ({ lean: async () => buys }) };
   };
   (FomoSignalRoi as any).find = () => ({ lean: async () => rois });
+  let capturedSmartWalletProjection: string | undefined;
   (SmartWallet as any).find = () => ({
-    lean: async () => [
-      { address: 'WALLET_SMART', reputation: 'ELITE', qualityScore: 99, winRate: 0.8, tradesObserved: 50 },
-    ],
+    select: (projection: string) => {
+      capturedSmartWalletProjection = projection;
+      return {
+        lean: async () => [
+          { address: 'WALLET_SMART', reputation: 'ELITE', qualityScore: 99, winRate: 0.8, tradesObserved: 50 },
+        ],
+      };
+    },
   });
   (SignalSourceModeConfig as any).findOne = () => ({ lean: async () => ({ topTraders: [] }) });
 
@@ -92,6 +98,18 @@ async function runTests() {
     'Test 1: the report must measure the feed AND the on-chain monitor'
   );
   console.log('✅ Test 1 - Both signal paths are measured (feed + monitor)');
+
+  // ── Test 1b - SmartWallet se carga con PROYECCIÓN ───────────────────
+  // El cron solo lee estos campos; traer el documento completo de ~1100 wallets
+  // al heap de pulse-crons es gratis de evitar.
+  assert.ok(
+    capturedSmartWalletProjection &&
+      ['address', 'fomoHandle', 'reputation', 'winRate', 'tradesObserved', 'qualityScore'].every(
+        (f) => capturedSmartWalletProjection!.includes(f)
+      ),
+    'Test 1b: SmartWallet.find debe proyectar los campos que el reporte usa'
+  );
+  console.log('✅ Test 1b - SmartWallet se carga con proyección (no el documento completo)');
 
   // ── Test 2 - No WR is ever printed without its resolved sample ──────
   // This is the exact defect: "% WR" shown against the full signal count. The

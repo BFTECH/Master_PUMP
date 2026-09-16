@@ -4,6 +4,11 @@ import { BuyerInfo } from '../engines/smartMoney/ConvergenceDetector';
 export interface IFomoConvergenceState extends Document {
   mint: string;
   tokenSymbol?: string;
+  // Display name of the token. Lives in its own field so a restored
+  // convergence keeps it without depending on the (Mixed) tokenIntelligence
+  // blob — same reason tokenSymbol is here. Mongoose runs in strict mode, so a
+  // `$set` for a path that is not declared here would be silently DROPPED.
+  tokenName?: string;
   firstBuyAt: Date;
   lastBuyAt: Date;
   // Velocity bookkeeping (§12): when the 2nd / 3rd INDEPENDENT buyer arrived.
@@ -43,6 +48,7 @@ const BuyerInfoSchema = new Schema({
 const FomoConvergenceStateSchema: Schema = new Schema({
   mint: { type: String, required: true, unique: true, index: true },
   tokenSymbol: { type: String },
+  tokenName: { type: String },
   firstBuyAt: { type: Date, required: true },
   lastBuyAt: { type: Date, required: true },
   secondBuyerAt: { type: Date },

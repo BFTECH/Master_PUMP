@@ -1,6 +1,6 @@
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
-import { getSolUsdPrice } from '../../shared/solPrice';
+import { resolveQuoteSpend } from '../../shared/quoteSpend';
 import { MetricsCollector } from '../../shared/metrics';
 import { FomoBuyEvent } from '../fomo/types';
 import { signalSourceGate } from '../fomo/SignalSourceGate';
@@ -127,7 +127,11 @@ export class ConvergenceDetectorService {
           this.buffer.set(state.mint, {
              mint: state.mint,
              tokenSymbol: state.tokenSymbol,
-             tokenName: (state as any).tokenName,
+             // `tokenName` es un campo propio del schema (antes vivía solo en
+             // memoria y se releía con `as any`, así que tras un reinicio solo
+             // quedaba el respaldo de `tokenIntelligence.name`). Se restaura con
+             // el mismo respaldo para los documentos anteriores al campo.
+             tokenName: state.tokenName || state.tokenIntelligence?.name,
              firstBuyAt: state.firstBuyAt.getTime(),
              lastBuyAt: state.lastBuyAt.getTime(),
              secondBuyerAt: state.secondBuyerAt ? state.secondBuyerAt.getTime() : undefined,
@@ -243,8 +247,26 @@ export class ConvergenceDetectorService {
         marketCapAtTrigger: event.marketCap || 0,
         signaled: false
       };
-    } else if (now - item.firstBuyAt > this.CONVERGENCE_WINDOW_MS) {
-      // Window expired, reset it (or we could just ignore, but resetting allows re-entry)
+    } else if (realBuyMs - item.firstBuyAt > this.CONVERGENCE_WINDOW_MS) {
+      // WINDOW EXPIRED IN REAL BUY TIME → este buy abre una ventana NUEVA para el
+      // mismo token (la coincidencia que exige la señal se acabó).
+      //
+      // El reloj del cierre es el de la COMPRA (`realBuyMs`), no el de proceso
+      // (`now`). Comparar `now - firstBuyAt` sumaba el lag de ingesta a la
+      // separación real entre compradores: con el feed retrasado (>5 min, ~11%
+      // de los eventos medidos), CUALQUIER segundo comprador reiniciaba la
+      // ventana y borraba al primero, aunque ambas compras hubieran sido a 1
+      // minuto de distancia. Dos compras separadas 1 minuto no pueden parecer
+      // separadas 15 por culpa del lag del feed.
+      //
+      // La identidad de entrega (signaled + messageId) se CONSERVA: es el mismo
+      // token, así que el tramo nuevo ACTUALIZA el mensaje ya publicado en vez de
+      // emitir una segunda alerta. Sin esto, un token que ya había sido
+      // señalizado recibía un mensaje nuevo (con `signaled: false` y sin
+      // `messageId`) cada vez que la ventana se reabría — alerta duplicada.
+      const previousFirstBuyAt = item.firstBuyAt;
+      const previousSignaled = item.signaled;
+      const previousMessageId = item.messageId;
       item = {
         mint: event.tokenMint,
         tokenSymbol: event.tokenSymbol || item.tokenSymbol,
@@ -253,8 +275,16 @@ export class ConvergenceDetectorService {
         firstBuyAt: realBuyMs,
         lastBuyAt: realBuyMs,
         marketCapAtTrigger: event.marketCap || item.marketCapAtTrigger,
-        signaled: false
+        signaled: previousSignaled,
+        messageId: previousMessageId
       };
+      logger.info(
+        `[CONVERGENCE_WINDOW_RESET] ${item.mint} — nueva ventana: la compra anterior fue hace ` +
+        `${((realBuyMs - previousFirstBuyAt) / 60000).toFixed(1)}m (ventana ${Math.round(this.CONVERGENCE_WINDOW_MS / 60000)}m) · ` +
+        (previousMessageId
+          ? `actualizará el mensaje ${previousMessageId} (sin alerta duplicada)`
+          : 'sin mensaje previo, la señal se evaluará como nueva')
+      );
     }
 
     // Feed signals carry no symbol/marketCap (the swap feed has only addresses +
@@ -278,12 +308,12 @@ export class ConvergenceDetectorService {
 
     // Update buffer with this buyer
     if (!item.uniqueBuyers.has(event.wallet)) {
-      const quoteSymbol = event.quoteSymbol || 'SOL';
-      const quoteSpent = event.quoteSpent ?? event.baseAmount ?? 0;
-      // If quote is USDC/USDT, normalize to SOL equivalent (live SOL price) for internal conviction logic
-      const solSpent = (quoteSymbol === 'USDC' || quoteSymbol === 'USDT')
-        ? quoteSpent / getSolUsdPrice()
-        : (event.baseAmount || 0);
+      // Magnitud pagada: UNA sola fuente. Antes `solSpent` y `quoteSpent` se
+      // derivaban por ramas separadas y, con quote SOL, leían campos distintos
+      // (`baseAmount` vs `quoteSpent`) para el mismo importe — dos nombres y dos
+      // caminos para un solo dato. `solSpent` es la MISMA cantidad en SOL
+      // (identidad para quote SOL), para la lógica de convicción interna.
+      const spend = resolveQuoteSpend(event);
 
       item.uniqueBuyers.set(event.wallet, { 
         wallet: event.wallet,
@@ -291,9 +321,9 @@ export class ConvergenceDetectorService {
         tiers: event.tiers || [],
         fomoRank: event.fomoRank,
         timestamp: event.timestamp || new Date(),
-        solSpent,
-        quoteSpent,
-        quoteSymbol,
+        solSpent: spend.solSpent,
+        quoteSpent: spend.quoteSpent,
+        quoteSymbol: spend.quoteSymbol,
         marketCap: event.marketCap || 0,
         qualityScore: event.qualityScore,
         walletConfidence: event.walletConfidence,
@@ -362,6 +392,7 @@ export class ConvergenceDetectorService {
 
         const setDoc: any = {
           tokenSymbol: item.tokenSymbol,
+          tokenName: item.tokenName,
           firstBuyAt: new Date(item.firstBuyAt),
           lastBuyAt: new Date(item.lastBuyAt),
           uniqueBuyers: uniqueBuyersArray,
@@ -842,17 +873,21 @@ export class ConvergenceDetectorService {
 
     const validationPromise = (async () => {
       try {
-        const bundledSupply = await (OnChainValidator as any).checkBundledSupply(mint);
-        const deployerRisk = await (OnChainValidator as any).checkDeployerRisk(mint, 'helius');
-        
-        const isSafe = !(deployerRisk === 'HIGH' || (bundledSupply?.value !== undefined && bundledSupply.value > 80));
-        
+        const isSafe = await OnChainValidator.isCriticallySafe(mint);
+
         // Cache result for 30 minutes
         this.safetyCache.set(mint, { result: isSafe, expiresAt: Date.now() + 30 * 60 * 1000 });
         return isSafe;
-      } catch (e) {
-        // If validation fails (e.g. RPC timeout), we default to true to not drop legitimate FOMO
-        return true; 
+      } catch (e: any) {
+        // Fail-open por POLÍTICA (un fallo del validador —RPC caído, timeout— no
+        // debe silenciar FOMO legítimo), pero RUIDOSO: este catch antes era mudo,
+        // así que cualquier avería o refactor convertía la compuerta en un
+        // "siempre seguro" indistinguible de un token realmente limpio.
+        logger.warn(
+          `[CRITICAL_SAFETY_GATE] ${mint}: la validación falló (${e?.message || e}) — ` +
+          'fail-open: se trata como SEGURO (revisar RPC/Mongo)'
+        );
+        return true;
       } finally {
         this.safetyInFlight.delete(mint);
       }
@@ -864,6 +899,20 @@ export class ConvergenceDetectorService {
 
 
 
+  /**
+   * Drops a mint from the convergence pipeline: buffer, pending persist timer
+   * and durable state.
+   *
+   * NO borra `safetyCache` ni el lock `analysisLockCache('safety_<mint>')`, y es
+   * DELIBERADO, no un olvido:
+   *   - el veredicto cacheado es de un token que el validador ya marcó, así que
+   *     conservarlo evita re-consultar el RPC (tier gratuito) en cada intento
+   *     posterior dentro de la ventana de 30 min;
+   *   - el lock no persiste por su cuenta: `CacheManager.analysisLockCache` es un
+   *     LRUCache con TTL de 60 s (`src/shared/cache.ts`), se autolimpia;
+   *   - el veredicto caduca solo (30 min) y, si alguien quisiera revocarlo antes,
+   *     tendría que ser por una mejora de reputación del deployer, no por un drop.
+   */
   private dropConvergence(mint: string) {
     this.buffer.delete(mint);
     const existingTimer = this.persistTimers.get(mint);

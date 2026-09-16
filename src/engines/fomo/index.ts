@@ -25,7 +25,7 @@ process.on('uncaughtException', (error: Error) => {
 });
 // ─────────────────────────────────────────────────────────────────────────────
 import { config } from '../../shared/config';
-import { getSolUsdPrice } from '../../shared/solPrice';
+import { resolveQuoteSpend } from '../../shared/quoteSpend';
 import { fomoWalletMonitor } from './FomoWalletMonitor';
 import { fomoFeedSignalSource } from './FomoFeedSignalSource';
 import { fomoAlertService } from './FomoAlertService';
@@ -42,17 +42,18 @@ const solanaAttributionEngine = new SolanaTradeAttributionEngine();
 // Pure observability: persists every detected BUY to MongoDB.
 // Does NOT influence Telegram alerts, convergence, or any decision logic.
 async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
+  // Misma resolución que la convicción interna (una sola fuente de la magnitud
+  // pagada): el ledger no puede discrepar del detector.
+  const spend = resolveQuoteSpend(event);
   try {
     await FomoBuyRecord.create({
       wallet: event.wallet,
       handle: event.handle || undefined,
       tokenMint: event.tokenMint,
       signature: event.signature,
-      solSpent: event.quoteSymbol === 'USDC' || event.quoteSymbol === 'USDT'
-        ? (event.quoteSpent || event.baseAmount || 0) / getSolUsdPrice()
-        : (event.baseAmount || 0),
-      quoteSpent: event.quoteSpent ?? event.baseAmount ?? 0,
-      quoteSymbol: event.quoteSymbol || 'SOL',
+      solSpent: spend.solSpent,
+      quoteSpent: spend.quoteSpent,
+      quoteSymbol: spend.quoteSymbol,
       tokenReceived: event.tokenAmount || 0,
       confidence: event.confidence || 'NONE',
       detectionReason: event.detectionReason || '',

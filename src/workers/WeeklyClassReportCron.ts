@@ -74,7 +74,11 @@ export class WeeklyClassReportCron {
     const topTraders = (configDoc?.topTraders || []).map((h: string) => String(h).toLowerCase().replace(/^@+/, '').trim());
     const topTradersSet = new Set(topTraders);
 
-    const smartWallets = await SmartWallet.find({}).lean();
+    // Proyección explícita: solo se leen estos campos, así que no hay razón para
+    // traer el documento completo de ~1100 wallets al heap de pulse-crons.
+    const smartWallets = await SmartWallet.find({})
+      .select('address fomoHandle reputation winRate tradesObserved qualityScore')
+      .lean();
     const swByAddress = new Map();
     const swByHandle = new Map();
     for (const sw of smartWallets as any[]) {

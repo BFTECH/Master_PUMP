@@ -54,7 +54,10 @@ function mkEvent(handle: string, mint: string, sig: string): FomoBuyEvent {
     timestamp: new Date(),
     tokenMint: mint,
     tokenSymbol: 'TOKEN',
-    marketCap: 50000,
+    // Por debajo del techo de la clase FOMO ($45k) y fuera de la zona de
+    // graduación ($35k-$55k): este test mide el filtro de primer buy y la
+    // contabilidad de entrega, no las compuertas de MC.
+    marketCap: 20000,
     baseAmount: 1,
     tokenAmount: 100,
     tiers: ['VERIFIED'] as FomoTier[],
@@ -95,6 +98,18 @@ async function runTests() {
       return 12345;
     });
     stubObj(FomoConvergenceState, 'updateOne', async () => ({ ok: 1 } as any));
+
+    // Enricher determinista: TOKEN_X es un token REAL (SAMO, ~3.8 años), así que
+    // sin inyectar el fetcher este test golpeaba DexScreener en vivo y la
+    // compuerta anti-zombie (>48h con comprador único) retenía la señal — dejó de
+    // medir lo suyo (primer buy + contabilidad de entrega) y dependía de la red.
+    ConvergenceDetector.tokenInfoFetcher = async () => ({
+      marketCap: 20000,
+      symbol: 'TOKEN',
+      name: 'Test Token',
+      source: 'pump.fun',
+      ageMs: 60 * 60 * 1000,
+    });
 
     // Inject a real filter backed by an in-memory store (mirrors MongoDB).
     ConvergenceDetector.firstBuyFilter = new FomoFirstBuyFilter(new InMemoryFirstBuyStore());
