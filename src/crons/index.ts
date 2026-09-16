@@ -22,6 +22,10 @@ import { smartWalletPerformanceTrackerCron } from '../engines/smartMoney/SmartWa
 import { dailyGuideCron } from '../workers/DailyGuideCron';
 import { scraperHealthCron } from '../workers/ScraperHealthCron';
 import { resolverApiHealthCron } from '../workers/ResolverApiHealthCron';
+import { kolscanLeaderboardHealthCron } from '../workers/KolscanLeaderboardHealthCron';
+import { monitorScopeHealthCron } from '../workers/MonitorScopeHealthCron';
+import { identitySweepHealthCron } from '../workers/IdentitySweepHealthCron';
+import { channelVolumeCron } from '../workers/ChannelVolumeCron';
 import { latencyReportCron } from '../workers/LatencyReportCron';
 import { fomoRoiTrackerCron } from '../workers/FomoRoiTrackerCron';
 import { dailySignalTipCron } from '../workers/DailySignalTipCron';
@@ -81,13 +85,38 @@ async function startCrons() {
   // Start Weekly Consolidated Class Report cron (Sundays at 7:30 PM VET / America/Caracas)
   weeklyClassReportCron.start();
 
-  // Start FOMO scraper health cron (only when FOMO is the active signal provider)
-  if (config.signalProvider === 'fomo') {
-    scraperHealthCron.start();
-  }
+  // Start FOMO scraper health cron. Unconditional on purpose: the scraper's
+  // health has nothing to do with which provider emits signals. Gating it on
+  // `signalProvider === 'fomo'` disabled the watchdog WITHOUT saying so, and
+  // SIGNAL_PROVIDER defaults to 'kolscan' — so the scraper sat dead for two days
+  // (account restricted, feed down since 2026-09-14) with zero alerts. Declaring
+  // it parked is now explicit: FOMO_SCRAPER_EXPECTED=false (see ScraperHealthCron).
+  scraperHealthCron.start();
 
   // Start fomo-resolver-api health cron (alerts on OOM restart bursts or heap near ceiling)
   resolverApiHealthCron.start();
+
+  // Start Kolscan leaderboard crawl health cron: alerts when the crawler stops
+  // exporting kolscan_active_wallets.json (the monitor's observation scope).
+  // Unconditional on purpose — see the class comment.
+  kolscanLeaderboardHealthCron.start();
+
+  // Watches how many wallets FomoWalletMonitor is ACTUALLY polling. Complementary to
+  // the leaderboard check above: that one proves the scope FILE is exported, this one
+  // proves the monitor can USE it. Both were green on 2026-09-15 while the monitor
+  // watched zero wallets and the channel was mute.
+  monitorScopeHealthCron.start();
+
+  // Watches the DAILY identity sweep (PM2 app `fomo-identity-sweep`). PM2 cannot
+  // report its failure: with autorestart:false a pass that exits 1 stays in
+  // `stopped`, the same status a successful pass leaves. This reads the job's own
+  // state file, so both "it ran and failed" and "it never ran" are visible.
+  identitySweepHealthCron.start();
+
+  // Start channel volume tracking: persists the channel's real daily output and
+  // alerts when the FREE channel goes silent (the risk created by halving the
+  // issued signal volume with the MOON_TOKEN floor gate).
+  channelVolumeCron.start();
 
   // Start daily FOMO pipeline latency digest (end-to-end freshness report to the
   // admin, so the polling tiers can be tuned on measured data, not on guesses).

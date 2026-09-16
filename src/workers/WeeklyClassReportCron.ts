@@ -7,6 +7,19 @@ import SmartWallet from '../models/SmartWallet';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
+import {
+  evaluateExitRule,
+  summarizeExitRule,
+  formatExitRuleSummary,
+  DEFAULT_EXIT_RULE,
+} from '../engines/fomo/ExitRule';
+
+/**
+ * Every path that can emit a signal MUST be measured. The on-chain monitor
+ * (fomo_wallet_monitor) is the authoritative realtime source today; measuring
+ * only the feed hid the path that actually produces the alerts.
+ */
+const SIGNAL_SOURCES = ['fomo_feed_signal', 'fomo_wallet_monitor'];
 
 function computeMedian(values: number[]): number {
   if (values.length === 0) return 0;
@@ -70,7 +83,7 @@ export class WeeklyClassReportCron {
     }
 
     const buys = await FomoBuyRecord.find({
-      source: 'fomo_feed_signal',
+      source: { $in: SIGNAL_SOURCES },
       detectedAt: { $gte: windowStart }
     }).sort({ detectedAt: 1 }).lean();
 
@@ -94,16 +107,23 @@ export class WeeklyClassReportCron {
       let item = tokens.get(mint);
 
       if (!item || (buyTime - item.firstBuyAt > 300000)) {
+        const roi = roiByMint.get(mint);
         item = {
           mint,
           firstBuyAt: buyTime,
           uniqueBuyers: new Map(),
           signaled: false,
           signalClass: '',
-          symbol: roiByMint.get(mint)?.symbol || buy.tokenSymbol || '?',
-          initialMc: roiByMint.get(mint)?.initialMarketCap || buy.marketCap || 0,
-          maxRoi: typeof roiByMint.get(mint)?.maxRoi === 'number' ? roiByMint.get(mint)!.maxRoi : null,
-          latestRoi: typeof roiByMint.get(mint)?.latestRoi === 'number' ? roiByMint.get(mint)!.latestRoi : null,
+          symbol: roi?.symbol || buy.tokenSymbol || '?',
+          initialMc: roi?.initialMarketCap || buy.marketCap || 0,
+          maxRoi: typeof roi?.maxRoi === 'number' ? roi.maxRoi : null,
+          latestRoi: typeof roi?.latestRoi === 'number' ? roi.latestRoi : null,
+          // The rule is evaluated on the sampled price path, not on the peak.
+          exit: evaluateExitRule(
+            roi?.samples,
+            DEFAULT_EXIT_RULE,
+            roi?.firstSeenAt ? new Date(roi.firstSeenAt).getTime() : undefined
+          ),
         };
         tokens.set(mint, item);
       }
@@ -158,6 +178,9 @@ export class WeeklyClassReportCron {
         const FOMO_CLASS_MAX_MC = 45000;
         const SMART_MONEY_MAX_MC = 200000;
         const CONVERGENCE_MAX_MC = 400000;
+        // MOON_TOKEN floor gate — mirrors ConvergenceDetector exactly, so the
+        // report measures the same population the detector actually emits.
+        if (sClass === 'MOON_TOKEN' && item.initialMc > 0 && item.initialMc < config.fomoMoonMinMc) continue;
         if (sClass === 'FOMO' && item.initialMc > FOMO_CLASS_MAX_MC) continue;
         if (sClass === 'SMART_MONEY' && item.initialMc > SMART_MONEY_MAX_MC) continue;
         if (sClass === 'CONVERGENCE' && item.initialMc > CONVERGENCE_MAX_MC && !hasSuperAlpha) continue;
@@ -236,35 +259,47 @@ export class WeeklyClassReportCron {
         ? superWinners.slice(0, 2).map(w => `$${w.symbol} (+${Math.round(w.maxRoi)}%)`).join(', ')
         : null;
 
-      msg += `${c.icon} <b>${c.label}</b> (<b>${list.length}</b> signals)\n`;
+      msg += `${c.icon} <b>${c.label}</b> (<b>${list.length}</b> signals · evaluated <b>${withRoi.length}</b>)\n`;
 
       if (list.length === 0) {
         msg += `└ <i>No signals in this window</i>\n\n`;
       } else {
-        const wrStr = wr !== null ? `<b>${wr.toFixed(1)}%</b> WR` : '—';
+        // The percentage is never printed without its denominator — see the
+        // matching note in DailyClassReportCron: a class with 231 signals and a
+        // single resolved token used to read as "231 signals · 100.0% WR".
+        // Two definitions, labelled so they can never be confused:
+        //   "peak > 0" asks whether the price EVER rose above entry (generous);
+        //   the exit rule asks what a subscriber could actually have taken.
+        const wrStr = withRoi.length > 0
+          ? `<b>${wr!.toFixed(1)}%</b> WR peak&gt;0 (${winners.length}W/${withRoi.length - winners.length}L)`
+          : '<i>no resolved sample</i>';
         const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(0)}%</b> Avg` : '—';
         const medRoiStr = avgRoi !== null ? `<b>${medianRoi >= 0 ? '+' : ''}${medianRoi.toFixed(0)}%</b> Med` : '—';
+        const ruleStr = formatExitRuleSummary(summarizeExitRule(list));
 
         if (winnersStr) {
           msg += `├ ${wrStr} · ${avgRoiStr} · Med: ${medRoiStr}\n`;
+          msg += `├ ${ruleStr}\n`;
           msg += `└ 🏆 <i>${winnersStr}</i>\n\n`;
         } else {
-          msg += `└ ${wrStr} · ${avgRoiStr} · Med: ${medRoiStr}\n\n`;
+          msg += `├ ${wrStr} · ${avgRoiStr} · Med: ${medRoiStr}\n`;
+          msg += `└ ${ruleStr}\n\n`;
         }
       }
     }
 
     msg += `━━━━━━━━━━━━━━\n`;
     msg += `🔥 <b>WEEKLY OVERALL TOTAL:</b>\n`;
-    msg += `• <b>Validated Signals:</b> <b>${totalSignals}</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
-    msg += `• <b>Weekly Win Rate:</b> <b>${globalWr.toFixed(1)}%</b>\n`;
+    msg += `• <b>Signals issued:</b> <b>${totalSignals}</b>  ·  resolved with ROI: <b>${allWithRoi.length}</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
+    msg += `• <b>Weekly Win Rate (peak&gt;0):</b> <b>${globalWr.toFixed(1)}%</b> (${allWinners.length}W/${allWithRoi.length - allWinners.length}L)\n`;
+    msg += `• <b>Weekly (exit rule):</b> ${formatExitRuleSummary(summarizeExitRule(signaledTokens))}\n`;
     msg += `• <b>Average ROI:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>   │   <b>Median:</b> <b>${globalMedianRoi >= 0 ? '+' : ''}${globalMedianRoi.toFixed(1)}%</b>\n\n`;
     msg += `🎯 <b>TARGET ACHIEVEMENTS (7 Days):</b>\n`;
     msg += `• 🎯 <b>TP 1 (+25%):</b> <b>${tp25Pct}%</b> (${tp25Count}/${allWithRoi.length})\n`;
     msg += `• 🎯 <b>TP 2 (+50%):</b> <b>${tp50Pct}%</b> (${tp50Count}/${allWithRoi.length})\n`;
     msg += `• 🚀 <b>TP 3 (+100% / 2x+):</b> <b>${tp100Pct}%</b> (${tp100Count}/${allWithRoi.length})\n\n`;
     msg += `🏆 <b>Weekly Peak Maximum:</b> +${Math.round(highestRoi)}%\n`;
-    msg += `📌 <i>On-chain audited metrics. Summary for subscribers and track record.</i>`;
+    msg += `📌 <i>Metrics from BOTH signal paths (feed + on-chain monitor). Two definitions: "peak&gt;0" = the price rose above entry at ANY point (generous, nobody exits at the peak); "rule v1" = first touch of TP +50% / SL -30% / 60 min over the SAMPLED path (what a subscriber could actually take). A level crossed between 15-min samples is scored as a time exit, never promoted to a TP.</i>`;
 
     return msg;
   }

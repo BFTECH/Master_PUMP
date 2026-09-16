@@ -4,7 +4,7 @@ import { BrowserResolutionReceiver, BrowserResolutionPayload } from '../../engin
 import FomoWatchlist from '../../models/FomoWatchlist';
 import FomoIdentity from '../../models/FomoIdentity';
 import SmartWallet from '../../models/SmartWallet';
-import { connectDB } from '../../utils/db';
+import { connectTestDb, assertTestDatabase } from '../testDb';
 import dotenv from 'dotenv';
 dotenv.config();
 
@@ -20,6 +20,8 @@ const validPayload: BrowserResolutionPayload = {
 };
 
 async function setup() {
+  // Last line of defence: these deleteMany calls must never reach production.
+  assertTestDatabase('BrowserResolutionReceiver.setup');
   await FomoWatchlist.deleteMany({});
   await FomoIdentity.deleteMany({});
   await SmartWallet.deleteMany({});
@@ -35,8 +37,9 @@ async function setup() {
 async function runTests() {
   console.log('🧪 Starting BrowserResolutionReceiver Unit Tests...');
 
-  const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/master_pump_test';
-  await mongoose.connect(mongoUri);
+  // NEVER `process.env.MONGO_URI` here: .env points it at PRODUCTION.
+  // See src/tests/testDb.ts for the incident this prevents.
+  await connectTestDb('BrowserResolutionReceiver');
 
   // Test 1: Valid payload
   await setup();

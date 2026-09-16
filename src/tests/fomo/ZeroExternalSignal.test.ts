@@ -3,13 +3,13 @@ import mongoose from 'mongoose';
 import { signalSourceGate } from '../../engines/fomo/SignalSourceGate';
 import FomoIdentity from '../../models/FomoIdentity';
 import { FomoWalletIndex } from '../../engines/fomo/FomoWalletIndex';
-import { connectDB } from '../../utils/db';
-
-const TEST_DB = 'mongodb://127.0.0.1:27017/master_pump_test';
+import { connectTestDb, assertTestDatabase } from '../testDb';
 
 async function runTests() {
   console.log('🧪 Starting Zero External Signal Test...');
-  await mongoose.connect(TEST_DB);
+  // Throwaway DB only — see src/tests/testDb.ts.
+  await connectTestDb('ZeroExternalSignal');
+  assertTestDatabase('ZeroExternalSignal');
   await FomoIdentity.deleteMany({});
   
   // Clear index

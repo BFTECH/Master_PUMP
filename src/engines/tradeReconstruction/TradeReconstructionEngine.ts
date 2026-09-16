@@ -9,6 +9,7 @@ import Trade from '../../models/Trade';
 import Token from '../../models/Token';
 import { DefiLlamaStub } from '../../providers/DefiLlamaStub';
 import { MetricsCollector } from '../../shared/metrics';
+import { config } from '../../shared/config';
 
 import { QueueManager } from '../../queue/QueueManager';
 
@@ -159,13 +160,13 @@ export class TradeReconstructionEngine {
                     const sig = chunk[0];
                     if (sig) {
                       const tx = await conn.getParsedTransaction(sig, {
-                        maxSupportedTransactionVersion: 0
+                        maxSupportedTransactionVersion: config.solanaMaxTxVersion
                       });
                       if (tx) results.push(tx);
                     }
                   } else {
                     const txs = await conn.getParsedTransactions(chunk, {
-                      maxSupportedTransactionVersion: 0
+                      maxSupportedTransactionVersion: config.solanaMaxTxVersion
                     });
                     results.push(...txs);
                   }

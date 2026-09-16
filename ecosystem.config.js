@@ -52,6 +52,23 @@ module.exports = {
         TRIAL_REMINDER_3_MINUTES: process.env.TRIAL_REMINDER_3_MINUTES,
         SUBSCRIPTION_RENEWAL_REMINDER_HOURS: process.env.SUBSCRIPTION_RENEWAL_REMINDER_HOURS,
         PAYMENT_PRICE_TOLERANCE_PERCENT: process.env.PAYMENT_PRICE_TOLERANCE_PERCENT,
+        // Read by MonitorScopeHealthCron, which runs in THIS process (not pulse-fomo).
+        FOMO_MONITOR_MIN_SCOPE: process.env.FOMO_MONITOR_MIN_SCOPE || '10',
+        // ── ScraperHealthCron: corre en ESTE proceso (no pulse-fomo) ──────────
+        // El watchdog de salud del scraper arranca SIEMPRE (su salud no depende de
+        // quién emita señales), así que esta variable es la ÚNICA forma de
+        // silenciarlo. OJO con el sitio: puesta en el bloque de pulse-fomo no
+        // llega aquí — el cron lee su propio entorno (ya nos pasó).
+        //
+        // DECISIÓN (2026-09-16): 'false' — el scraper queda declarado APAGADO. El
+        // feed de swaps que alimenta es redundante con el camino on-chain (los BUY
+        // que inyecta los descarta FomoFirstBuy como IGNORE_REPEAT) y las
+        // identidades ya las cubre el barrido diario, así que mantenerlo 24/7
+        // costaba ~24.000 requests/día a FOMO — el régimen que restringió la
+        // cuenta el 10-sep (403 + dos días de silencio). Se sigue usando a mano
+        // cuando haga falta (node scripts/fomo-headless-scraper.js --once).
+        // Al darle un runner programado, poner 'true' para que avise.
+        FOMO_SCRAPER_EXPECTED: process.env.FOMO_SCRAPER_EXPECTED || 'false',
       },
     },
     {
@@ -95,7 +112,24 @@ module.exports = {
         SOLANA_TRACKER_API_KEY: process.env.SOLANA_TRACKER_API_KEY,
         FOMOSCAN_API_KEY: process.env.FOMOSCAN_API_KEY || '',
         FOMO_POLL_INTERVAL_MS: process.env.FOMO_POLL_INTERVAL_MS || '500',
-        FOMO_WALLET_MONITOR: 'false',
+        // Max age for an on-chain trade to become a signal (default 15 min).
+        // Persisted cursors make a restart replay the downtime gap; this drops
+        // the trades that are too old to be actionable.
+        FOMO_MAX_SIGNAL_AGE_MS: process.env.FOMO_MAX_SIGNAL_AGE_MS || '900000',
+        // Classes showcased in the public FREE channel (the funnel's showcase).
+        // Decided on measured data 2026-09-15 — see the full note in config.ts.
+        // SUPER_MOON removed (0 signals / 30d), FOMO rejected (highest volume,
+        // unstable ranking), FOMO_SMART_MONEY added. PRO stays a superset.
+        FOMO_FREE_CLASSES: process.env.FOMO_FREE_CLASSES || 'MOON_TOKEN,SMART_MONEY,FOMO_SMART_MONEY',
+        // MOON_TOKEN market-cap floor in USD (0 disables). Suppresses MOON_TOKEN
+        // below the floor — see the note in config.ts for the measured bands.
+        FOMO_MOON_MIN_MC: process.env.FOMO_MOON_MIN_MC || '10000',
+        SOLANA_MAX_TX_VERSION: process.env.SOLANA_MAX_TX_VERSION || '1',
+        // On-chain monitor is the authoritative realtime source now: the Kolscan
+        // trade ingestor it replaced was refused by PumpPortal (unfunded API key)
+        // and delivered 0 trades. The monitor watches ONLY the Kolscan trader
+        // scope (kolscan_active_wallets.json), not all 1047 dormant identities.
+        FOMO_WALLET_MONITOR: 'true',
         FEED_SIGNAL: 'true',
         SIGNAL_PROVIDER: process.env.SIGNAL_PROVIDER || 'kolscan',
         // On-chain attribution engine (GeckoTerminal + getParsedTransaction) is
@@ -168,22 +202,13 @@ module.exports = {
         MONGO_URI: process.env.MONGO_URI,
       },
     },
-    {
-      name: 'kolscan-trades',
-      script: './scripts/kolscan-trades.js',
-      node_args: '--max-old-space-size=96',
-      max_memory_restart: '160M',
-      watch: false,
-      exp_backoff_restart_delay: 100,
-      max_restarts: 10,
-      min_uptime: '30s',
-      env_production: {
-        NODE_ENV: 'production',
-        MONGO_URI: process.env.MONGO_URI,
-        PUMPPORTAL_WS_URL: process.env.PUMPPORTAL_WS_URL || 'wss://pumpportal.fun/api/data',
-        FOMO_LOCAL_API: 'http://127.0.0.1:3005',
-      },
-    },
+    // NOTE: the `kolscan-trades` app (scripts/kolscan-trades.js) was RETIRED.
+    // It relayed PumpPortal's trade WebSocket, which refuses subscribeAccountTrade
+    // for API keys whose wallet is not funded with >=0.02 SOL, so it read recv=0
+    // for its whole life while looking ONLINE. FomoWalletMonitor now supplies the
+    // same realtime BUY events for free via accountSubscribe on our own RPC.
+    // The script is kept (not deleted) in case we ever fund PumpPortal, but it is
+    // intentionally no longer started. Re-adding it here will bring it back.
     {
       name: 'kolscan-leaderboard',
       script: './scripts/kolscan-leaderboard.js',
@@ -196,6 +221,46 @@ module.exports = {
       env_production: {
         NODE_ENV: 'production',
         MONGO_URI: process.env.MONGO_URI,
+      },
+    },
+
+    // ─── Barrido diario de identidades FOMO ─────────────────────────────────
+    // Descubre handles nuevos en el leaderboard 24h y revalida las identidades
+    // activas que llevan días sin verificarse: resuelve handle → address con la
+    // API autenticada de FOMO y las da de alta en el índice (vía el resolver
+    // local, único escritor). Es la red de seguridad del índice FomoIdentity,
+    // que sin el scraper o la extensión no se refresca solo.
+    //
+    // Job de UNA pasada: `cron_restart` lo arranca cada día y `autorestart:
+    // false` lo deja detenido hasta la marca siguiente (con autorestart PM2 lo
+    // relanzaría en bucle al terminar, y relanzar el barrido en bucle es
+    // justo el patrón que quema la cuenta de FOMO).
+    //
+    // OJO con el fallo: un exit code != 0 NO deja el proceso en `errored`, lo
+    // deja en `stopped` igual que una corrida correcta (verificado en vivo
+    // 2026-09-15: exit_code=1 → status=stopped). La única diferencia es el
+    // campo `exit_code` de `pm2 jlist` y la línea `[SWEEP] fatal:` del log.
+    // Un fallo aquí es por tanto SILENCIOSO salvo que se mire a propósito.
+    {
+      name: 'fomo-identity-sweep',
+      script: './scripts/fomo-identity-sweep-run.sh',
+      interpreter: '/bin/bash',
+      cron_restart: '40 4 * * *',
+      autorestart: false,
+      max_memory_restart: '512M',
+      watch: false,
+      env_production: {
+        NODE_ENV: 'production',
+        MONGO_URI: process.env.MONGO_URI,
+        FOMO_LOCAL_API: process.env.FOMO_LOCAL_API || 'http://127.0.0.1:3005',
+        FOMO_IDENTITY_SWEEP_LIMIT: process.env.FOMO_IDENTITY_SWEEP_LIMIT || '200',
+        FOMO_IDENTITY_SWEEP_MAX: process.env.FOMO_IDENTITY_SWEEP_MAX || '500',
+        FOMO_IDENTITY_REVALIDATE_DAYS: process.env.FOMO_IDENTITY_REVALIDATE_DAYS || '7',
+        FOMO_IDENTITY_REVALIDATE_MAX: process.env.FOMO_IDENTITY_REVALIDATE_MAX || '150',
+        // Tope del work set del scraper (handles distintos en fomo_scraper_handles.txt).
+        // El job ya usa este valor por defecto; la clave está aquí para que sea
+        // visible cuando IdentitySweepHealthCron avise de que el work set está lleno.
+        FOMO_SCRAPER_HANDLES_MAX: process.env.FOMO_SCRAPER_HANDLES_MAX || '500',
       },
     },
   ],

@@ -25,6 +25,14 @@ export interface IFomoIdentity extends Document {
   // ── Wallets (verified by FomoScan) ───────────────────────────────────────
   evmWallet?: string;      // EVM wallet (0x…)
 
+  // FOMO's own user id for this handle (responseObject.id). It is the ONLY
+  // baseline that tells "the same person changed wallet" (mismo id, otra
+  // address) from "the handle was recycled by someone else" (id distinto).
+  // Without it, a handle↔wallet mismatch is indistinguishable from a name
+  // collision, which is why the conservative resolver could only refuse. See
+  // src/engines/fomo/IdentityRotationPolicy.ts.
+  fomoUserId?: string;
+
   // ── State ────────────────────────────────────────────────────────────────
   verified: boolean;       // true = FomoScan confirmed
   isActive: boolean;       // true = this is THE active wallet for this handle
@@ -71,6 +79,7 @@ const FomoIdentitySchema = new Schema<IFomoIdentity, IFomoIdentityModel>({
   },
 
   evmWallet: { type: String },
+  fomoUserId: { type: String },
 
   verified: { type: Boolean, default: false, index: true },
   isActive: { type: Boolean, default: false, index: true },

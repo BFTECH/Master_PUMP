@@ -20,6 +20,11 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const ACTIVE_WALLETS_PATH = path.join(__dirname, '..', 'kolscan_active_wallets.json');
 const LOCAL_API = process.env.FOMO_LOCAL_API || 'http://127.0.0.1:3005';
 const PUMPPORTAL_WS_URL = process.env.PUMPPORTAL_WS_URL || 'wss://pumpportal.fun/api/data';
+// PumpPortal meters subscribeAccountTrade/subscribeTokenTrade: the connection
+// MUST carry an API key whose linked wallet holds >= 0.02 SOL, otherwise the
+// server answers with a plain control message and silently ignores the
+// subscription (0 trades, indistinguishable from "the KOLs aren't trading").
+const PUMPPORTAL_API_KEY = process.env.PUMPPORTAL_API_KEY || '';
 const MAX_QUEUE_SIZE = 500;
 const DEDUP_CACHE_SIZE = 5000;
 
@@ -39,6 +44,9 @@ class KolscanTradeIngestor {
     this.pingInterval = null;
     this.lastConnectedAt = null;
     this.lastEventAt = null;
+    // PumpPortal refused the metered (account-trade) subscription — no KOL
+    // trade can arrive until a funded API key is provided.
+    this.meteredStreamRefused = false;
     this.metrics = {
       received: 0,
       emitted: 0,
@@ -118,7 +126,10 @@ class KolscanTradeIngestor {
     setInterval(() => {
       const timeSinceEventSec = this.lastEventAt ? Math.round((Date.now() - this.lastEventAt) / 1000) : 'none';
       const latencyStr = this.metrics.avgLatencyMs > 0 ? `${this.metrics.avgLatencyMs}ms` : 'N/A';
-      console.log(`[KOLSCAN_TRADES] Health: ws=${this.isConnected ? 'ONLINE' : 'OFFLINE'} | wallets=${this.activeWallets.size} | subbed=${this.subscribedWallets.size} | lastEvent=${timeSinceEventSec}s ago | avgLatency=${latencyStr}`);
+      // `metered` is part of the regular heartbeat so a refused subscription is
+      // visible on every tick without spamming error lines (the one-off
+      // FATAL_CONFIG error is emitted by handleControlMessage).
+      console.log(`[KOLSCAN_TRADES] Health: ws=${this.isConnected ? 'ONLINE' : 'OFFLINE'} | wallets=${this.activeWallets.size} | subbed=${this.subscribedWallets.size} | metered=${this.meteredStreamRefused ? 'REFUSED(no funded api-key)' : 'ok'} | lastEvent=${timeSinceEventSec}s ago | avgLatency=${latencyStr}`);
       console.log(`[KOLSCAN_TRADES] Stats: recv=${this.metrics.received}, emit=${this.metrics.emitted}, dedup=${this.metrics.duplicates}, drops=${this.metrics.queueDrops}, err=${this.metrics.postErrors}, qLen=${this.queue.length}`);
 
       if (this.isConnected && this.activeWallets.size > 0 && this.lastEventAt && (Date.now() - this.lastEventAt > 10 * 60 * 1000)) {
@@ -138,12 +149,25 @@ class KolscanTradeIngestor {
       this.pingInterval = null;
     }
 
-    console.log(`[KOLSCAN_TRADES] Connecting to WebSocket: ${PUMPPORTAL_WS_URL}...`);
-    this.ws = new WebSocket(PUMPPORTAL_WS_URL);
+    // The api-key travels in the query string. Never log the full URL: it would
+    // leak the key into the PM2 log files.
+    const wsUrl = PUMPPORTAL_API_KEY
+      ? `${PUMPPORTAL_WS_URL}${PUMPPORTAL_WS_URL.includes('?') ? '&' : '?'}api-key=${encodeURIComponent(PUMPPORTAL_API_KEY)}`
+      : PUMPPORTAL_WS_URL;
+    if (!PUMPPORTAL_API_KEY) {
+      console.error(
+        '[KOLSCAN_TRADES] [CONFIG] PUMPPORTAL_API_KEY is NOT set. PumpPortal only serves ' +
+        'subscribeAccountTrade to an API key whose wallet is funded with >= 0.02 SOL, ' +
+        'so NO KOL trade will be ingested. Set PUMPPORTAL_API_KEY in .env and restart.'
+      );
+    }
+    console.log(`[KOLSCAN_TRADES] Connecting to WebSocket: ${PUMPPORTAL_WS_URL} (api-key: ${PUMPPORTAL_API_KEY ? 'set' : 'MISSING'})...`);
+    this.ws = new WebSocket(wsUrl);
 
     this.ws.on('open', () => {
       this.isConnected = true;
       this.isAlive = true;
+      this.meteredStreamRefused = false; // re-evaluated from the server's reply
       this.lastConnectedAt = Date.now();
       console.log(`[KOLSCAN_TRADES] WebSocket connected! Subscribing to tracked wallets...`);
       this.reconnectAttempts = 0;
@@ -229,7 +253,36 @@ class KolscanTradeIngestor {
     }, delay);
   }
 
+  /**
+   * PumpPortal answers subscriptions with a plain control message
+   * ({ message: "..." }, no txType). Discarding them silently is how a refused
+   * account-trade subscription went unnoticed for hours: the process looked
+   * ONLINE and subscribed while receiving exactly 0 trades.
+   */
+  handleControlMessage(text) {
+    const lower = String(text).toLowerCase();
+    const isMeteredRefusal =
+      lower.includes('only available when connecting with an api key') ||
+      (lower.includes('api key') && lower.includes('funded'));
+
+    if (isMeteredRefusal) {
+      if (!this.meteredStreamRefused) {
+        this.meteredStreamRefused = true;
+        console.error(`[KOLSCAN_TRADES] [FATAL_CONFIG] PumpPortal REJECTED subscribeAccountTrade: ${text}`);
+        console.error('[KOLSCAN_TRADES] Action: set PUMPPORTAL_API_KEY (linked wallet funded with >= 0.02 SOL) and restart this process.');
+      }
+      return;
+    }
+    console.log(`[KOLSCAN_TRADES] PumpPortal control message: ${text}`);
+  }
+
   handleMessage(msg) {
+    // Control/error messages are not trade events and must be surfaced, not lost.
+    if (msg && typeof msg.message === 'string' && !msg.txType) {
+      this.handleControlMessage(msg.message);
+      return;
+    }
+
     // Estructura esperada de PumpPortal Trade:
     // { txType: 'buy'|'sell', mint: '...', traderPublicKey: '...', solAmount: 1.5, tokenAmount: 100000, signature: '...', timestamp: ... }
     if (!msg || !msg.txType || !msg.traderPublicKey || !msg.mint) return;

@@ -5,6 +5,46 @@ import { FomoBuyEvent } from './types';
 import { ConvergenceBufferItem, FomoSignalClass } from '../smartMoney/ConvergenceDetector';
 import { fomoSignalControlService } from './FomoSignalControlService';
 import { fomoChartService } from './FomoChartService';
+import { QueueManager } from '../../queue/QueueManager';
+
+/**
+ * Channel send counters, keyed per UTC day.
+ *
+ * The channel's ACTUAL output is the only thing a signal-volume change can
+ * break, and it is not reconstructible from Mongo: alerts are sent, not stored.
+ * Counting them as they happen is what makes the volume baseline and its later
+ * comparison possible at all. Only NEW messages are counted — edits (the
+ * same-signal update path) are not channel volume.
+ */
+export const CHANNEL_COUNTER_TTL_SEC = 45 * 24 * 60 * 60;
+
+export function channelCounterKey(channel: 'free' | 'pro', nowMs: number = Date.now()): string {
+  return `pulse:channel:sent:${channel}:${new Date(nowMs).toISOString().slice(0, 10)}`;
+}
+
+/**
+ * First day counting was live.
+ *
+ * Without it there is NO way to tell "counted and genuinely posted nothing" from
+ * "was not being counted yet": both leave the counter key absent. Writing the
+ * second case as 0 sends would invent a dead channel and poison the baseline
+ * every comparison is measured against.
+ */
+export const CHANNEL_COUNTERS_SINCE_KEY = 'pulse:channel:counters_since';
+
+/**
+ * Whether a signal class is delivered to the public FREE channel.
+ *
+ * The free channel is the funnel's showcase: it carries the highest-conviction
+ * classes so a non-paying user sees the system working, while the rest stay
+ * VIP-only. The set lives in config (FOMO_FREE_CLASSES) precisely because it is a
+ * POLICY, not a constant: it must be re-tunable in one line once the per-class
+ * win rate is measured, and today's selection is conviction-based, not measured.
+ */
+export function isFreeChannelClass(signalClass?: FomoSignalClass): boolean {
+  if (!signalClass) return false;
+  return config.fomoFreeSignalClasses.includes(signalClass);
+}
 
 class FomoAlertService {
   private bot: Telegraf | null = null;
@@ -20,6 +60,21 @@ class FomoAlertService {
       if (firstKey !== undefined) map.delete(firstKey);
     }
     map.set(key, value);
+  }
+
+  /** Best-effort daily counter. Never allowed to affect delivery. */
+  private async countChannelSend(channel: 'free' | 'pro'): Promise<void> {
+    try {
+      const redis = QueueManager.getRedisConnection();
+      if (!redis) return;
+      const key = channelCounterKey(channel);
+      await redis.incr(key);
+      await redis.expire(key, CHANNEL_COUNTER_TTL_SEC);
+      // Mark the first day counting became live (idempotent).
+      await redis.setnx(CHANNEL_COUNTERS_SINCE_KEY, key.split(':').pop() as string);
+    } catch (err: any) {
+      logger.debug(`[FOMO_ALERT] channel counter failed: ${err.message}`);
+    }
   }
 
   public init(): void {
@@ -109,6 +164,7 @@ class FomoAlertService {
             });
             item.messageId = sent.message_id;
             this.setBounded(this.mediaTypeByMessageId, sent.message_id, 'photo');
+            this.countChannelSend('pro').catch(() => {});
             logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (with chart) for ${item.mint} (msgId: ${sent.message_id})`);
           } else {
             const sent = await this.bot.telegram.sendMessage(chatId, message, {
@@ -118,15 +174,16 @@ class FomoAlertService {
             });
             item.messageId = sent.message_id;
             this.setBounded(this.mediaTypeByMessageId, sent.message_id, 'text');
+            this.countChannelSend('pro').catch(() => {});
             logger.info(`[FOMO_ALERT] Sent NEW Canonical Signal (text fallback) for ${item.mint} (msgId: ${sent.message_id})`);
           }
         }
 
-        // Dual Channel Routing: Send FOMO, CONVERGENCE & FOMO_SMART_MONEY to Free Channel with VIP conversion banner
-        const isFreeEligible =
-          intelligence.signalClass === 'FOMO' ||
-          intelligence.signalClass === 'CONVERGENCE' ||
-          intelligence.signalClass === 'FOMO_SMART_MONEY';
+        // Dual Channel Routing. PRO (pulseAlertChatId) receives EVERY class
+        // UNCONDITIONALLY above — the free send is an ADDITIONAL copy, never a
+        // substitute. So PRO is always a SUPERSET of FREE: a paying member keeps
+        // the showcase classes too. Never make the PRO send conditional on class.
+        const isFreeEligible = isFreeChannelClass(intelligence.signalClass);
         const freeChatId = config.fomoFreeChatId;
         if (this.bot && freeChatId && isFreeEligible) {
           this.sendOrUpdateFreeAlert(item, signalType, intelligence, freeChatId, keyboard).catch(err => {
@@ -177,8 +234,8 @@ class FomoAlertService {
     const freeMessage =
       baseMessage +
       `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
-      `🔒 <b>UNLOCK SMART MONEY &amp; SUPER MOON ALPHAS</b>\n` +
-      `VIP members get exclusive real-time access to Super Moons, Moon Tokens &amp; audited Smart Money wallets (PRO $99/wk · ELITE $500/wk).\n` +
+      `🔒 <b>UNLOCK THE COMPLETE FEED</b>\n` +
+      `This channel shows the alphas. VIP members receive EVERY signal class in real time — FOMO Radar, Convergence and the Smart-Money bridges included — as they fire (PRO $99/wk · ELITE $500/wk).\n` +
       `👉 <b>Upgrade to VIP:</b> @Pump22_bot`;
 
     const freeKeyboard = Markup.inlineKeyboard([
@@ -207,6 +264,7 @@ class FomoAlertService {
         reply_markup: freeKeyboard.reply_markup,
       });
       this.setBounded(this.freeMessageIdByMint, item.mint, sent.message_id);
+      this.countChannelSend('free').catch(() => {});
       logger.info(`[FOMO_ALERT] Sent alert to FREE channel ${freeChatId} for ${item.mint} [${intelligence.signalClass}] (msgId: ${sent.message_id})`);
     } catch (err: any) {
       logger.warn(`[FOMO_ALERT] Failed to send to free channel: ${err.message}`);

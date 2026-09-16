@@ -4,12 +4,15 @@ import { ConvergenceDetector } from '../engines/smartMoney/ConvergenceDetector';
 import Token from '../models/Token';
 import WalletProfile from '../models/WalletProfile';
 import { CacheManager } from '../shared/cache';
+import { connectTestDb, assertTestDatabase } from './testDb';
 
 async function runStabilityTests() {
   console.log('🧪 Starting Stability Tests...');
 
-  const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/master_pump_test';
-  await mongoose.connect(mongoUri);
+  // NEVER `process.env.MONGO_URI` here: .env points it at PRODUCTION and the
+  // `deleteMany({})` below would wipe real collections. See src/tests/testDb.ts.
+  await connectTestDb('StabilityTests');
+  assertTestDatabase('StabilityTests');
 
   await Token.deleteMany({});
   await WalletProfile.deleteMany({});

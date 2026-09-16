@@ -164,9 +164,11 @@ export class SolanaTradeAttributionEngine {
                 return;
             }
 
-            // 5. Fetch the parsed transaction (versioned tx supported via maxSupportedTransactionVersion: 0).
+            // 5. Fetch the parsed transaction. The version cap must be configurable:
+            // pinning 0 makes the RPC reject every version-1 tx outright, which would
+            // silently mark real trades as UNMATCHED.
             const tx = await RpcProvider.execute(async (conn) => {
-                return await conn.getParsedTransaction(match.txHash!, { maxSupportedTransactionVersion: 0 });
+                return await conn.getParsedTransaction(match.txHash!, { maxSupportedTransactionVersion: config.solanaMaxTxVersion });
             }, 'parsing');
 
             if (!tx || !tx.meta || tx.meta.err) {

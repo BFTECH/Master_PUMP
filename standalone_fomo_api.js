@@ -11,6 +11,8 @@ require('dotenv').config({ path: '/var/www/master_pump/.env' });
 const mongoose = require('mongoose');
 const http = require('http');
 const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
 
 // ─── GeckoTerminal snapshot capture (V2 backtest) ────────────────────────────
 // Captures the recent /pools + /trades for a token AT INGESTION TIME, before
@@ -288,6 +290,152 @@ async function main() {
           }
 
           const FomoIdentity = require('./dist/models/FomoIdentity').default;
+
+          // ── Modo conservador: barrido diario de identidades ──────────────
+          // El índice mezcla DOS espacios de nombres en el campo `handle`:
+          //   a) handles resueltos contra FOMO (verificationSource
+          //      'fomoscan_extension'), y
+          //   b) nombres para mostrar de Kolscan volcados por
+          //      scripts/kolscan-leaderboard.js (source 'manual', sin
+          //      verificationSource).
+          // Un mismo nombre puede ser DOS personas distintas. Por eso el
+          // barrido SÓLO añade y revalida: nunca desactiva una wallet activa ni
+          // reasigna una wallet a otro handle. Reasignar vaciaba el scope del
+          // monitor (el conjunto vigilado es la intersección de wallets entre
+          // el índice y el leaderboard de Kolscan) sin dejar rastro.
+          if (payload.source === 'IDENTITY_SWEEP') {
+            // userId de FOMO: la ÚNICA línea base que distingue "la misma persona
+            // cambió de wallet" de "el handle lo usa otra persona". Sin él, un
+            // choque handle↔wallet es indistinguible de una colisión de nombres.
+            const observedUserId = payload.fomoUserId ? String(payload.fomoUserId) : null;
+
+            const takenByOther = await FomoIdentity.findOne({ handle, isActive: true, wallet: { $ne: address } });
+            if (takenByOther) {
+              // Scope vigilado (Kolscan): si la wallet ANTERIOR está dentro y la
+              // rotación la desactiva, ese trader deja de vigilarse en silencio —
+              // el daño exacto del incidente del 15-sep. Se lee sólo aquí, donde
+              // hay choque de handle (raro). `null` = no se pudo leer → la política
+              // no puede probar que sea inocuo y rechaza.
+              const previousWalletInScope = (() => {
+                try {
+                  const scopePath = process.env.KOLSCAN_ACTIVE_WALLETS_PATH || path.join(__dirname, 'kolscan_active_wallets.json');
+                  const parsed = JSON.parse(fs.readFileSync(scopePath, 'utf-8'));
+                  const rows = Array.isArray(parsed) ? parsed : (parsed.wallets || []);
+                  return rows.some((w) => w && w.wallet === takenByOther.wallet);
+                } catch (e) { return null; }
+              })();
+              // Rotación permitida SÓLO cuando la política puede probar que es
+              // inocua (procedencia FOMO, mismo usuario o sin base, wallet anterior
+              // fuera del scope). Si no, se sigue rechazando — pero ahora el
+              // rechazo viaja con el motivo y con las dos wallets, así que el
+              // barrido puede registrar drift/recycling sin gastar otra llamada.
+              const { decideWalletRotation, ROTATION_REASON_TEXT } = require('./dist/engines/fomo/IdentityRotationPolicy');
+              const decision = decideWalletRotation({
+                previousProvenance: takenByOther.verificationSource,
+                previousUserId: takenByOther.fomoUserId,
+                observedUserId,
+                previousWalletInScope,
+              });
+              if (!decision.allow) {
+                console.log(`[STANDALONE] ↷ identity-sweep @${handle}: handle ya activo con otra wallet (${takenByOther.wallet.substring(0, 8)}…) — no se toca [${decision.reason}]`);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({
+                  success: true,
+                  skipped: 'HANDLE_TAKEN_BY_OTHER_WALLET',
+                  handle,
+                  wallet: takenByOther.wallet,
+                  storedUserId: takenByOther.fomoUserId || null,
+                  observedUserId,
+                  refusedBecause: decision.reason,
+                  reasonText: ROTATION_REASON_TEXT[decision.reason],
+                }));
+                return;
+              }
+
+              // setActiveWallet hace la rotación con historia: desactiva la
+              // anterior y la deja en previousWallets (el motor de atribución
+              // sigue mirando esas, ver SolanaTradeAttributionEngine).
+              const rotated = await FomoIdentity.setActiveWallet(handle, address);
+              const keepUserId = observedUserId || takenByOther.fomoUserId;
+              await FomoIdentity.updateOne(
+                { _id: rotated._id },
+                {
+                  $set: {
+                    verificationSource: 'fomoscan_extension',
+                    source: 'fomoscan',
+                    ...(keepUserId ? { fomoUserId: keepUserId } : {}),
+                    ...(payload.evidence?.observedAt ? { asOf: new Date(payload.evidence.observedAt) } : {}),
+                    firstSeenAt: takenByOther.firstSeenAt || takenByOther.discoveredAt || new Date(),
+                    discoveredAt: takenByOther.discoveredAt || takenByOther.firstSeenAt || new Date(),
+                    lastUpdated: new Date(),
+                  },
+                }
+              );
+              console.log(`[STANDALONE] 🔁 identity-sweep @${handle}: wallet ROTADA ${takenByOther.wallet.substring(0, 8)}… → ${address.substring(0, 8)}… [${decision.reason}]`);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({
+                success: true,
+                action: 'rotated',
+                handle,
+                wallet: address,
+                previousWallet: takenByOther.wallet,
+                reason: decision.reason,
+              }));
+              return;
+            }
+
+            const samePair = await FomoIdentity.findOne({ handle, wallet: address });
+            if (samePair) {
+              samePair.isActive = true;
+              samePair.verified = true;
+              if (!samePair.verificationSource || samePair.verificationSource === 'unknown') samePair.verificationSource = 'fomoscan_extension';
+              samePair.asOf = payload.evidence?.observedAt ? new Date(payload.evidence.observedAt) : new Date();
+              samePair.lastVerifiedAt = new Date();
+              samePair.lastUpdated = new Date();
+              // Baseline del userId: es lo que permitirá reconocer la próxima vez
+              // que sea la misma persona con otra wallet. Si el par ya era el mismo
+              // y el userId cambió, es una contradicción de FOMO: se registra y se
+              // adopta el observado (el par handle↔wallet sigue siendo el mismo).
+              if (observedUserId && samePair.fomoUserId && samePair.fomoUserId !== observedUserId) {
+                console.warn(`[STANDALONE] ⚠ identity-sweep @${handle}: mismo par handle↔wallet pero userId cambió (${samePair.fomoUserId} → ${observedUserId}) — se adopta el observado`);
+              }
+              if (observedUserId) samePair.fomoUserId = observedUserId;
+              await samePair.save();
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: true, action: 'revalidated', handle, wallet: address }));
+              return;
+            }
+
+            const walletOwner = await FomoIdentity.findOne({ wallet: address });
+            if (walletOwner && walletOwner.handle !== handle) {
+              console.log(`[STANDALONE] ↷ identity-sweep @${handle}: la wallet ${address.substring(0, 8)}… ya pertenece a @${walletOwner.handle} — no se renombra`);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ success: true, skipped: 'WALLET_BELONGS_TO_OTHER_HANDLE', handle, wallet: address, owner: walletOwner.handle }));
+              return;
+            }
+
+            await FomoIdentity.create({
+              handle,
+              wallet: address,
+              isActive: true,
+              verified: true,
+              verificationSource: 'fomoscan_extension',
+              source: 'fomoscan',
+              ...(observedUserId ? { fomoUserId: observedUserId } : {}),
+              asOf: payload.evidence?.observedAt ? new Date(payload.evidence.observedAt) : new Date(),
+              firstSeenAt: new Date(),
+              discoveredAt: new Date(),
+              lastVerifiedAt: new Date(),
+              lastUpdated: new Date(),
+              tiers: ['VERIFIED'],
+              previousWallets: [],
+              previousHandles: [],
+            });
+            console.log(`[STANDALONE] ✅ identity-sweep @${handle} → ${address.substring(0, 12)}… (alta${observedUserId ? `, userId ${observedUserId}` : ''})`);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, action: 'created', handle, wallet: address }));
+            return;
+          }
 
           // 1. Deactivate any OTHER active wallet for this handle. Must run
           //    BEFORE the upsert below — the partial unique index on

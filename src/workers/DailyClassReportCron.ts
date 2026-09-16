@@ -7,6 +7,23 @@ import SmartWallet from '../models/SmartWallet';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
+import {
+  evaluateExitRule,
+  summarizeExitRule,
+  formatExitRuleSummary,
+  DEFAULT_EXIT_RULE,
+} from '../engines/fomo/ExitRule';
+
+/**
+ * Every path that can emit a signal MUST be measured.
+ *
+ * The on-chain monitor (fomo_wallet_monitor) is the authoritative realtime
+ * source today. Measuring only the feed under-reported the classes and
+ * mis-ranked them: it hid the very path that produces the alerts, so the
+ * report could rank a class as "most successful" while the class that actually
+ * dominated the channel was the worst performer.
+ */
+const SIGNAL_SOURCES = ['fomo_feed_signal', 'fomo_wallet_monitor'];
 
 export class DailyClassReportCron {
   private isRunning = false;
@@ -53,6 +70,24 @@ export class DailyClassReportCron {
       return;
     }
 
+    const { msg, totalSignals } = await this.generateDailyReportText();
+
+    logger.info(`[DAILY_CLASS_REPORT] Sending report to channel ${channelId} (${totalSignals} signals)`);
+
+    await this.telegramClient.sendMessage(channelId, msg, {
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true }
+    });
+
+    logger.info('[DAILY_CLASS_REPORT] Daily class report sent successfully.');
+  }
+
+  /**
+   * Builds the report text only — no Telegram. Split out from the send so the
+   * report can be dry-run and unit-tested: while both lived in one method, a
+   * defect in the numbers could only be observed by posting it to the channel.
+   */
+  public async generateDailyReportText(): Promise<{ msg: string; totalSignals: number }> {
     logger.info('[DAILY_CLASS_REPORT] Generating daily consolidated class report...');
 
     // Inicio del día en hora de Venezuela (00:00 VET = 04:00 UTC) o últimas 24h
@@ -72,9 +107,9 @@ export class DailyClassReportCron {
       if (sw.fomoHandle) swByHandle.set(String(sw.fomoHandle).toLowerCase().replace(/^@+/, ''), sw);
     }
 
-    // 2. Cargar compras de feed de las últimas 24h
+    // 2. Cargar compras de TODAS las rutas de señal de las últimas 24h
     const buys = await FomoBuyRecord.find({
-      source: 'fomo_feed_signal',
+      source: { $in: SIGNAL_SOURCES },
       detectedAt: { $gte: oneDayAgo }
     }).sort({ detectedAt: 1 }).lean();
 
@@ -99,16 +134,23 @@ export class DailyClassReportCron {
       let item = tokens.get(mint);
 
       if (!item || (buyTime - item.firstBuyAt > 300000)) {
+        const roi = roiByMint.get(mint);
         item = {
           mint,
           firstBuyAt: buyTime,
           uniqueBuyers: new Map(),
           signaled: false,
           signalClass: '',
-          symbol: roiByMint.get(mint)?.symbol || buy.tokenSymbol || '?',
-          initialMc: roiByMint.get(mint)?.initialMarketCap || buy.marketCap || 0,
-          maxRoi: typeof roiByMint.get(mint)?.maxRoi === 'number' ? roiByMint.get(mint)!.maxRoi : null,
-          latestRoi: typeof roiByMint.get(mint)?.latestRoi === 'number' ? roiByMint.get(mint)!.latestRoi : null,
+          symbol: roi?.symbol || buy.tokenSymbol || '?',
+          initialMc: roi?.initialMarketCap || buy.marketCap || 0,
+          maxRoi: typeof roi?.maxRoi === 'number' ? roi.maxRoi : null,
+          latestRoi: typeof roi?.latestRoi === 'number' ? roi.latestRoi : null,
+          // The rule is evaluated on the sampled price path, not on the peak.
+          exit: evaluateExitRule(
+            roi?.samples,
+            DEFAULT_EXIT_RULE,
+            roi?.firstSeenAt ? new Date(roi.firstSeenAt).getTime() : undefined
+          ),
         };
         tokens.set(mint, item);
       }
@@ -163,6 +205,9 @@ export class DailyClassReportCron {
         const FOMO_CLASS_MAX_MC = 45000;
         const SMART_MONEY_MAX_MC = 200000;
         const CONVERGENCE_MAX_MC = 400000;
+        // MOON_TOKEN floor gate — mirrors ConvergenceDetector exactly, so the
+        // report measures the same population the detector actually emits.
+        if (sClass === 'MOON_TOKEN' && item.initialMc > 0 && item.initialMc < config.fomoMoonMinMc) continue;
         if (sClass === 'FOMO' && item.initialMc > FOMO_CLASS_MAX_MC) continue;
         if (sClass === 'SMART_MONEY' && item.initialMc > SMART_MONEY_MAX_MC) continue;
         if (sClass === 'CONVERGENCE' && item.initialMc > CONVERGENCE_MAX_MC && !hasSuperAlpha) continue;
@@ -263,41 +308,46 @@ export class DailyClassReportCron {
       if (list.length === 0) {
         msg += `└ <i>0 signals issued in this window</i>\n\n`;
       } else {
-        const wrStr = list.length >= 3 && wr !== null 
-          ? `<b>${wr.toFixed(1)}%</b> WR` 
-          : `<b>${winners.length}W / ${withRoi.length - winners.length}L</b>`;
+        // The percentage is NEVER printed without its denominator. It used to be
+        // shown whenever the class had >= 3 signals, even if only ONE of them had
+        // a resolved outcome — so "231 signals · 100.0% WR" was really a sample
+        // of 1. Now the resolved sample is always explicit.
+        // Two definitions, labelled so they can never be confused:
+        //   "peak > 0" asks whether the price EVER rose above entry (generous);
+        //   the exit rule asks what a subscriber could actually have taken.
+        const wrStr = withRoi.length > 0
+          ? `<b>${wr!.toFixed(1)}%</b> WR peak&gt;0 (${winners.length}W/${withRoi.length - winners.length}L)`
+          : '<i>sin muestra resuelta</i>';
         const avgRoiStr = avgRoi !== null ? `<b>${avgRoi >= 0 ? '+' : ''}${avgRoi.toFixed(0)}%</b> Avg` : '—';
         const medRoiStr = avgRoi !== null ? `<b>${medianRoi >= 0 ? '+' : ''}${medianRoi.toFixed(0)}%</b> Med` : '—';
+        const countStr = `<b>${list.length}</b> signals · evaluadas <b>${withRoi.length}</b>`;
+        const ruleStr = formatExitRuleSummary(summarizeExitRule(list));
 
         if (winnersStr) {
-          msg += `├ <b>${list.length} signals</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n`;
+          msg += `├ ${countStr} · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n`;
+          msg += `├ ${ruleStr}\n`;
           msg += `└ 🏆 <i>${winnersStr}</i>\n\n`;
         } else {
-          msg += `└ <b>${list.length} signals</b> · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n\n`;
+          msg += `├ ${countStr} · ${wrStr} · ${avgRoiStr} (Med: ${medRoiStr})\n`;
+          msg += `└ ${ruleStr}\n\n`;
         }
       }
     }
 
     msg += `━━━━━━━━━━━━━━\n`;
     msg += `🔥 <b>OVERALL QUANTITATIVE SUMMARY:</b>\n`;
-    msg += `• <b>Validated Signals:</b> <b>${totalSignals}</b>\n`;
-    msg += `• <b>Global Win Rate:</b> <b>${globalWr.toFixed(1)}%</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L)\n`;
+    msg += `• <b>Signals issued:</b> <b>${totalSignals}</b>  ·  evaluated with ROI: <b>${allWithRoi.length}</b>\n`;
+    msg += `• <b>Global Win Rate (peak&gt;0):</b> <b>${globalWr.toFixed(1)}%</b> (${allWinners.length}W / ${allWithRoi.length - allWinners.length}L, over ${allWithRoi.length} resolved)\n`;
+    msg += `• <b>Global (exit rule):</b> ${formatExitRuleSummary(summarizeExitRule(signaledTokens))}\n`;
     msg += `• <b>Average ROI:</b> <b>${globalAvgRoi >= 0 ? '+' : ''}${globalAvgRoi.toFixed(1)}%</b>   │   <b>Median:</b> <b>${globalMedianRoi >= 0 ? '+' : ''}${globalMedianRoi.toFixed(1)}%</b>\n\n`;
     msg += `🎯 <b>TARGET ACHIEVEMENTS (Realistic TP):</b>\n`;
     msg += `• 🎯 <b>TP 1 (+25%):</b> <b>${tp25Pct}%</b> reached (${tp25Count}/${allWithRoi.length})\n`;
     msg += `• 🎯 <b>TP 2 (+50%):</b> <b>${tp50Pct}%</b> reached (${tp50Count}/${allWithRoi.length})\n`;
     msg += `• 🚀 <b>TP 3 (+100% / 2x+):</b> <b>${tp100Pct}%</b> reached (${tp100Count}/${allWithRoi.length})\n\n`;
     msg += `🏆 <b>Peak Maximum Gain:</b> +${Math.round(highestRoi)}%\n`;
-    msg += `📌 <i>Metrics computed from verified on-chain transactions. Align your exits with recommended targets.</i>`;
+    msg += `📌 <i>Metrics from BOTH signal paths (feed + on-chain monitor). Two definitions: "peak&gt;0" = the price rose above entry at ANY point (generous, nobody exits at the peak); "rule v1" = first touch of TP +50% / SL -30% / 60 min over the SAMPLED path (what a subscriber could actually take). A level crossed between 15-min samples is scored as a time exit, never promoted to a TP.</i>`;
 
-    logger.info(`[DAILY_CLASS_REPORT] Sending report to channel ${channelId} (${totalSignals} signals)`);
-
-    await this.telegramClient.sendMessage(channelId, msg, {
-      parse_mode: 'HTML',
-      link_preview_options: { is_disabled: true }
-    });
-
-    logger.info('[DAILY_CLASS_REPORT] Daily class report sent successfully.');
+    return { msg, totalSignals };
   }
 }
 

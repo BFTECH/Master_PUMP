@@ -76,7 +76,7 @@ export class PaymentVerificationService {
       // Usamos el pool de RPCs existente respetando el rate-limiting Free Tier
       const connection = RpcPoolManager.getConnectionSync('parsing');
       tx = await connection.getParsedTransaction(cleanSig, {
-        maxSupportedTransactionVersion: 0,
+        maxSupportedTransactionVersion: config.solanaMaxTxVersion,
         commitment: 'confirmed',
       });
     } catch (err: any) {

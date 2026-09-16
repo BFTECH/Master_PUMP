@@ -53,6 +53,8 @@ fomo_forensic_raw.json
 fomo_scraper_identities.json
 fomo_scraper_tiers.json
 fomo_scraper_budget.json
+# Estado del barrido diario de identidades (runtime: lo reescribe el job cada día)
+fomo_identity_sweep_state.json
 Cookies
 Cookies-journal
 Cookies-wal

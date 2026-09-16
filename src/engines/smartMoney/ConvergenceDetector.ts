@@ -447,6 +447,18 @@ export class ConvergenceDetectorService {
     // 6. LIQUIDITY DEPTH GATE (Solo SMART_MONEY on post-curve Raydium tokens > $65K):
     //    Requires at least $15,000 USD liquidity or >= 15% Liquidity/MC ratio to prevent
     //    slippage traps on fragile orderbooks (e.g. $CHOLITO).
+    // 7. MOON_TOKEN FLOOR GATE (MC < FOMO_MOON_MIN_MC):
+    //    The MIRROR of the ceilings below. MOON_TOKEN is the highest-volume class and
+    //    the worst performer, and the reason is that its "authority buyer" requirement
+    //    filters NOTHING in practice: 49 of the 50 monitored wallets carry a
+    //    ELITE/TRUSTED reputation in SmartWallet, so hasAuthorityBuyer is a constant
+    //    and isMoonEligible collapses to "MC <= $55k AND (2+ wallets OR >= 0.5 SOL)".
+    //    With the authority leg inert, the only measured discriminator left is market
+    //    cap: over 30d / 413 signals the $5k-10k band won 18.9% and the $0-5k band
+    //    33.6%, against 66.7% at $20k-35k. Buyer count, reputation mix and conviction
+    //    separated nothing (24-29%, 27-29%, 15-33%).
+    //    Placed on the EVIDENCED class (pre MOON-cap) so a demoted MOON cannot launder
+    //    a sub-floor token into SMART_MONEY / CONVERGENCE.
     const FOMO_CLASS_MAX_MC = 45000;
     const SMART_MONEY_MAX_MC = 200000;
     const CONVERGENCE_MAX_MC = 400000;
@@ -487,6 +499,13 @@ export class ConvergenceDetectorService {
         );
         return;
       }
+    }
+
+    if (evidence.signalClass === 'MOON_TOKEN' && mcAtTrigger > 0 && mcAtTrigger < config.fomoMoonMinMc) {
+      logger.info(
+        `[MOON_FLOOR_GATE] Dropped MOON_TOKEN alert for ${item.mint} (MC $${Math.round(mcAtTrigger).toLocaleString()} < $${config.fomoMoonMinMc.toLocaleString()} floor)`
+      );
+      return;
     }
 
     if (effectiveClass === 'FOMO' && mcAtTrigger > FOMO_CLASS_MAX_MC) {

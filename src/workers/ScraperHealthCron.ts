@@ -33,6 +33,13 @@ const REALERT_MS = 60 * 60 * 1000;    // re-alert hourly while unhealthy
  * nothing).
  *
  * Runs every 5 minutes inside the `pulse-crons` process.
+ *
+ * It does NOT check which signal provider is active: the scraper's health is
+ * independent of that, and gating this watchdog on `signalProvider === 'fomo'`
+ * silently disabled it (SIGNAL_PROVIDER defaults to 'kolscan'), so the scraper
+ * stayed dead for two days — restricted account, feed down since 2026-09-14 —
+ * with no alert. The only supported way to silence it is declaring the scraper
+ * parked with FOMO_SCRAPER_EXPECTED=false, which is explicit and logged.
  */
 class ScraperHealthCron {
   private isRunning = false;
@@ -50,8 +57,14 @@ class ScraperHealthCron {
   }
 
   public start(): void {
-    if (config.signalProvider !== 'fomo') {
-      logger.info(`[SCRAPER_HEALTH] signalProvider is '${config.signalProvider}'. Skipping fomo-scraper health check.`);
+    // Unconditional: no dependency on the active signal provider (see the class
+    // comment). Silence must be a declaration, never a side effect — so the
+    // opt-out is an explicit flag and it says so in the log.
+    if (!config.scraperExpected) {
+      logger.warn(
+        '[SCRAPER_HEALTH] FOMO_SCRAPER_EXPECTED=false — el scraper está declarado como apagado a propósito; ' +
+          'no se alerta por su ausencia. Quita esa variable para volver a vigilarlo.'
+      );
       return;
     }
 
@@ -151,7 +164,8 @@ class ScraperHealthCron {
         `Motivo: ${reason}\n` +
         `Última pasada: ${doc?.lastPassAt ? new Date(doc.lastPassAt).toISOString() : '—'}\n` +
         `Handles: ${doc?.handlesCount ?? '?'}\n\n` +
-        `Revisar sesión (fomo_scraper_cookies.json / fomo_scraper_localstorage.json) y \`pm2 list\`.`
+        `Revisar sesión (fomo_scraper_cookies.json / fomo_scraper_localstorage.json) y \`pm2 list\` (el scraper es manual: no tiene runner programado).` +
+        `\nSi va a seguir apagado a propósito: FOMO_SCRAPER_EXPECTED=false.`
       );
       this.lastAlertAt = now;
     }

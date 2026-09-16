@@ -98,6 +98,9 @@ async function snapshotInitialRoi(mint: string): Promise<void> {
             initialMarketCap: info.marketCap,
             latestMarketCap: info.marketCap,
             firstSeenAt: new Date(),
+            // Seed the ROI path at the signal itself so ExitRule has a defined
+            // start before the first 15-min tracker cycle lands.
+            samples: [{ t: Date.now(), roi: 0 }],
           },
         },
         { upsert: true }

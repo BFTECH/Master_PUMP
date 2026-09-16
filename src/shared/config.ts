@@ -51,6 +51,105 @@ export const config = {
   pulseAlertChatId: process.env.PULSE_ALERT_CHAT_ID || process.env.LOG_GROUP_ID || '',
   fomoFreeChatId: process.env.FOMO_FREE_CHAT_ID || '-5432865715',
 
+  // Signal classes showcased in the public FREE channel (the funnel's proof that
+  // the system works). Everything NOT listed here is VIP-only.
+  //
+  // DECIDED ON MEASURED DATA (2026-09-15), replacing the earlier conviction pick
+  // (SUPER_MOON, MOON_TOKEN, SMART_MONEY).
+  //
+  // 1. SUPER_MOON was REMOVED: it has never fired. 0 signals in 30 days / 1730
+  //    tokens. Top Traders appeared in only 7 of those tokens and ALWAYS alone,
+  //    while SUPER_MOON needs >= 2 Top Traders, or 1 Top Trader + 1 other
+  //    smart-money wallet, inside the same 5-min window. It showcased nothing.
+  // 2. FOMO was REJECTED: it is by far the highest-volume class (186-294 signals
+  //    per 7d) and its ranking is the least stable between windows (39.7% over 7d
+  //    vs 80.3% over 30d, i.e. dominated by the recency-biased resolved sample).
+  //    Routing it to FREE would leave PRO almost nothing exclusive to sell.
+  // 3. MOON_TOKEN is KEPT because the MC floor fixed what made it bad: at $20k it
+  //    is 25 signals/7d at 60.0% WR peak>0 with a POSITIVE median (+10%), against
+  //    27.4% / -15% with the gate off.
+  // 4. SMART_MONEY is KEPT: best-supported strong class (70% over 7d / 10 resolved;
+  //    84.6% over 30d / 26 resolved).
+  // 5. FOMO_SMART_MONEY is ADDED as the third: strongest average ROI of the small
+  //    classes (+112..155%) though the sample is still thin (4-8 tokens).
+  //
+  // CAVEAT kept honest: the exit-rule WR (TP +50% / SL -30% / 60m) is only now
+  // accumulating samples, so this set is the best defensible choice today, not a
+  // settled one. Re-read the class report once the rule has real sample.
+  fomoFreeSignalClasses: (process.env.FOMO_FREE_CLASSES || 'MOON_TOKEN,SMART_MONEY,FOMO_SMART_MONEY')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean),
+
+  // MOON_TOKEN floor gate (USD market cap). MOON_TOKEN is by far the highest-volume
+  // class and the worst performer, because its "authority buyer" leg filters nothing
+  // (49 of the 50 monitored wallets are ELITE/TRUSTED). Buyer count, reputation mix
+  // and conviction separated nothing either (24-29%, 27-29%, 15-33%), so market cap
+  // is the ONLY knob with a measured effect.
+  //
+  // Measured 2026-09-15 (7d, BOTH signal paths, production report logic):
+  //   floor     MOON n  MOON WR  MOON med   TOTAL  global WR  TP2+50%
+  //   $0 (off)     401     27.4%     -15%     754      31.3%      17%
+  //   $5k          260     24.2%     -28%     613      30.7%      18%
+  //   $10k          85     38.8%     -12%     438      38.9%      23%
+  //   $15k          42     47.6%       0%     395      40.4%      24%
+  //   $20k          25     60.0%     +10%     378      41.2%      25%   <- peak
+  //   $25k          18     55.6%      +2%     371      40.3%      24%
+  //   $35k          11     45.5%       0%     364      39.3%      23%
+  // $20k is the peak on both metrics AND where the median turns positive. Note $5k
+  // is WORSE than leaving it off: the $0-5k band wins 33.6% vs 18.9% at $5k-10k, so
+  // a $5k floor only removes the better half.
+  //
+  // LIVE CORRECTION ($20k -> $10k): that curve is a HISTORICAL ROI SELECTION, and it
+  // over-fits. In production MOON_TOKEN is essentially the ONLY class that reaches
+  // the channel (SMART_MONEY solos are held by CONVERGENCE_HOLD, FOMO is rare), and
+  // the live MC distribution of MOON buys sits at $5k-$17k. A $20k floor therefore
+  // did not "tighten" the channel, it turned it off: 37 min with 0 alerts while buys
+  // kept being detected. At $10k the flow returns (~1 alert / 4 min, matching the
+  // pre-floor rate) and the worst measured band ($5k-10k, 18.9% WR) is still cut.
+  // Do NOT read the table above as a live forecast: any floor high enough to move
+  // the WR also empties the channel. Reversible with FOMO_MOON_MIN_MC=<usd>.
+  //
+  // NOTE: this SUPPRESSES the signal (return, like the ceiling gates) instead of
+  // relabelling it — relabelling would only move the same losing trades to another
+  // class and leave the product unchanged.
+  fomoMoonMinMc: Math.max(0, parseInt(process.env.FOMO_MOON_MIN_MC ?? '10000', 10) || 0),
+
+  // Highest transaction version we are willing to ask the RPC for.
+  //
+  // Why this exists: Solana now produces version-1 transactions. Pinning
+  // `maxSupportedTransactionVersion: 0` makes every RPC reject them with
+  // "Transaction version (1) is not supported by the requesting client", which
+  // (a) burns the whole parse budget (807 "All attempts exhausted" in one log run),
+  // (b) quarantines the endpoints and takes the parsing tier down, and (c) makes
+  // getParsedTransaction return false, which leaves the wallet watermark behind —
+  // so a wallet whose OLDEST unprocessed signature is v1 stalls forever.
+  //
+  // Raising the cap is safe: getParsedTransaction returns the RPC's raw JSON and
+  // never deserializes client-side, so a higher value only widens what the node is
+  // allowed to return (it is a superset of legacy/v0/v1).
+  solanaMaxTxVersion: Math.max(0, parseInt(process.env.SOLANA_MAX_TX_VERSION ?? '1', 10) || 0),
+
+  // Minimum wallets FomoWalletMonitor must be polling before MonitorScopeHealthCron
+  // raises an alert.
+  //
+  // Why a floor at all: the monitor only watches wallets present BOTH in the FOMO
+  // identity index AND in the Kolscan scope. On 2026-09-15 the index was emptied by
+  // a destructive test, the intersection went to zero, and the channel went mute with
+  // no error — while the Kolscan file was intact and its own watchdog stayed green.
+  // Neither check could see it, because both the file and the crawler were healthy.
+  //
+  // 10 is the same bar KolscanLeaderboardHealthCron uses for the scope file
+  // (MIN_REASONABLE_WALLETS), and sits well under the ~50 the rotation yields, so it
+  // fires on an empty or collapsed scope rather than on normal rotation.
+  fomoMonitorMinScope: Math.max(1, parseInt(process.env.FOMO_MONITOR_MIN_SCOPE ?? '10', 10) || 10),
+
+  // Freshness budget for the identity sweep (IdentitySweepHealthCron). The job is
+  // a DAILY PM2 cron at 04:40 UTC and takes ~10 min, so 26h = one day + 2h slack:
+  // a single missed day is reported within ~2h, while a legitimately slow run can
+  // never fire the alarm.
+  fomoIdentitySweepStaleHours: Math.max(1, parseInt(process.env.FOMO_IDENTITY_SWEEP_STALE_HOURS ?? '26', 10) || 26),
+
   // Subscription / Monetization System
   masterAdminId: 1100961095,
   subscriptionTreasuryWallet: process.env.SUBSCRIPTION_TREASURY_WALLET || 'AWESheF3kYjjJRWwF7wmNuxoDiDB9jiFPiRif8WiupuY',
@@ -104,6 +203,15 @@ export const config = {
   // Lowering this reduces RPC load on rate-limited endpoints (Alchemy/Helius).
   fomoPollIntervalMs: parseInt(process.env.FOMO_POLL_INTERVAL_MS || '500', 10),
 
+  // FOMO wallet monitor: max age (ms) for an on-chain trade to become a signal.
+  // Cursor persistence means a restart resumes from the last processed signature
+  // and re-processes the downtime gap; a trade from hours ago is no longer
+  // actionable (the token already moved) and only costs an enrichment call. The
+  // swap still lands in the ledger for ROI/forensics — it just is not signaled.
+  // Mirrors FEED_SIGNAL_MAX_AGE_MS, but kept separate: different source (on-chain
+  // blockTime), so the two windows are tunable independently.
+  fomoMaxSignalAgeMs: parseInt(process.env.FOMO_MAX_SIGNAL_AGE_MS || String(15 * 60 * 1000), 10),
+
   // FOMO Identity Attribution V2 — the on-chain engine is EVIDENCE, never authority.
   // FomoIdentity = AUTHORITY, IdentityCorrelation = EVIDENCE.
   attributionV2Enabled: process.env.ATTRIBUTION_V2 === 'true', // Default false (opt-in; feed is authority)
@@ -129,6 +237,12 @@ export const config = {
   // enriquecimiento por token. 15 min es seguro: la detección tiene p95 ~6 min.
   feedSignalMaxAgeMs: parseInt(process.env.FEED_SIGNAL_MAX_AGE_MS || String(15 * 60 * 1000), 10),
   feedSignalIdentityRefreshMs: parseInt(process.env.FEED_SIGNAL_IDENTITY_REFRESH_MS || '60000', 10), // 60s
+
+  // ¿Se espera que el scraper esté corriendo? El watchdog de salud del scraper
+  // corre siempre (su salud es independiente de quién emita señales), y esta es
+  // la ÚNICA forma de silenciarlo: declarándolo apagado a propósito. Ausencia de
+  // latido = alarma, salvo que alguien diga explícitamente que no debe latir.
+  scraperExpected: (process.env.FOMO_SCRAPER_EXPECTED || 'true').toLowerCase() !== 'false',
 
   // FOMO ConvergenceDetector aggregation window (spec §REGLA 5). Configurable
   // via env; default 5 minutes. Distinct from the legacy CONVERGENCE_WINDOW_SECONDS.
