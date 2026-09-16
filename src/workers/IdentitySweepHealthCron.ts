@@ -4,7 +4,12 @@ import path from 'path';
 import { Telegram } from 'telegraf';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
-import { evaluateIdentitySweep, parseSweepState, IdentitySweepSnapshot } from '../engines/fomo/IdentitySweepHealth';
+import {
+  evaluateIdentitySweep,
+  parseSweepState,
+  IdentitySweepSnapshot,
+  IdentitySweepVerdictKind,
+} from '../engines/fomo/IdentitySweepHealth';
 
 const CHECK_CRON = '*/30 * * * *';
 
@@ -19,10 +24,15 @@ const RE_ALERT_MS = 6 * 60 * 60 * 1000;
 const WARN_RE_ALERT_MS = 24 * 60 * 60 * 1000;
 
 // Same knob the sweep reads, so both agree on which file holds the state.
-const STATE_PATH =
+// Exported (with the same fallback) because the admin panel also reads this file:
+// duplicating the rule would let the panel and the watchdog disagree about which
+// file is the truth, which is the class of bug this whole check exists to kill.
+export const IDENTITY_SWEEP_STATE_PATH =
   process.env.FOMO_IDENTITY_SWEEP_STATE ||
   // dist/workers/ → up 2 → project root
   path.resolve(__dirname, '../../fomo_identity_sweep_state.json');
+
+const STATE_PATH = IDENTITY_SWEEP_STATE_PATH;
 
 /**
  * IdentitySweepHealthCron — watches the daily identity sweep
@@ -146,15 +156,39 @@ class IdentitySweepHealthCron {
         this.lastAlertAt = now;
       }
     } else if (changed || reasonChanged || shouldRealert) {
+      // El mensaje lo elige el TIPO de fallo, no sólo la severidad: decirle al
+      // operador "el barrido está caído" cuando lo que pasa es que una entrada del
+      // índice apunta a otra persona lo manda a mirar donde no es.
+      const byKind: Partial<Record<IdentitySweepVerdictKind, { header: string; advice: string }>> = {
+        recycled: {
+          header: '🔴 <b>HANDLE RECICLADO en el índice de identidades</b>',
+          advice:
+            `FOMO dice que ese handle ahora es de OTRA persona (el userId cambió), así que la wallet que ` +
+            `guardamos puede no ser suya y las señales podrían atribuirse al handle equivocado. La política de ` +
+            `rotación NO lo toca a propósito (no se puede probar que sea la misma persona): hay que decidir a ` +
+            `mano — desactivar la entrada o recrearla con su wallet actual. La lista por handle está en el log ` +
+            `del job (<code>pm2 logs fomo-identity-sweep --err | grep RECICLADO</code>).`,
+        },
+        drift: {
+          header: '⚠️ <b>DRIFT de identidad detectado</b>',
+          advice:
+            `FOMO devolvió hoy una wallet distinta de la guardada y el barrido no la rotó (el motivo, por ` +
+            `handle, sale en el log del job). Si es la MISMA persona, se rotará sola en cuanto haya base de ` +
+            `userId; si la wallet anterior está en el scope de Kolscan, rotarla pararía su vigilancia y la ` +
+            `decisión es manual.`,
+        },
+      };
       const header =
-        status === 'warn' ? '⚠️ <b>Barrido de identidades DEGRADADO</b>' : '🔴 <b>BARRIDO DE IDENTIDADES CAÍDO</b>';
+        byKind[verdict.kind]?.header ??
+        (status === 'warn' ? '⚠️ <b>Barrido de identidades DEGRADADO</b>' : '🔴 <b>BARRIDO DE IDENTIDADES CAÍDO</b>');
       const advice =
-        status === 'warn'
+        byKind[verdict.kind]?.advice ??
+        (status === 'warn'
           ? `El barrido sigue corriendo, pero los handles nuevos ya no caben en el work set del scraper. ` +
             `Sube <code>FOMO_SCRAPER_HANDLES_MAX</code> o poda <code>fomo_scraper_handles.txt</code>.`
           : `Si el barrido no corre, el índice de identidades deja de refrescarse y la compuerta de ` +
             `autoridad de MOON_TOKEN se degrada en silencio. Revisar <code>pm2 logs fomo-identity-sweep --err</code> ` +
-            `y el campo exit_code de <code>pm2 jlist</code>.`;
+            `y el campo exit_code de <code>pm2 jlist</code>.`);
       await this.send(
         `${header}\n\n` +
           `Motivo: ${reason}\n` +

@@ -5,6 +5,7 @@ import { connectDB } from '../utils/db';
 import { getRpcErrorsLast60s, startRpcHealthPolling } from '../utils/rpcHealth';
 import { RpcPoolManager, RpcEndpoint } from '../providers/RpcPoolManager';
 import { registerFomoWatchlistHandlers } from './handlers/fomoWatchlistHandlers';
+import { describePm2App, verdictEmoji, formatSweepCounts } from './processStatus';
 import {
   handlePublicStart,
   handlePublicStatus,
@@ -197,6 +198,17 @@ function endpointDisplayName(ep: RpcEndpoint): string {
 let pm2Cache: { data: string | null; cachedAt: number } = { data: null, cachedAt: 0 };
 const PM2_CACHE_TTL_MS = 15000; // 15 seconds
 
+export async function getPm2Apps(): Promise<any[]> {
+  const data = await getCachedPm2List();
+  if (!data) return [];
+  try {
+    const list = JSON.parse(data);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
 async function getCachedPm2List(): Promise<string | null> {
   if (Date.now() - pm2Cache.cachedAt < PM2_CACHE_TTL_MS && pm2Cache.data !== null) {
     return pm2Cache.data;
@@ -220,6 +232,114 @@ async function getCachedPm2List(): Promise<string | null> {
   }
 }
 
+/**
+ * Newest line of the identity sweep's state file, evaluated by the same pure
+ * evaluator the Telegram watchdog uses.
+ *
+ * WHY THE PANEL READS THIS FILE INSTEAD OF PM2
+ * -------------------------------------------
+ * PM2 can only say "stopped", which is the sweep's state BOTH after a good pass and
+ * after a failed one (verified live: exit_code=1 → stopped), and it stores no exit
+ * time. The state file carries the three things the operator actually needs: the
+ * verdict of the last pass, the real finish time, and the counts PM2 never sees
+ * (rotaciones, drift, handles reciclados, tope del work set).
+ *
+ * Both readers share the path (IDENTITY_SWEEP_STATE_PATH) and the evaluator, so the
+ * panel and the alerts can never contradict each other.
+ */
+export interface HealthLine {
+  emoji: string;
+  /** One sentence, already phrased for a human. No leading label, no markdown header. */
+  text: string;
+  /** Counts that need a decision, for callers that want to print them separately. */
+  drift?: number;
+  handleRecycled?: number;
+}
+
+/**
+ * The identity sweep's verdict, read from its own state file.
+ *
+ * Returns null when nothing can be read — a caller must never turn that into a
+ * green line ("cannot read" is not "healthy", the lesson of the whole 09-15
+ * incident).
+ */
+export async function getIdentitySweepHealth(): Promise<HealthLine | null> {
+  try {
+    const fs = require('fs');
+    const { IDENTITY_SWEEP_STATE_PATH } = require('../workers/IdentitySweepHealthCron');
+    const { parseSweepState, evaluateIdentitySweep } = require('../engines/fomo/IdentitySweepHealth');
+    const { config } = require('../shared/config');
+
+    // Missing file and unreadable file are different faults ("never ran" vs "cannot
+    // read it"), so ENOENT is the only case reported as missing.
+    let state: any;
+    let raw: string | null = null;
+    try {
+      raw = fs.readFileSync(IDENTITY_SWEEP_STATE_PATH, 'utf8');
+    } catch (err: any) {
+      state =
+        err && err.code === 'ENOENT'
+          ? { kind: 'missing' }
+          : { kind: 'unreadable', parseError: err?.message || 'no se pudo leer' };
+    }
+    if (raw !== null) {
+      state = parseSweepState(raw) || { kind: 'unreadable', parseError: 'JSON inválido o no es un objeto' };
+    }
+
+    const verdict = evaluateIdentitySweep(state, Date.now(), config.fomoIdentitySweepStaleHours * 3600 * 1000);
+    return {
+      emoji: verdictEmoji(verdict.status),
+      text: verdict.reason,
+      drift: state.drift ?? 0,
+      handleRecycled: state.handleRecycled ?? 0,
+    };
+  } catch (err: any) {
+    return null;
+  }
+}
+
+/**
+ * The monitor's REAL scope (identity index ∩ Kolscan), published to Redis by
+ * `pulse-fomo` and evaluated with the same pure rules as its watchdog.
+ *
+ * This replaces a hardcoded `🟢 FOMO Source: ONLINE`: on 2026-09-15 the scope was
+ * zero — no signals — while that line was green.
+ */
+export async function getMonitorScopeHealth(): Promise<HealthLine | null> {
+  try {
+    const { readScopeReport } = require('../engines/fomo/MonitorScopeState');
+    const { evaluateMonitorScope } = require('../workers/MonitorScopeHealthCron');
+    const { config } = require('../shared/config');
+
+    const state = await readScopeReport();
+    const verdict = evaluateMonitorScope(state, Date.now(), config.fomoMonitorMinScope);
+    return { emoji: verdictEmoji(verdict.status === 'unknown' ? 'unknown' : verdict.status), text: verdict.reason };
+  } catch (err: any) {
+    return null;
+  }
+}
+
+/**
+ * The sweep section of the panel. Kept separate from `getIdentitySweepHealth` so
+ * `/status` can print the SAME verdict as a one-liner without copying the layout.
+ */
+async function buildIdentitySweepSection(): Promise<string> {
+  const health = await getIdentitySweepHealth();
+  if (!health) {
+    return `*🧠 Barrido de identidades*\n  ⚪ no se pudo leer el estado\n\n`;
+  }
+
+  let section = `*🧠 Barrido de identidades*\n  ${health.emoji} ${health.text}\n`;
+  // The reason already carries the counts the verdict acted on; this extra line
+  // exists only for what needs a DECISION and persists (drift and recycled handles
+  // are never rotated by the sweep, on purpose). Rotations are left out: the index
+  // converging is not a fault.
+  if ((health.drift ?? 0) > 0 || (health.handleRecycled ?? 0) > 0) {
+    section += `  Detalle: ${formatSweepCounts({ drift: health.drift, handleRecycled: health.handleRecycled })}\n`;
+  }
+  return section + `\n`;
+}
+
 export async function buildDetailedRpcHealthPanel(): Promise<string> {
   const endpoints = RpcPoolManager.getEndpoints();
   const errRpc = await getRpcErrorsLast60s();
@@ -233,8 +353,13 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
     const displayName = endpointDisplayName(ep);
     const icon = endpointIcon(ep.type);
 
-    panel += `${icon} *${displayName}*\n`;
-    panel += `  ${stateEmoji(ep.state)} ${ep.state}`;
+    // An endpoint is BORN `HEALTHY` (latencyMs 0, failureRate 0 — see
+    // RpcPoolManager), so "HEALTHY" on a never-probed endpoint is not a result, it
+    // is a default. Printing 🟢 there puts an unverified endpoint at the same level
+    // as a measured one; the state is left alone (the pool uses it to route) and
+    // only the LABEL stops claiming health without evidence.
+    const probed = ep.latencyMs > 0 || ep.failureRate > 0 || ep.consecutiveFailures > 0;
+    panel += `  ${ep.state === 'HEALTHY' && !probed ? '⚪ SIN PROBAR' : `${stateEmoji(ep.state)} ${ep.state}`}`;
     if (ep.latencyMs > 0) {
       panel += ` | ${latencyBar(ep.latencyMs)} (${ep.latencyMs}ms)`;
     } else {
@@ -268,46 +393,42 @@ export async function buildDetailedRpcHealthPanel(): Promise<string> {
     panel += `*📊 RPC Errors (last minute)*\n  ${severity} *${errRpc}* network/429 errors\n\n`;
   }
 
-  // Pool summary
+  // Pool summary. The count keeps its old meaning (endpoints not marked bad), and a
+  // second line states how much of it is EVIDENCE: "5/5 operational" read as "all
+  // verified" is how an unprobed endpoint hides a dead one.
   const healthy = endpoints.filter(e => e.state === 'HEALTHY').length;
   const total = endpoints.length;
+  const unprobed = endpoints.filter(
+    e => e.state === 'HEALTHY' && e.latencyMs === 0 && e.failureRate === 0 && e.consecutiveFailures === 0
+  ).length;
   const poolHealth = healthy === total ? '🟢' : healthy >= total / 2 ? '🟡' : '🔴';
   panel += `*🏊 Global Pool*\n`;
-  panel += `  ${poolHealth} ${healthy}/${total} endpoints operational\n\n`;
+  panel += `  ${poolHealth} ${healthy}/${total} endpoints operational\n`;
+  if (unprobed > 0) {
+    panel += `  ⚪ ${unprobed}/${total} sin una sola medición (HEALTHY es su estado inicial, no un resultado)\n`;
+  }
+  panel += `\n`;
 
-  // PM2 Process Stats (Uptime and Restart Count)
-  // BUG-12 FIX: Use cached pm2 jlist to avoid blocking the event loop on every dashboard request
-  try {
-    const pm2Data = await getCachedPm2List();
-    if (pm2Data) {
-      const list = JSON.parse(pm2Data);
-      panel += `*🤖 System Processes (PM2)*\n`;
-      for (const app of list) {
-        const name = app.name;
-        const statusEmoji = app.pm2_env.status === 'online' ? '🟢' : '🔴';
-        const restarts = app.pm2_env.restart_time;
-        const uptimeMs = Date.now() - app.pm2_env.pm_uptime;
-        
-        let uptimeStr = '';
-        const uptimeSec = Math.floor(uptimeMs / 1000);
-        if (uptimeSec < 60) {
-          uptimeStr = `${uptimeSec}s`;
-        } else if (uptimeSec < 3600) {
-          uptimeStr = `${Math.floor(uptimeSec / 60)}m`;
-        } else {
-          const hrs = Math.floor(uptimeSec / 3600);
-          const mins = Math.floor((uptimeSec % 3600) / 60);
-          uptimeStr = `${hrs}h ${mins}m`;
-        }
-        panel += `  ${statusEmoji} *${name}* | Uptime: \`${uptimeStr}\` | Restarts: \`${restarts}\`\n`;
-      }
-      panel += `\n`;
-    } else {
-      panel += `*🤖 System Processes (PM2)*\n  ⚠️ Unavailable\n\n`;
+  // PM2 process stats.
+  // BUG-12 FIX: cached pm2 jlist, so a dashboard refresh never blocks the loop.
+  // Each line is judged by the KIND of job (see processStatus.ts): a one-shot cron
+  // is judged by its last pass, a long-running app by being online. The old rule
+  // (`online ? 🟢 : 🔴`) painted the daily identity sweep red 23 h out of every 24.
+  const apps = await getPm2Apps();
+  if (apps.length > 0) {
+    panel += `*🤖 System Processes (PM2)*\n`;
+    for (const app of apps) {
+      const { emoji, name, detail } = describePm2App(app, Date.now());
+      panel += `  ${emoji} *${name}* | ${detail}\n`;
     }
-  } catch (err) {
+    panel += `\n`;
+  } else {
     panel += `*🤖 System Processes (PM2)*\n  ⚠️ Unavailable\n\n`;
   }
+
+  // The sweep's own verdict, not an inference from PM2 (see the function's doc).
+  const sweepSection = await buildIdentitySweepSection();
+  if (sweepSection) panel += sweepSection;
 
   panel += `🕐 _Updated: ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC' })} UTC_`;
 

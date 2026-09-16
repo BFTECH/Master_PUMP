@@ -412,6 +412,13 @@ async function main() {
     // que antes se contaban juntos y no significan lo mismo (ver el log del skip).
     skippedHandleTaken: 0,
     skippedWalletOwned: 0,
+    // `drift` = skips en los que FOMO devolvió una wallet DISTINTA de la guardada
+    // (desacuerdo real, no colisión de nombres). `handleRecycled` = de esos, los
+    // que además traen userId distinto: prueba positiva de que el handle ya es de
+    // OTRA persona. Son los dos estados que vigila IdentitySweepHealthCron: sin
+    // contarlos en el estado, el aviso sólo viviría en un log que se rota.
+    drift: 0,
+    handleRecycled: 0,
     discovered: 0,
     conflicts: 0,
     unresolved: 0,
@@ -557,15 +564,19 @@ async function main() {
             const observedId = res.id || null;
             if (r.data.skipped === 'HANDLE_TAKEN_BY_OTHER_WALLET') stats.skippedHandleTaken++;
             else stats.skippedWalletOwned++;
+            if (drift) stats.drift++;
+            if (drift && storedId && observedId && storedId !== observedId) stats.handleRecycled++;
             // Veredicto con el userId: es lo ÚNICO que separa "la misma persona con
             // otra wallet" de "el handle lo usa otra persona". El endpoint devuelve
             // las dos (la guardada y la observada), así que el diagnóstico no
             // cuesta ninguna llamada extra a FOMO.
             let verdict = '';
             if (drift && storedId && observedId) {
+              // El porqué del rechazo ya lo imprime `no rotó: <motivo>`; aquí sólo
+              // va el veredicto de identidad, para que la línea no se contradiga.
               verdict =
                 storedId === observedId
-                  ? ' ← MISMA persona (userId coincide): wallet nueva — revisar por qué no rotó'
+                  ? ' ← MISMA persona (userId coincide): wallet nueva'
                   : ' ← handle RECICLADO: el userId es de OTRA persona';
             } else if (drift) {
               verdict = ' ← wallets DISTINTAS sin userId base para comparar';
@@ -642,7 +653,7 @@ async function main() {
       `[SWEEP] fin — leaderboard ${stats.leaderboard} · resueltos ${stats.resolved} · altas ${stats.created} · ` +
       `revalidados ${stats.revalidated} · rotados ${stats.rotated} · omitidos ${stats.skipped} ` +
       `(handle tomado ${stats.skippedHandleTaken} / wallet ajena ${stats.skippedWalletOwned}) · ` +
-      `conflictos ${stats.conflicts} · ` +
+      `drift ${stats.drift} (reciclados ${stats.handleRecycled}) · conflictos ${stats.conflicts} · ` +
       `sin resolver ${stats.unresolved} · fallos POST ${stats.httpFailed} ` +
       `(${Math.round((Date.now() - startedAt) / 1000)}s)`
     );

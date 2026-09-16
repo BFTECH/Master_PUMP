@@ -1,11 +1,16 @@
 import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
 import FomoIdentity, { FomoTier } from '../../models/FomoIdentity';
 import FomoTraderRanking from '../../models/FomoTraderRanking';
 import SmartWallet from '../../models/SmartWallet';
 import { FomoTrackedWallet } from './types';
 
 class FomoWalletIndexService {
-  private refreshIntervalMs = 60_000; // 1 minute
+  // 5 minutes (FOMO_INDEX_REFRESH_MS), NOT 60s: each rebuild allocates ~36MB (measured
+  // 2026-09-16) and the monitor calls this every 60s, so the old value turned into a
+  // ~35MB/min allocation burst that spiked RSS into PM2's max_memory_restart. See the
+  // full note in config.ts.
+  private refreshIntervalMs = config.fomoIndexRefreshMs;
   private cachedWallets: FomoTrackedWallet[] = [];
   private walletMap = new Map<string, FomoTrackedWallet>();
   private handleMap = new Map<string, FomoTrackedWallet>();

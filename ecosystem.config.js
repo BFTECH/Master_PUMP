@@ -125,6 +125,18 @@ module.exports = {
         // below the floor — see the note in config.ts for the measured bands.
         FOMO_MOON_MIN_MC: process.env.FOMO_MOON_MIN_MC || '10000',
         SOLANA_MAX_TX_VERSION: process.env.SOLANA_MAX_TX_VERSION || '1',
+        // glibc reads this at process start. Measured 2026-09-16: the identity-index
+        // rebuild (see FOMO_INDEX_REFRESH_MS below) allocates ~36MB per cycle as
+        // throwaway garbage; freed blocks land in per-thread malloc arenas that are
+        // NOT returned to the OS, so RSS ratcheted upwards until a transient crossed
+        // max_memory_restart (192M) and PM2 recycled the monitor every 3-8h. Capping
+        // the arenas is the standard mitigation for that ratchet in Node.
+        MALLOC_ARENA_MAX: process.env.MALLOC_ARENA_MAX || '2',
+        // Identity-index rebuild cadence. Was 60s, which meant ~35MB/min of garbage
+        // and a self-inflicted RSS spike on the same one-minute beat. The index's
+        // inputs change once a day (identity sweep, 04:40 UTC) and once every 2h
+        // (Kolscan crawler), so 5 min loses nothing. Full measurement in config.ts.
+        FOMO_INDEX_REFRESH_MS: process.env.FOMO_INDEX_REFRESH_MS || '300000',
         // On-chain monitor is the authoritative realtime source now: the Kolscan
         // trade ingestor it replaced was refused by PumpPortal (unfunded API key)
         // and delivered 0 trades. The monitor watches ONLY the Kolscan trader

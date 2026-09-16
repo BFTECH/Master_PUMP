@@ -13,6 +13,7 @@ dotenv.config();
 
 import { connectDB } from '../../utils/db';
 import { logger } from '../../shared/logger';
+import { startMemoryMonitoring } from '../../shared/memMonitor';
 
 // ─── PROCESS-LEVEL CRASH GUARDS ──────────────────────────────────────────────
 process.on('unhandledRejection', (reason: any) => {
@@ -135,6 +136,18 @@ async function main() {
   // Connect to MongoDB
   await connectDB();
   logger.info('[FOMO] MongoDB connected');
+
+  // Memory instrumentation. pulse-fomo is the ONLY process PM2 recycles for
+  // exceeding `max_memory_restart` (192M) — and it was the only one WITHOUT the
+  // monitor: `startMemoryMonitoring` is wired in ingestion/, queue/ and crons/, but
+  // not here, so every recycle left zero evidence of WHAT was growing. One log line
+  // a minute with the RSS / heapUsed / heapTotal / external / arrayBuffers split, so
+  // "leak" and "ceiling too low" stop being a guessing game.
+  //
+  // Read-only logging: the forced-GC branch in memMonitor is inert without
+  // `--expose-gc`, which this process does not run with.
+  startMemoryMonitoring('pulse-fomo');
+  logger.info('[FOMO] Memory monitor started (1 line/min)');
 
   // Initialize Telegram alerts
   fomoAlertService.init();

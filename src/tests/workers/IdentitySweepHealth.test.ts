@@ -139,6 +139,72 @@ async function runTests() {
   assert.strictEqual(v.status, 'healthy', 'Test 12: an older state is healthy, not degraded');
   console.log('✅ Test 12 - Optional fields degrade instead of alarming');
 
+  // ── Test 13 - A recycled handle is positive evidence, and it alarms ──────
+  // The sweep counts `handleRecycled` when FOMO returns a DIFFERENT userId for a
+  // handle we hold: our entry may point at someone else entirely. It never
+  // self-heals (the rotation policy refuses by design), so it must be a loud
+  // unhealthy — and the kind must say WHY, so the alert doesn't claim the job died.
+  v = evaluateIdentitySweep(state({ handleRecycled: 2 }), now, STALE);
+  assert.strictEqual(v.status, 'unhealthy', 'Test 13: a recycled handle is unhealthy');
+  assert.strictEqual(v.kind, 'recycled', 'Test 13: the kind names the recycling');
+  assert.ok(v.reason.includes('2 handle'), 'Test 13: the reason carries the count');
+  assert.ok(v.reason.includes('OTRA persona'), 'Test 13: the reason says it is another person');
+  console.log('✅ Test 13 - Handle reciclado → aviso con el motivo correcto');
+
+  // ── Test 14 - Drift without proof is a warning, not an outage ───────────
+  // Same person changing wallet is the normal case; refusing to rotate is
+  // deliberate. Warning (visibility) is the right severity: the job is fine.
+  v = evaluateIdentitySweep(state({ drift: 3 }), now, STALE);
+  assert.strictEqual(v.status, 'warn', 'Test 14: unproven drift is a warning');
+  assert.strictEqual(v.kind, 'drift', 'Test 14: the kind names the drift');
+  assert.ok(v.reason.includes('3 identidad'), 'Test 14: the reason carries the count');
+  console.log('✅ Test 14 - Drift sin prueba → aviso, no caída');
+
+  // ── Test 15 - Order of severity: recycling > drift > work-set cap ───────
+  // All three can be true at once; reporting the cap would hide the one that
+  // needs a decision, and reporting drift would hide the proof of another person.
+  v = evaluateIdentitySweep(state({ handleRecycled: 1, drift: 5, workSetDropped: 9 }), now, STALE);
+  assert.strictEqual(v.kind, 'recycled', 'Test 15: recycling wins');
+  v = evaluateIdentitySweep(state({ drift: 5, workSetDropped: 9 }), now, STALE);
+  assert.strictEqual(v.kind, 'drift', 'Test 15: drift wins over the cap');
+  v = evaluateIdentitySweep(state({ workSetDropped: 9 }), now, STALE);
+  assert.strictEqual(v.kind, 'cap', 'Test 15: the cap still reports as cap');
+  // A failure still outranks all of them (the pass did not complete).
+  v = evaluateIdentitySweep(state({ ok: false, reason: 'FATAL', handleRecycled: 1 }), now, STALE);
+  assert.strictEqual(v.kind, 'failed', 'Test 15: a failed pass outranks recycling');
+  console.log('✅ Test 15 - Severidad ordenada: caída > reciclado > drift > tope');
+
+  // ── Test 16 - States written before this check degrade to "no drift" ─────
+  // The daily job and the watchdog are deployed at different times, so the file
+  // can legitimately lack the new counters. Missing must mean 0, never a guess.
+  const legacy = parseSweepState(JSON.stringify({ lastRunAt: new Date(now).toISOString(), ok: true, resolved: 10 }));
+  assert.strictEqual(legacy!.drift, 0, 'Test 16: missing drift defaults to 0');
+  assert.strictEqual(legacy!.handleRecycled, 0, 'Test 16: missing handleRecycled defaults to 0');
+  assert.strictEqual(legacy!.rotated, 0, 'Test 16: missing rotated defaults to 0');
+  assert.strictEqual(evaluateIdentitySweep(legacy!, now, STALE).status, 'healthy', 'Test 16: an older state is still healthy');
+
+  const withCounts = parseSweepState(
+    JSON.stringify({ lastRunAt: new Date(now).toISOString(), ok: true, drift: 2, handleRecycled: 1, rotated: 4 })
+  );
+  assert.strictEqual(withCounts!.drift, 2, 'Test 16: drift survives');
+  assert.strictEqual(withCounts!.handleRecycled, 1, 'Test 16: handleRecycled survives');
+  assert.strictEqual(withCounts!.rotated, 4, 'Test 16: rotated survives');
+  console.log('✅ Test 16 - Un estado viejo no se lee como drift');
+
+  // ── Test 17 - Rotations are reported as health, never as a fault ────────
+  // A rotation is the index converging (same person, new wallet). It belongs in
+  // the health line so it is visible, but alarming on it would punish success.
+  v = evaluateIdentitySweep(state({ rotated: 2 }), now, STALE);
+  assert.strictEqual(v.status, 'healthy', 'Test 17: rotating is not a fault');
+  assert.ok(v.reason.includes('2 rotadas'), 'Test 17: the rotations are visible in the health line');
+  console.log('✅ Test 17 - Las rotaciones se reportan como salud, no como fallo');
+
+  // ── Test 18 - The kinds the operator sees match the severity mapping ────
+  assert.strictEqual(evaluateIdentitySweep(state({ lastRunAtMs: now - STALE - HOUR }), now, STALE).kind, 'stale', 'Test 18: stale');
+  assert.strictEqual(evaluateIdentitySweep({ kind: 'missing' }, now, STALE).kind, 'missing', 'Test 18: missing');
+  assert.strictEqual(evaluateIdentitySweep({ kind: 'unreadable', parseError: 'x' }, now, STALE).kind, 'unreadable', 'Test 18: unreadable');
+  console.log('✅ Test 18 - Cada veredicto trae su tipo (el mensaje lo usa)');
+
   console.log('\n🎉 ALL IdentitySweepHealth TESTS PASSED!');
 }
 

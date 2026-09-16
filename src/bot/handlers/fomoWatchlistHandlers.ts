@@ -11,8 +11,21 @@ import { FomoWalletIndex } from '../../engines/fomo/FomoWalletIndex';
 const AUTHORITY_VERIFICATION_SOURCES = ['fomoscan_extension', 'fomoscan_api'];
 
 // ─── Scraper health + live monitoring helpers ────────────────────────────────
+/**
+ * The scraper's state, as the WATCHDOG sees it.
+ *
+ * The `FOMO_SCRAPER_EXPECTED=false` declaration is checked first because that is the
+ * only supported way to park the scraper: without this branch the screen showed
+ * `🔴 no pass in 3000m` while the watchdog considered it declared off — the screen
+ * contradicting the alert channel is how a real red stops being read as a red.
+ */
 async function getScraperHealthLine(): Promise<string> {
   try {
+    const { config } = require('../../shared/config');
+    if (!config.scraperExpected) {
+      return `🤖 Scraper: 🟡 declarado apagado (FOMO_SCRAPER_EXPECTED=false)`;
+    }
+
     const mongoose = require('mongoose');
     const doc = await mongoose.connection.db.collection('fomo_scraper_health').findOne({ _id: 'scraper' });
     if (!doc || !doc.lastPassAt) return `🤖 Scraper: ⚠️ no heartbeat`;
@@ -25,7 +38,14 @@ async function getScraperHealthLine(): Promise<string> {
   }
 }
 
-async function getRecentFeedBuys(): Promise<number> {
+/**
+ * Feed buys of the last 24 h, or null when the query FAILED.
+ *
+ * It used to `return 0` on error, which reads on screen exactly like "a quiet day"
+ * — a broken database connection displayed as a healthy zero. `null` lets the
+ * caller say "unknown" instead of inventing a number.
+ */
+async function getRecentFeedBuys(): Promise<number | null> {
   try {
     const FomoBuyRecord = require('../../models/FomoBuyRecord').default;
     return await FomoBuyRecord.countDocuments({
@@ -33,8 +53,79 @@ async function getRecentFeedBuys(): Promise<number> {
       detectedAt: { $gte: new Date(Date.now() - 24 * 3600 * 1000) },
     });
   } catch {
-    return 0;
+    return null;
   }
+}
+
+/**
+ * The `SYSTEM STATUS` block of `/status`.
+ *
+ * Every line here used to be a hardcoded `🟢 ... ONLINE / HEALTHY`, including
+ * `FOMO Index: HEALTHY` — which was green on 2026-09-15 while the index was empty
+ * and the channel mute, and `FOMO Source: ONLINE` while the monitor's scope was
+ * zero. Each line now comes from the same source its own watchdog uses:
+ *
+ *   Bot / FOMO Resolver → PM2 (by kind of job, see processStatus.ts)
+ *   FOMO Source         → the monitor's published scope (Redis), same evaluator
+ *   FOMO Index          → the sweep section of the panel, from its state file
+ */
+async function buildSystemStatusLines(): Promise<string> {
+  const { getPm2Apps, getMonitorScopeHealth } = require('../pulseBot');
+  const { describePm2App } = require('../processStatus');
+
+  const apps = await getPm2Apps();
+  const appLine = (name: string, label: string): string => {
+    const app = apps.find((a: any) => a.name === name);
+    if (!app) return `⚪ ${label}: no está en PM2`;
+    const { emoji, detail } = describePm2App(app, Date.now());
+    return `${emoji} ${label}: ${detail}`;
+  };
+
+  const scope = await getMonitorScopeHealth();
+  const scopeLine = scope
+    ? `${scope.emoji} FOMO Source: ${scope.text}`
+    : '⚪ FOMO Source: sin informe del monitor (Redis o el proceso `pulse-fomo`)';
+
+  // FOMO Index is deliberately NOT repeated here: the panel below carries the sweep
+  // section, read from the same state file, with the counts that need a decision.
+  return [appLine('pulse-bot', 'Bot'), scopeLine, appLine('fomo-resolver-api', 'FOMO Resolver')].join('\n') + '\n';
+}
+
+/**
+ * The three headline dots of the dashboard, every one DERIVED.
+ *
+ * They used to be literal strings (`🟢 System: ONLINE`, `🟢 FOMO Source: ONLINE`,
+ * `🟢 RPC: HEALTHY`): a dashboard that cannot go red is not a dashboard. Each one
+ * now reads the same source its watchdog does — PM2 for the processes, the monitor's
+ * published scope for the signal source, the endpoint pool for RPC.
+ */
+async function buildDashboardHeadlineLines(): Promise<string> {
+  const { getPm2Apps, getMonitorScopeHealth } = require('../pulseBot');
+
+  const apps = await getPm2Apps();
+  const core = ['pulse-bot', 'pulse-fomo', 'pulse-crons'];
+  const down = core.filter((name) => {
+    const app = apps.find((a: any) => a.name === name);
+    return !app || app.pm2_env?.status !== 'online';
+  });
+  const systemLine =
+    apps.length === 0
+      ? '⚪ System: PM2 ilegible'
+      : down.length === 0
+        ? `🟢 System: ${core.length} procesos online`
+        : `🔴 System: caído ${down.join(', ')}`;
+
+  const scope = await getMonitorScopeHealth();
+  const sourceLine = scope ? `${scope.emoji} FOMO Source: ${scope.text}` : '⚪ FOMO Source: sin informe del monitor';
+
+  const { RpcPoolManager } = require('../../providers/RpcPoolManager');
+  const endpoints = RpcPoolManager.getEndpoints();
+  const total = endpoints.length;
+  const healthy = endpoints.filter((e: any) => e.state === 'HEALTHY').length;
+  const rpcEmoji = total === 0 ? '⚪' : healthy === total ? '🟢' : healthy >= total / 2 ? '🟡' : '🔴';
+  const rpcLine = total === 0 ? `${rpcEmoji} RPC: pool no inicializado` : `${rpcEmoji} RPC: ${healthy}/${total} endpoints`;
+
+  return `${systemLine}\n${sourceLine}\n${rpcLine}\n`;
 }
 
 export async function buildDashboardMenu(): Promise<{ text: string; keyboard: any }> {
@@ -42,12 +133,11 @@ export async function buildDashboardMenu(): Promise<{ text: string; keyboard: an
   const topTraders = await signalSourceModeService.getTopTraders();
   const blacklist = await signalSourceModeService.getBlacklist();
   const paused = await fomoSignalControlService.isPaused();
+  const headline = await buildDashboardHeadlineLines();
   const time = new Date().toISOString().substring(11, 19) + ' UTC';
 
   const text = `🔥 *FOMO RADAR*\n\n` +
-    `🟢 System: ONLINE\n` +
-    `🟢 FOMO Source: ONLINE\n` +
-    `🟢 RPC: HEALTHY\n` +
+    headline +
     `🔔 Signals: ${paused ? '🔴 PAUSED' : '🟢 ACTIVE'}\n\n` +
     `👛 FOMO Wallets: ${stats.wallets}\n` +
     `👤 FOMO Handles: ${stats.handles}\n` +
@@ -73,6 +163,7 @@ export async function renderStatus(ctx: Context, isEdit: boolean = true) {
   const recentFeedBuys = await getRecentFeedBuys();
   const paused = await fomoSignalControlService.isPaused();
   const { buildDetailedRpcHealthPanel } = require('../pulseBot');
+  const systemLines = await buildSystemStatusLines();
   let text = await buildDetailedRpcHealthPanel();
 
   const fomoStatus = `*FOMO SYSTEM*\n` +
@@ -81,11 +172,13 @@ export async function renderStatus(ctx: Context, isEdit: boolean = true) {
     `👤 Handles: ${stats.handles}\n` +
     `👑 Top Traders: ${topTraders.length}/20\n` +
     `🚫 Blacklist: ${blacklist.length}\n` +
-    `🔥 Feed BUYs (24h): ${recentFeedBuys}\n` +
+    // A failed query must not look like a quiet day: `null` is printed as unknown.
+    `🔥 Feed BUYs (24h): ${recentFeedBuys === null ? '⚠️ unknown' : recentFeedBuys}\n` +
     `${scraperLine}\n\n`;
 
-  text = text.replace('🩺 *DETAILED RPC HEALTH*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *DETAILED RPC HEALTH*`);
-  text = text.replace('🩺 *SALUD DETALLADA DE RPCs*', `📊 *SYSTEM STATUS*\n\n🟢 Bot: ONLINE\n🟢 FOMO Source: ONLINE\n🟢 FOMO Resolver: ONLINE\n🟢 FOMO Index: HEALTHY\n\n${fomoStatus}🩺 *DETAILED RPC HEALTH*`);
+  const statusHeader = `📊 *SYSTEM STATUS*\n\n${systemLines}\n${fomoStatus}`;
+  text = text.replace('🩺 *DETAILED RPC HEALTH*', `${statusHeader}🩺 *DETAILED RPC HEALTH*`);
+  text = text.replace('🩺 *SALUD DETALLADA DE RPCs*', `${statusHeader}🩺 *DETAILED RPC HEALTH*`);
 
   const keyboard = Markup.inlineKeyboard([
     [Markup.button.callback('🔄 Refresh', 'status:refresh'), Markup.button.callback('🏠 Home', 'nav:home')]

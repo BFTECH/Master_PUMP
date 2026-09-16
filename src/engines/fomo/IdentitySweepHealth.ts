@@ -32,13 +32,35 @@ export interface IdentitySweepSnapshot {
   resolved?: number;
   created?: number;
   revalidated?: number;
+  /** Wallets the sweep rotated (same person, new wallet) on the last pass. */
+  rotated?: number;
+  /** Skipped handles where FOMO answered a DIFFERENT wallet than the index holds. */
+  drift?: number;
+  /** Of those, the ones with positive proof the handle is someone else's (userId mismatch). */
+  handleRecycled?: number;
   /** Handles the work-set cap refused to add on the last pass. */
   workSetDropped?: number;
   parseError?: string;
 }
 
+/**
+ * Which fault produced the verdict. The status decides the severity; the kind
+ * decides WHAT the alert says — a recycled handle is not "the sweep is down",
+ * and telling the operator it is would send them to look at the wrong thing.
+ */
+export type IdentitySweepVerdictKind =
+  | 'healthy'
+  | 'missing'
+  | 'unreadable'
+  | 'failed'
+  | 'stale'
+  | 'recycled'
+  | 'drift'
+  | 'cap';
+
 export interface IdentitySweepVerdict {
   status: 'healthy' | 'warn' | 'unhealthy';
+  kind: IdentitySweepVerdictKind;
   reason: string;
   ageMin: number | null;
   workSetDropped: number;
@@ -84,6 +106,11 @@ export function parseSweepState(raw: unknown): IdentitySweepSnapshot | null {
     resolved: Number.isFinite(parsed.resolved) ? Number(parsed.resolved) : undefined,
     created: Number.isFinite(parsed.created) ? Number(parsed.created) : undefined,
     revalidated: Number.isFinite(parsed.revalidated) ? Number(parsed.revalidated) : undefined,
+    rotated: Number.isFinite(parsed.rotated) ? Number(parsed.rotated) : 0,
+    // Absent in states written before this check existed → 0, so an old file is
+    // never read as "there was drift" just because the field is missing.
+    drift: Number.isFinite(parsed.drift) ? Number(parsed.drift) : 0,
+    handleRecycled: Number.isFinite(parsed.handleRecycled) ? Number(parsed.handleRecycled) : 0,
     workSetDropped: Number.isFinite(parsed.workSetDropped) ? Number(parsed.workSetDropped) : 0,
   };
 }
@@ -110,6 +137,7 @@ export function evaluateIdentitySweep(
   if (state.kind === 'missing') {
     return {
       status: 'unhealthy',
+      kind: 'missing',
       reason:
         'el archivo de estado NO EXISTE — el barrido nunca completó una pasada ' +
         '(el archivo sólo lo escribe el propio job al terminar)',
@@ -121,6 +149,7 @@ export function evaluateIdentitySweep(
   if (state.kind === 'unreadable') {
     return {
       status: 'unhealthy',
+      kind: 'unreadable',
       reason: `el estado del barrido no se puede parsear (${clip(state.parseError, 120)})`,
       ageMin: null,
       workSetDropped: 0,
@@ -128,6 +157,8 @@ export function evaluateIdentitySweep(
   }
 
   const dropped = state.workSetDropped ?? 0;
+  const drift = state.drift ?? 0;
+  const recycled = state.handleRecycled ?? 0;
   // No mtime fallback on purpose: the script writes the state with tmp+rename
   // (atomic), so a fresh mtime is NOT evidence of a fresh run — and falling back
   // to it would make a truncated `{}` file with a fresh mtime look healthy.
@@ -139,6 +170,7 @@ export function evaluateIdentitySweep(
     const age = runMs ? ` hace ${ageMinutes(now, runMs)} min` : '';
     return {
       status: 'unhealthy',
+      kind: 'failed',
       reason: `la última pasada FALLÓ [${state.reason || 'sin motivo'}${detail}]${hint}${age}`,
       ageMin: runMs ? ageMinutes(now, runMs) : null,
       workSetDropped: dropped,
@@ -148,6 +180,7 @@ export function evaluateIdentitySweep(
   if (!runMs) {
     return {
       status: 'unhealthy',
+      kind: 'unreadable',
       reason: 'el estado existe pero no tiene un lastRunAt válido (¿archivo truncado o de otra versión?)',
       ageMin: null,
       workSetDropped: dropped,
@@ -160,9 +193,44 @@ export function evaluateIdentitySweep(
   if (ageMs > staleMs) {
     return {
       status: 'unhealthy',
+      kind: 'stale',
       reason:
         `el barrido no completa una pasada desde hace ${ageMin} min ` +
         `(última: ${new Date(runMs).toISOString()}) — el cron diario no está corriendo`,
+      ageMin,
+      workSetDropped: dropped,
+    };
+  }
+
+  // A recycled handle is POSITIVE evidence that an index entry now points at
+  // someone else: FOMO returned a different user id for the same handle, so the
+  // wallet we hold may not be that person's at all. It never self-heals (the
+  // rotation policy refuses by design), so it is reported as unhealthy and the
+  // operator has to decide — that is why it outranks the standing conditions.
+  if (recycled > 0) {
+    return {
+      status: 'unhealthy',
+      kind: 'recycled',
+      reason:
+        `${recycled} handle(s) del índice ahora pertenecen a OTRA persona ` +
+        `(el userId de FOMO cambió): la wallet guardada puede no ser suya y el barrido NO la rota a propósito`,
+      ageMin,
+      workSetDropped: dropped,
+    };
+  }
+
+  // Drift without proof of a different person: FOMO answered a different wallet
+  // and the sweep refused to touch it. It may be the same person who changed
+  // wallet (it will rotate once there is a userId baseline) or a name collision,
+  // so it is a warning, not an outage — but it must be visible, because the
+  // alternative is an index entry nobody ever revisits.
+  if (drift > 0) {
+    return {
+      status: 'warn',
+      kind: 'drift',
+      reason:
+        `el barrido detectó ${drift} identidad(es) donde FOMO devuelve una wallet distinta de la guardada ` +
+        `y no las rotó (ver el motivo por handle en el log del job)`,
       ageMin,
       workSetDropped: dropped,
     };
@@ -174,16 +242,21 @@ export function evaluateIdentitySweep(
   if (dropped > 0) {
     return {
       status: 'warn',
+      kind: 'cap',
       reason: `el work set del scraper está en su tope: ${dropped} handle(s) resueltos quedaron fuera en la última pasada`,
       ageMin,
       workSetDropped: dropped,
     };
   }
 
-  const counts = [`${state.resolved ?? '?'} resueltos`, `${state.created ?? '?'} altas`].join(' · ');
+  const counts = [`${state.resolved ?? '?'} resueltos`, `${state.created ?? '?'} altas`];
+  // Rotations are the index converging, not a fault: they show up in the health
+  // line (and in every check's log) instead of triggering an alert.
+  if ((state.rotated ?? 0) > 0) counts.push(`${state.rotated} rotadas`);
   return {
     status: 'healthy',
-    reason: `última pasada hace ${ageMin} min (${counts})`,
+    kind: 'healthy',
+    reason: `última pasada hace ${ageMin} min (${counts.join(' · ')})`,
     ageMin,
     workSetDropped: dropped,
   };

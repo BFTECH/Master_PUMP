@@ -150,6 +150,24 @@ export const config = {
   // never fire the alarm.
   fomoIdentitySweepStaleHours: Math.max(1, parseInt(process.env.FOMO_IDENTITY_SWEEP_STALE_HOURS ?? '26', 10) || 26),
 
+  // How long the identity index (FomoIdentity + SmartWallet → FomoTrackedWallet) is
+  // reused before it is rebuilt from MongoDB.
+  //
+  // MEASURED 2026-09-16, this is why it is not 60s anymore: one rebuild reads 1039
+  // identities + 1070 smart wallets and allocates 36.6MB (176ms) — of which ~34MB is
+  // a NEW copy built while the old index is still referenced. At 60s that is ~35MB of
+  // garbage per minute, which pushed pulse-fomo's RSS to 170-192MB (VmHWM 192.1MB) on
+  // the same 60s beat, against a `max_memory_restart` of 192MB: PM2 recycled the
+  // process every 3-8h for a TRANSIENT, not for growth (heapUsed stayed at 23-26% of
+  // the limit and external/arrayBuffers were flat). The churn also ratchets the RSS up
+  // through glibc arenas, because freed 35MB blocks are not returned to the OS.
+  //
+  // 5 min is safe because the index's INPUTS change once a day (the identity sweep at
+  // 04:40 UTC) and once every 2h (the Kolscan crawler): the worst case is a new trader
+  // being watched up to 5 min later, and nothing invalidates this cache after a write
+  // (no production code calls FomoWalletIndex.invalidateCache).
+  fomoIndexRefreshMs: Math.max(30_000, parseInt(process.env.FOMO_INDEX_REFRESH_MS ?? '300000', 10) || 300_000),
+
   // Subscription / Monetization System
   masterAdminId: 1100961095,
   subscriptionTreasuryWallet: process.env.SUBSCRIPTION_TREASURY_WALLET || 'AWESheF3kYjjJRWwF7wmNuxoDiDB9jiFPiRif8WiupuY',
