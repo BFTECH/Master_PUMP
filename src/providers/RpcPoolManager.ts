@@ -532,9 +532,20 @@ class RpcPoolManagerService {
         return result;
       } catch (error: any) {
         lastError = error;
+        const endpointName = this.endpoints.find(e => e.connection === conn)?.name || 'unknown';
+
+        // Request-level failure: the endpoint answered correctly, the problem is
+        // what we asked for (or what our client can parse). Do NOT count it as
+        // an endpoint failure, do NOT quarantine, do NOT retry — surface it so
+        // the caller can skip the item (see FomoWalletMonitor.isUnreadableSignatureError).
+        if (isNonRetryableRpcError(error)) {
+          await this.recordResult(conn, true, Date.now() - start, creditsCostEstimate);
+          logger.debug(`[RpcPoolManager] Non-retryable request error on tier '${tier}' (${endpointName}): ${error.message}`);
+          throw error;
+        }
+
         await this.recordResult(conn, false, Date.now() - start, 0);
 
-        const endpointName = this.endpoints.find(e => e.connection === conn)?.name || 'unknown';
         // 429 circuit-breaker: quarantine this endpoint for 60s (Helius) or 30s (others)
         const isRateLimit = error.message?.includes('429') || error.message?.includes('Too Many Requests') || error.status === 429;
         
@@ -572,6 +583,34 @@ class RpcPoolManagerService {
     logger.error(`[RpcPoolManager] All ${maxRetries} attempts exhausted for tier '${tier}'.`);
     throw lastError || new Error(`Failed execution on tier ${tier}`);
   }
+}
+
+/**
+ * True when an RPC failure is caused by the REQUEST (or by our client library),
+ * so no retry against any endpoint can ever succeed. Two shapes today:
+ *
+ *  1. Server-side: "Transaction version (1) is not supported by the requesting
+ *     client. Please try the request again with the following configuration
+ *     parameter: maxSupportedTransactionVersion: 1" — our version cap is below
+ *     the transaction's version.
+ *  2. Client-side (superstruct, thrown by @solana/web3.js while validating the
+ *     RESPONSE): "At path: version -- Expected the value to satisfy a union of
+ *     `literal | literal`, but received: 1" — the node returned a version the
+ *     installed web3.js cannot deserialize (1.98.x only knows 0 | 'legacy').
+ *
+ * Both were being treated as endpoint failures: 3 attempts burned, the endpoint
+ * quarantined, and the caller's cursor left behind — 4,300+ occurrences in one
+ * log (2026-09-18) with every parsing endpoint cycling through quarantine.
+ * Deliberately narrow: timeouts, 429s, network errors and "not indexed yet"
+ * must keep returning false so they ARE retried.
+ */
+export function isNonRetryableRpcError(err: any): boolean {
+  const msg = typeof err?.message === 'string' ? err.message : '';
+  return (
+    /Transaction version \(\d+\) is not supported/i.test(msg) ||
+    /maxSupportedTransactionVersion/i.test(msg) ||
+    /At path: version --/i.test(msg)
+  );
 }
 
 export const RpcPoolManager = new RpcPoolManagerService();

@@ -125,9 +125,15 @@ export const config = {
   // getParsedTransaction return false, which leaves the wallet watermark behind —
   // so a wallet whose OLDEST unprocessed signature is v1 stalls forever.
   //
-  // Raising the cap is safe: getParsedTransaction returns the RPC's raw JSON and
-  // never deserializes client-side, so a higher value only widens what the node is
-  // allowed to return (it is a superset of legacy/v0/v1).
+  // CAVEAT (measured 2026-09-18, 4,300+ log lines): raising the cap is NOT free.
+  // web3.js DOES validate the response client-side (superstruct), and 1.98.x only
+  // accepts `version: 0 | 'legacy'`, so a v1 transaction the node now returns is
+  // rejected with "At path: version -- ... but received: 1". Either way (cap 0 →
+  // server error, cap 1 → client error) a v1 transaction cannot be READ with the
+  // installed web3.js; the only thing that matters is that both errors are
+  // recognised as non-retryable (isNonRetryableRpcError) so the wallet cursor is
+  // advanced past them instead of burning attempts and quarantining endpoints.
+  // Until web3.js deserializes v1, the value here only decides WHO says no.
   solanaMaxTxVersion: Math.max(0, parseInt(process.env.SOLANA_MAX_TX_VERSION ?? '1', 10) || 0),
 
   // Minimum wallets FomoWalletMonitor must be polling before MonitorScopeHealthCron

@@ -6,7 +6,7 @@ import path from 'path';
 import { logger } from '../../shared/logger';
 import { config } from '../../shared/config';
 import { writeScopeReport } from './MonitorScopeState';
-import { RpcPoolManager } from '../../providers/RpcPoolManager';
+import { RpcPoolManager, isNonRetryableRpcError } from '../../providers/RpcPoolManager';
 import { FomoWalletIndex } from './FomoWalletIndex';
 import { signalSourceModeService } from './SignalSourceModeService';
 import { StrictBuyDetector } from './StrictBuyDetector';
@@ -1000,13 +1000,17 @@ class FomoWalletMonitor extends EventEmitter {
    *
    * Deliberately narrow: transient failures (timeouts, 429s, "not indexed yet",
    * network errors) must keep returning false so the signature is retried.
+   *
+   * Delegates to the pool's predicate so BOTH shapes of the version problem are
+   * covered: the server's "not supported by the requesting client" AND the
+   * client-side superstruct rejection ("At path: version -- … received: 1")
+   * that web3.js throws when the node returns a version it cannot deserialize.
+   * The second one was NOT matched before, so those signatures were retried
+   * forever and stalled the wallet cursor (the exact symptom this guard exists
+   * to prevent).
    */
   static isUnreadableSignatureError(err: any): boolean {
-    const msg = typeof err?.message === 'string' ? err.message : '';
-    return (
-      /Transaction version \(\d+\) is not supported/i.test(msg) ||
-      /maxSupportedTransactionVersion/i.test(msg)
-    );
+    return isNonRetryableRpcError(err);
   }
 
   private resolveSwapProgramName(programIds: string[]): string | undefined {

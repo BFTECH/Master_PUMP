@@ -519,6 +519,13 @@ async function runTests() {
       isUnreadable(new Error('Transaction version (1) is not supported by the requesting client')),
       true, 'Test K: version error is unreadable'
     );
+    // Client-side shape: web3.js (superstruct) rejecting a response whose
+    // `version` it cannot deserialize. Must be unreadable too, or it is retried
+    // forever (4,300+ occurrences on 2026-09-18 while the cursor stalled).
+    assert.strictEqual(
+      isUnreadable(new Error('At path: version -- Expected the value to satisfy a union of `literal | literal`, but received: 1')),
+      true, 'Test K: superstruct version rejection is unreadable'
+    );
     assert.strictEqual(
       isUnreadable(new Error("timeout of 8000ms exceeded — operation aborted (tier 'parsing')")),
       false, 'Test K: timeout stays retryable'
