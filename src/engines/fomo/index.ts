@@ -75,41 +75,116 @@ async function persistBuyEvent(event: FomoBuyEvent): Promise<void> {
     if (err.code !== 11000) throw err;
   }
 
-  // Fire-and-forget: snapshot the token's initial market cap so the daily
-  // "ganadores del día" report can compute ROI since the signal (HTTP, no RPC).
-  snapshotInitialRoi(event.tokenMint).catch(() => {});
+  // Snapshot the token's initial market cap so the daily "ganadores del día"
+  // report and the reputation tracker can compute ROI since the signal (HTTP,
+  // no RPC). Queued with retries — see enqueueInitialRoi for why a dropped
+  // entry silently kills every buy of that token.
+  enqueueInitialRoi(event.tokenMint);
 }
+
+// ── Initial-ROI snapshot with bounded retries ────────────────────────────────
+// pump.fun returns HTTP 429 under burst, and the original fire-and-forget path
+// DROPPED the token on the first failure. Without a FomoSignalRoi entry the ROI
+// tracker never revisits the mint (it only queries `initialMarketCap > 0`), so
+// EVERY buy of that token stays `unresolvedBuys` forever — and those buys can
+// never become a live win/loss, which is exactly what the reputation tier and
+// the top-trader filter read. Measured 2026-09-19: 3,644 orphan mints, and with
+// them ~300 of the 495 observed wallets had no evaluable outcome at all.
+//
+// The queue is bounded on purpose (REGLA #3): at most SNAPSHOT_QUEUE_MAX mints
+// tracked at once, ONE HTTP call at a time with a fixed gap (the bursts are what
+// provoke the 429), and a fixed attempt cap that retries with linear backoff. A
+// mint that never resolves is forgotten, never retried forever.
+const SNAPSHOT_QUEUE_MAX = 500;
+const SNAPSHOT_MAX_ATTEMPTS = 5;
+const SNAPSHOT_RETRY_BASE_MS = 20_000;
+const SNAPSHOT_CALL_GAP_MS = 300;
+
+const snapshotQueue: string[] = [];
+// Queued, in flight, or awaiting a retry — one slot per mint so a burst of buys
+// on the same token costs one HTTP call, not one per trade.
+const snapshotTracked = new Set<string>();
+const snapshotAttempts = new Map<string, number>();
+let snapshotDraining = false;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Captures the token's market cap the FIRST time it is signaled, keyed by mint
- * in FomoSignalRoi. Later the FomoRoiTrackerCron re-checks the current MC and
- * computes ROI since signal.
+ * in FomoSignalRoi. Returns true when the entry exists (freshly written or
+ * already present), false when the provider gave no usable market cap (429,
+ * dead/spam mint) — the caller decides whether to retry.
  */
-async function snapshotInitialRoi(mint: string): Promise<void> {
-  try {
-    const existing = await FomoSignalRoi.findOne({ mint }).lean();
-    if (existing && existing.initialMarketCap > 0) return; // already captured
+async function captureInitialRoi(mint: string): Promise<boolean> {
+  const existing = await FomoSignalRoi.findOne({ mint }).lean();
+  if (existing && existing.initialMarketCap > 0) return true; // already captured
 
-    const info = await fetchTokenInfo(mint);
-    if (info.marketCap > 0) {
-      await FomoSignalRoi.updateOne(
-        { mint },
-        {
-          $set: { symbol: info.symbol, updatedAt: new Date() },
-          $setOnInsert: {
-            initialMarketCap: info.marketCap,
-            latestMarketCap: info.marketCap,
-            firstSeenAt: new Date(),
-            // Seed the ROI path at the signal itself so ExitRule has a defined
-            // start before the first 15-min tracker cycle lands.
-            samples: [{ t: Date.now(), roi: 0 }],
-          },
-        },
-        { upsert: true }
-      );
+  const info = await fetchTokenInfo(mint);
+  if (info.marketCap <= 0) return false;
+
+  await FomoSignalRoi.updateOne(
+    { mint },
+    {
+      $set: { symbol: info.symbol, updatedAt: new Date() },
+      $setOnInsert: {
+        initialMarketCap: info.marketCap,
+        latestMarketCap: info.marketCap,
+        firstSeenAt: new Date(),
+        // Seed the ROI path at the signal itself so ExitRule has a defined
+        // start before the first 15-min tracker cycle lands.
+        samples: [{ t: Date.now(), roi: 0 }],
+      },
+    },
+    { upsert: true }
+  );
+  return true;
+}
+
+function enqueueInitialRoi(mint: string): void {
+  if (!mint || snapshotTracked.has(mint)) return;
+  if (snapshotTracked.size >= SNAPSHOT_QUEUE_MAX) return;
+  snapshotTracked.add(mint);
+  snapshotQueue.push(mint);
+  void drainInitialRoi();
+}
+
+async function drainInitialRoi(): Promise<void> {
+  if (snapshotDraining) return;
+  snapshotDraining = true;
+  try {
+    while (snapshotQueue.length > 0) {
+      const mint = snapshotQueue.shift()!;
+      let ok = false;
+      try {
+        ok = await captureInitialRoi(mint);
+      } catch (e: any) {
+        logger.debug(`[FOMO_ROI] snapshot failed for ${mint}: ${e.message}`);
+      }
+
+      if (ok) {
+        snapshotTracked.delete(mint);
+        snapshotAttempts.delete(mint);
+      } else {
+        const attempt = (snapshotAttempts.get(mint) || 0) + 1;
+        if (attempt >= SNAPSHOT_MAX_ATTEMPTS) {
+          snapshotTracked.delete(mint);
+          snapshotAttempts.delete(mint);
+          logger.debug(`[FOMO_ROI] gave up snapshot for ${mint} after ${attempt} attempts`);
+        } else {
+          snapshotAttempts.set(mint, attempt);
+          // Re-queue at the tail AFTER a backoff, so a persistently failing mint
+          // cannot block the ones behind it.
+          setTimeout(() => {
+            snapshotQueue.push(mint);
+            void drainInitialRoi();
+          }, SNAPSHOT_RETRY_BASE_MS * attempt);
+        }
+      }
+
+      await sleep(SNAPSHOT_CALL_GAP_MS);
     }
-  } catch (e: any) {
-    logger.debug(`[FOMO_ROI] snapshot failed for ${mint}: ${e.message}`);
+  } finally {
+    snapshotDraining = false;
   }
 }
 

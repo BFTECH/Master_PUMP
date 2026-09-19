@@ -54,6 +54,15 @@ module.exports = {
         PAYMENT_PRICE_TOLERANCE_PERCENT: process.env.PAYMENT_PRICE_TOLERANCE_PERCENT,
         // Read by MonitorScopeHealthCron, which runs in THIS process (not pulse-fomo).
         FOMO_MONITOR_MIN_SCOPE: process.env.FOMO_MONITOR_MIN_SCOPE || '10',
+        // TopTradersAutoCalibrationCron runs in THIS process. Minimum LIVE sample
+        // (evaluatedBuys) a wallet needs before it can be a Top Trader / TRUSTED.
+        // Measured 2026-09-19: of the 12 undefeated wallets (>=4 live wins, 0
+        // losses) with an active identity, 5 had PERFECT coverage (100%, 0
+        // unresolved) and exactly 4 evaluated buys — one short of the default 5,
+        // so the strict guard left a single qualified trader (@imwoulder). 4
+        // admits those five without touching the rest of the criterion (still
+        // requires 0 live losses and >=30% coverage).
+        MIN_TRADES_FOR_TRUSTED: process.env.MIN_TRADES_FOR_TRUSTED || '4',
         // ── ScraperHealthCron: corre en ESTE proceso (no pulse-fomo) ──────────
         // El watchdog de salud del scraper arranca SIEMPRE (su salud no depende de
         // quién emita señales), así que esta variable es la ÚNICA forma de
