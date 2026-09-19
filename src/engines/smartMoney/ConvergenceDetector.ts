@@ -79,6 +79,11 @@ export interface ConvergenceBufferItem {
   marketCapAtTrigger: number;
   // Token Intelligence evidence (fetched once per token, UNKNOWN-safe).
   tokenIntelligence?: TokenIntelligence;
+  // Enrichment retry bookkeeping. A transient provider failure must not be
+  // cached as a permanent "unknown": `mcAtTrigger` stays 0 and the
+  // UNKNOWN_MC_GATE then holds EVERY convergence of that token.
+  enrichAttempts?: number;
+  lastEnrichAt?: number;
   signaled: boolean;
   messageId?: number; // to update Telegram messages
 }
@@ -97,6 +102,14 @@ export class ConvergenceDetectorService {
   
   // Aggregation window (configurable via CONVERGENCE_WINDOW_MS env, default 5 min).
   private readonly CONVERGENCE_WINDOW_MS = config.fomoConvergenceWindowMs;
+
+  // Token-enrichment retry bounds. A successful fetch is cached for the token's
+  // whole lifetime (one API call per token, the original intent); an UNKNOWN
+  // result is retried a few times because it is usually a transient provider
+  // error. Measured 2026-09-19: 107 UNKNOWN_MC_GATE holds in one day, and 7 of 8
+  // sampled mints answered HTTP 200 with a real market cap moments later.
+  private readonly ENRICH_MAX_ATTEMPTS = 3;
+  private readonly ENRICH_RETRY_COOLDOWN_MS = 60_000;
 
   // MOON_TOKEN per-trader rate cap (burst/session filter). Public so tests can
   // override. Tracks trader -> mint -> last MOON timestamp in a rolling window.
@@ -288,16 +301,28 @@ export class ConvergenceDetectorService {
     }
 
     // Feed signals carry no symbol/marketCap (the swap feed has only addresses +
-    // amounts). Enrich once per token so the alert shows $SYMBOL and a real MC
-    // instead of "$??"/"N/A", and the TOKEN evidence block has real facts.
-    // Guarded by `item.tokenIntelligence` so it runs exactly ONCE per token
-    // (even when marketCap is UNKNOWN) — no repeated API calls.
-    if (!item.tokenIntelligence) {
+    // amounts). Enrich so the alert shows $SYMBOL and a real MC instead of
+    // "$??"/"N/A", and the TOKEN evidence block has real facts.
+    //
+    // RETRY ON FAILURE: a fetched market cap is cached for the token's lifetime,
+    // but a transient provider error must NOT be cached as a permanent "unknown".
+    // When it was, `mcAtTrigger` stayed 0 and the UNKNOWN_MC_GATE held every
+    // convergence of that token — measured 2026-09-19: 107 holds in one day, and
+    // 7 of 8 sampled mints answered HTTP 200 with a real market cap moments later.
+    // Bounded (attempts + cooldown) so a token that genuinely has no MC (dead or
+    // spam mint) still stops calling the provider.
+    const hasMc = (item.tokenIntelligence?.marketCap ?? 0) > 0;
+    const enrichAttempts = item.enrichAttempts ?? 0;
+    const cooldownElapsed = !item.lastEnrichAt || now - item.lastEnrichAt >= this.ENRICH_RETRY_COOLDOWN_MS;
+    if (!hasMc && enrichAttempts < this.ENRICH_MAX_ATTEMPTS && cooldownElapsed) {
+      item.enrichAttempts = enrichAttempts + 1;
+      item.lastEnrichAt = now;
       try {
-        item.tokenIntelligence = await this.tokenInfoFetcher(item.mint);
-        if (item.tokenIntelligence.symbol && !item.tokenSymbol) item.tokenSymbol = item.tokenIntelligence.symbol;
-        if (item.tokenIntelligence.name && !item.tokenName) item.tokenName = item.tokenIntelligence.name;
-        if (item.tokenIntelligence.marketCap > 0 && !item.marketCapAtTrigger) item.marketCapAtTrigger = item.tokenIntelligence.marketCap;
+        const info = await this.tokenInfoFetcher(item.mint);
+        item.tokenIntelligence = info;
+        if (info.symbol && !item.tokenSymbol) item.tokenSymbol = info.symbol;
+        if (info.name && !item.tokenName) item.tokenName = info.name;
+        if (info.marketCap > 0 && !item.marketCapAtTrigger) item.marketCapAtTrigger = info.marketCap;
         MetricsCollector.incrementFomoTokenEnrichmentSuccess();
       } catch (e: any) {
         logger.debug(`[CONVERGENCE] token enrich failed for ${item.mint}: ${e.message}`);

@@ -164,6 +164,32 @@ async function runTests() {
     assert.strictEqual(lastIntelligence.signalClass, 'FOMO', 'signal still emitted (class FOMO)');
     console.log('✅ Test 5 - token enrichment failure → degrades gracefully (signal emitted)');
 
+    // ── Test 5b: a transient enrichment failure is RETRIED, not cached ────────
+    // A single failed fetch used to be cached as `unknown` for the token's whole
+    // lifetime, so mcAtTrigger stayed 0 and the UNKNOWN_MC_GATE held every
+    // convergence of that token (107 holds on 2026-09-19).
+    reset(); freshFilter();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    let enrichCalls = 0;
+    ConvergenceDetector.tokenInfoFetcher = async () => {
+      enrichCalls++;
+      if (enrichCalls === 1) throw new Error('pump.fun 429');
+      return { marketCap: 42000, symbol: 'RETRY', source: 'pump.fun' };
+    };
+    await ConvergenceDetector.registerFomoBuy(mkEvent('retry1'));
+    const itemR = buffer.get(TOKEN_X);
+    assert.strictEqual(itemR.tokenIntelligence.source, 'unknown', 'Test 5b: failing call degrades to unknown');
+    assert.strictEqual(enrichCalls, 1, 'Test 5b: exactly one call — the cooldown blocks a burst');
+    // Simulate the cooldown elapsing, then a later buyer arrives.
+    itemR.lastEnrichAt = Date.now() - 120_000;
+    await ConvergenceDetector.registerFomoBuy(mkEvent('retry2'));
+    assert.strictEqual(enrichCalls, 2, 'Test 5b: the failed enrichment is retried after the cooldown');
+    assert.strictEqual(itemR.tokenIntelligence.marketCap, 42000, 'Test 5b: a real MC replaces the cached unknown');
+    // The symbol is deliberately NOT overwritten when the item already has one
+    // (`if (info.symbol && !item.tokenSymbol)`) — it stays whatever the event set.
+    assert.strictEqual(itemR.tokenSymbol, 'TOKEN', 'Test 5b: an existing symbol is preserved');
+    console.log('✅ Test 5b - transient enrichment failure is retried (not cached as unknown)');
+
     // ── Test 6: unique wallets, not events ─────────────────────────────────
     reset(); freshFilter();
     ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 50000, source: 'dexscreener' });
