@@ -314,6 +314,22 @@ export const config = {
   // PumpDev Socket.IO v4 WebSocket — free, no API key required
   pumpDevWsUrl: process.env.PUMPDEV_WS_URL || 'wss://frontend-api.pump.fun/socket.io/?EIO=4&transport=websocket',
 
+  // Exact holder count read from the CHAIN (Helius program-account scan).
+  //
+  // Why it exists: the alert's TOKEN evidence block prints `Holders: <n>`, and
+  // every REST source of that number is dead — pump.fun dropped `holder_count`
+  // from its coin payload and RugCheck answers `totalHolders: 0` for every mint
+  // (both verified live 2026-09-19, fresh pump.fun mints included), so the line
+  // read "N/A" for every signal. The chain is the only remaining source.
+  //
+  // Why it is a flag: this is NOT a free REST lookup. It costs 2 RPC calls per
+  // mint (~11 credits on Helius) against a plan whose credits the rest of the
+  // process reserves. It is therefore only attempted where the count is
+  // displayed (the signal path), never on the ROI tracker's hot path —
+  // fetchTokenInfo runs there hundreds of times per 15-min cycle. Reversible
+  // with FOMO_HOLDERS_RPC=false, which degrades the field back to N/A.
+  fomoHoldersRpc: (process.env.FOMO_HOLDERS_RPC || 'true').toLowerCase() !== 'false',
+
   // Solana Tracker Data API — Pump.fun bonding curve + risk scores
   // Free tier: 2,500 req/month. Get key at https://www.solanatracker.io/account/data-api
   solanaTrackerApiKey: process.env.SOLANA_TRACKER_API_KEY || '',

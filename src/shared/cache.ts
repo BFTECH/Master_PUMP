@@ -65,4 +65,16 @@ export class CacheManager {
     max: 500,
     ttl: 1000 * 10,
   });
+
+  /**
+   * On-chain holder count per mint (mint -> count). Only the on-demand scan in
+   * HeliusProvider.getHolderCount fills it. TTL is short on purpose: a mint we
+   * alert on is minutes old and gains holders by the minute, so a longer TTL
+   * would show a stale count. `undefined` results are never cached (a failure
+   * must be retryable), which is why the cache is typed to `number`.
+   */
+  public static holderCountCache = new LRUCache<string, number>({
+    max: 2000,
+    ttl: 1000 * 300, // 5 minutes TTL
+  });
 }

@@ -1,4 +1,6 @@
 import { logger } from '../../shared/logger';
+import { config } from '../../shared/config';
+import { HeliusProvider } from '../../providers/HeliusProvider';
 
 /**
  * Token Intelligence evidence — a structure of FACTS about the token at the
@@ -44,6 +46,23 @@ export interface TokenInfo {
   name?: string;
 }
 
+/**
+ * Options for fetchTokenInfo. Everything in this module is a free REST lookup
+ * EXCEPT the on-chain holder count, which is why that one is opt-in.
+ */
+export interface TokenInfoOptions {
+  /**
+   * Resolve holders from the chain when no REST provider has a count.
+   *
+   * OFF by default: it scans the mint's token program on Helius (~11 credits,
+   * see HeliusProvider.getHolderCount) and fetchTokenInfo also runs on the ROI
+   * tracker's hot path — hundreds of mints every 15-minute cycle, none of which
+   * displays a holder count. It is enabled only where the number is shown: the
+   * signal path (ConvergenceDetector → the alert's TOKEN evidence block).
+   */
+  holders?: boolean;
+}
+
 const PUMP_FUN_COIN_API = 'https://frontend-api-v3.pump.fun/coins';
 const DEXSCREENER_TOKEN_API = 'https://api.dexscreener.com/latest/dex/tokens';
 const RUGCHECK_TOKEN_API = 'https://api.rugcheck.xyz/v1/tokens';
@@ -56,31 +75,46 @@ function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
 }
 
 /**
- * Fetches Token Intelligence evidence for a Solana mint — plain REST calls,
- * NO Solana RPC. Resolution order:
+ * Fetches Token Intelligence evidence for a Solana mint. Resolution order:
  *   1. pump.fun (authoritative marketCap/symbol for pump.fun tokens)
  *   2. DexScreener (liquidity/volume/txns/age for the most-liquid pair)
- *   3. RugCheck (free, fast holder counts)
+ *   3. RugCheck (holder counts — currently answers 0 for everything, see below)
  *   4. the main pipeline's Token collection (fallback marketCap/symbol only).
  *
- * Runs external REST calls in parallel with Promise.all to add zero latency.
+ * The three REST calls run in parallel with Promise.all to add zero latency.
+ * The ONE RPC call this module can make (the on-chain holder count) is opt-in,
+ * runs after them, and only when no free source answered — see
+ * TokenInfoOptions.holders.
  */
-export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
+export async function fetchTokenInfo(mint: string, opts: TokenInfoOptions = {}): Promise<TokenIntelligence> {
   const [pf, dex, rugHolders] = await Promise.all([
     fetchFromPumpFun(mint),
     fetchFromDexScreener(mint),
     fetchHoldersFromRugCheck(mint),
   ]);
 
+  // Holders. Both REST sources are dead in practice: pump.fun removed
+  // `holder_count` from its coin payload and RugCheck answers `totalHolders: 0`
+  // for every mint, fresh pump.fun launches included (verified live
+  // 2026-09-19) — so the alert line read "Holders: N/A" for every signal. The
+  // chain is the only source left, and it is consulted only when a free source
+  // did not answer AND the caller asked for it, so nothing costs RPC credits by
+  // accident. Resolved once here, then shared by every branch below.
+  const holders =
+    pf?.holders ??
+    rugHolders ??
+    dex?.holders ??
+    (opts.holders && config.fomoHoldersRpc ? await fetchHoldersFromHelius(mint) : undefined);
+
   if (pf) {
     // Merge: pump.fun stays authoritative for marketCap/symbol; DexScreener
-    // fills liquidity, volume, txns; RugCheck / pump.fun provides holders.
+    // fills liquidity, volume, txns; holders comes from whichever source had it.
     return {
       ...pf,
       liquidityUsd: dex?.liquidityUsd,
       volume24h: pf.volume24h ?? dex?.volume24h,
       txns24h: dex?.txns24h,
-      holders: pf.holders ?? rugHolders ?? dex?.holders,
+      holders,
       ageMs: pf.ageMs ?? dex?.ageMs,
       source: 'pump.fun',
     };
@@ -89,7 +123,7 @@ export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
   if (dex) {
     return {
       ...dex,
-      holders: dex.holders ?? rugHolders,
+      holders,
     };
   }
 
@@ -102,7 +136,7 @@ export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
         marketCap: token.marketcap,
         symbol: token.symbol || undefined,
         name: token.name || undefined,
-        holders: rugHolders,
+        holders,
         source: 'token_collection',
       };
     }
@@ -110,7 +144,7 @@ export async function fetchTokenInfo(mint: string): Promise<TokenIntelligence> {
     logger.debug(`[FOMO_MC] Token fallback failed for ${mint}: ${e.message}`);
   }
 
-  return { marketCap: 0, holders: rugHolders, source: 'unknown' };
+  return { marketCap: 0, holders, source: 'unknown' };
 }
 
 async function fetchFromPumpFun(mint: string): Promise<TokenIntelligence | null> {
@@ -162,6 +196,21 @@ async function fetchHoldersFromRugCheck(mint: string): Promise<number | undefine
     return Number.isFinite(count) && count > 0 ? count : undefined;
   } catch (e: any) {
     logger.debug(`[FOMO_MC] RugCheck holders fetch failed for ${mint}: ${e.message}`);
+    return undefined;
+  }
+}
+
+/**
+ * Holder count from the chain, via HeliusProvider (mint → its token program →
+ * one page of that program's accounts for the mint). Never throws: an unknown
+ * count is `undefined`, which the alert renders as "N/A". A partial or invented
+ * number would be silently wrong, which is what this module exists to avoid.
+ */
+async function fetchHoldersFromHelius(mint: string): Promise<number | undefined> {
+  try {
+    return await HeliusProvider.getHolderCount(mint);
+  } catch (e: any) {
+    logger.debug(`[FOMO_MC] on-chain holder count failed for ${mint}: ${e.message}`);
     return undefined;
   }
 }

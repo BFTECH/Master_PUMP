@@ -6,7 +6,7 @@ import { FomoBuyEvent } from '../fomo/types';
 import { signalSourceGate } from '../fomo/SignalSourceGate';
 import { signalSourceModeService } from '../fomo/SignalSourceModeService';
 import { fomoAlertService } from '../fomo/FomoAlertService';
-import { fetchTokenInfo, TokenIntelligence } from '../fomo/FomoMarketCap';
+import { fetchTokenInfo, TokenInfoOptions, TokenIntelligence } from '../fomo/FomoMarketCap';
 import { OnChainValidator, SafetyContext, SafetyVerdict } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
 import { FomoConvergenceIntelligence } from '../fomo/FomoConvergenceIntelligence';
@@ -97,8 +97,10 @@ export class ConvergenceDetectorService {
   public firstBuyFilter: FomoFirstBuyFilter = fomoFirstBuyFilter;
 
   // Token Intelligence fetcher — injectable for tests (same pattern as
-  // firstBuyFilter). Production uses fetchTokenInfo (pump.fun/DexScreener).
-  public tokenInfoFetcher: (mint: string) => Promise<TokenIntelligence> = fetchTokenInfo;
+  // firstBuyFilter). Production uses fetchTokenInfo (pump.fun/DexScreener),
+  // called with { holders: true }: this path feeds the alert's evidence block,
+  // which is the only place the holder count is displayed.
+  public tokenInfoFetcher: (mint: string, opts?: TokenInfoOptions) => Promise<TokenIntelligence> = fetchTokenInfo;
   
   // Aggregation window (configurable via CONVERGENCE_WINDOW_MS env, default 5 min).
   private readonly CONVERGENCE_WINDOW_MS = config.fomoConvergenceWindowMs;
@@ -318,7 +320,7 @@ export class ConvergenceDetectorService {
       item.enrichAttempts = enrichAttempts + 1;
       item.lastEnrichAt = now;
       try {
-        const info = await this.tokenInfoFetcher(item.mint);
+        const info = await this.tokenInfoFetcher(item.mint, { holders: true });
         item.tokenIntelligence = info;
         if (info.symbol && !item.tokenSymbol) item.tokenSymbol = info.symbol;
         if (info.name && !item.tokenName) item.tokenName = info.name;
