@@ -162,6 +162,13 @@ export const config = {
   // the limit and external/arrayBuffers were flat). The churn also ratchets the RSS up
   // through glibc arenas, because freed 35MB blocks are not returned to the OS.
   //
+  // RE-MEASURED 2026-09-17, now that rebuildIndex applies projections: the same 1175
+  // identities + 1175 smart wallets peak at 9.8MB and 136ms, against 26.7MB and 220ms
+  // without them (-63% heap, -38% time). The 2026-09-16 figure reads higher because it
+  // was taken without a forced GC, so it carried uncollected garbage; both agree on the
+  // direction. The projection is what makes the 5-min beat comfortable instead of
+  // merely survivable — SmartWallet alone was 1.6MB of JSON, down to 0.27MB.
+  //
   // 5 min is safe because the index's INPUTS change once a day (the identity sweep at
   // 04:40 UTC) and once every 2h (the Kolscan crawler): the worst case is a new trader
   // being watched up to 5 min later, and nothing invalidates this cache after a write
@@ -254,7 +261,16 @@ export const config = {
   // ya se movió → los descarta el techo de MC) ni gastar una llamada de
   // enriquecimiento por token. 15 min es seguro: la detección tiene p95 ~6 min.
   feedSignalMaxAgeMs: parseInt(process.env.FEED_SIGNAL_MAX_AGE_MS || String(15 * 60 * 1000), 10),
-  feedSignalIdentityRefreshMs: parseInt(process.env.FEED_SIGNAL_IDENTITY_REFRESH_MS || '60000', 10), // 60s
+  // Cadencia del refresco handle→identidad del feed. Era 60s: la misma carga
+  // (identidades + SmartWallet) que FomoWalletIndex reconstruye, pero cada
+  // minuto y en el mismo proceso, es decir, dos rebuilds compitiendo por el heap
+  // de 128MB. Los inputs cambian una vez al día (barrido 04:40 UTC) y cada 2h
+  // (Kolscan), así que se alinea con FOMO_INDEX_REFRESH_MS (5 min) — misma
+  // justificación medida que hay más arriba en fomoIndexRefreshMs.
+  feedSignalIdentityRefreshMs: Math.max(
+    30_000,
+    parseInt(process.env.FEED_SIGNAL_IDENTITY_REFRESH_MS ?? '300000', 10) || 300_000
+  ),
 
   // ¿Se espera que el scraper esté corriendo? El watchdog de salud del scraper
   // corre siempre (su salud es independiente de quién emita señales), y esta es

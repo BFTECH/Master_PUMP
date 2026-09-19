@@ -6,6 +6,8 @@ import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
 import { getSolUsdPrice } from '../shared/solPrice';
+import { escapeHtml } from '../shared/telegramHtml';
+import { FOMO_SIGNAL_SOURCES } from '../engines/fomo/types';
 
 export class DailyWinnersCron {
   private isRunning = false;
@@ -50,11 +52,18 @@ export class DailyWinnersCron {
 
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    // The signals actually given to Telegram are the FOMO feed BUY signals.
+    // EVERY path that can emit a signal. Filtering on the feed alone left this
+    // report blind once the on-chain monitor became the authoritative source.
     const buys = await FomoBuyRecord.find({
-      source: 'fomo_feed_signal',
+      source: { $in: FOMO_SIGNAL_SOURCES },
       detectedAt: { $gte: oneDayAgo },
     }).lean();
+
+    // Live SOL/USD for the USD-estimate ordering below. Resolved once per
+    // report so every comparison uses the same price; the cache is stable and
+    // the loops here are synchronous, so one read is equivalent to reading it
+    // per element (and keeps the price service out of a hot loop).
+    const solUsdPrice = getSolUsdPrice();
 
     // Aggregate by token: exact multi-currency inflow + unique buyer handles.
     const byToken = new Map<string, {
@@ -74,7 +83,7 @@ export class DailyWinnersCron {
       const rawAmt = b.quoteSpent !== undefined
         ? b.quoteSpent
         : (sym === 'USDC' || sym === 'USDT'
-            ? (b.solSpent > 50 ? b.solSpent : b.solSpent * getSolUsdPrice())
+            ? (b.solSpent > 50 ? b.solSpent : b.solSpent * solUsdPrice)
             : b.solSpent || 0);
 
       let solSpent = 0;
@@ -130,7 +139,7 @@ export class DailyWinnersCron {
 
     const tokens = Array.from(byToken.values()).map((t) => {
       const roi = roiMap.get(t.mint);
-      const totalEstUsd = t.solInflow * 145 + t.usdcInflow + t.usdtInflow;
+      const totalEstUsd = t.solInflow * solUsdPrice + t.usdcInflow + t.usdtInflow;
       return {
         mint: t.mint,
         solInflow: t.solInflow,
@@ -160,7 +169,7 @@ export class DailyWinnersCron {
 
     const rankIcons = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
     const shortMint = (m: string) => (m.length > 12 ? `${m.slice(0, 6)}…${m.slice(-4)}` : m);
-    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const esc = escapeHtml;
     const roiStr = (v: number | null) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(0)}%`);
 
     const dateStr = new Date().toLocaleDateString('en-US', {
@@ -195,7 +204,7 @@ export class DailyWinnersCron {
         .map(([h, flow]) => ({
           handle: h,
           flow,
-          estUsd: flow.sol * 145 + flow.usdc + flow.usdt,
+          estUsd: flow.sol * solUsdPrice + flow.usdc + flow.usdt,
           str: fmtFlow(flow.sol, flow.usdc, flow.usdt),
         }))
         .sort((a, b) => b.estUsd - a.estUsd)

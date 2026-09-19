@@ -74,7 +74,15 @@ class FomoFeedSignalSource extends EventEmitter {
 
   private async refreshIdentities(): Promise<void> {
     try {
-      const identities = await FomoIdentity.find({ isActive: true }).lean();
+      // Proyección: este refresco corre en pulse-fomo (128MB de heap). Los
+      // documentos de FomoIdentity arrastran avatar, bio, previousWallets,
+      // previousHandles… y SmartWallet su discoveryMetadata; sin `.select()`
+      // cada pasada materializaba ~1000 docs completos (la misma carga de
+      // ~27-36MB por ciclo que ya se midió y proyectó en FomoWalletIndex).
+      // Solo se leen los campos que IdentityMeta consume.
+      const identities = await FomoIdentity.find({ isActive: true })
+        .select('handle wallet tiers verified followers')
+        .lean();
       this.identityByHandle.clear();
 
       // Batch-load SmartWallet records for all active identity wallets so the
@@ -84,7 +92,9 @@ class FomoFeedSignalSource extends EventEmitter {
         .filter(Boolean);
       const smartWallets = await SmartWallet.find({
         address: { $in: walletAddresses },
-      }).lean();
+      })
+        .select('address reputation winRate tradesObserved roi7d roi30d qualityScore')
+        .lean();
       const swByAddress = new Map(
         (smartWallets as any[]).map((sw: any) => [sw.address, sw])
       );

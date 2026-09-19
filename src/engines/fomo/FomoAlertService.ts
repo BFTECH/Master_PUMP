@@ -6,6 +6,7 @@ import { ConvergenceBufferItem, FomoSignalClass } from '../smartMoney/Convergenc
 import { fomoSignalControlService } from './FomoSignalControlService';
 import { fomoChartService } from './FomoChartService';
 import { QueueManager } from '../../queue/QueueManager';
+import { escapeHtml } from '../../shared/telegramHtml';
 
 /**
  * Channel send counters, keyed per UTC day.
@@ -474,8 +475,11 @@ class FomoAlertService {
 
     // List buyers (handle, exact quote spent)
     const buyers = Array.from(item.uniqueBuyers.values());
+    // Todo valor externo (handles del feed, nombre/símbolo del token) se escapa:
+    // un solo `&` o `<` sin escapar invalida el mensaje entero en Telegram.
     const buyersList = buyers.map(b => {
       const cleanHandle = b.handle.replace(/^@/, '');
+      const safeHandle = escapeHtml(cleanHandle);
       const isSmart = b.smartWalletReputation === 'ELITE' || b.smartWalletReputation === 'TRUSTED'
         ? ' 🧠'
         : '';
@@ -484,7 +488,7 @@ class FomoAlertService {
       const amountStr = sym === 'USDC' || sym === 'USDT'
         ? `$${amt.toFixed(2)} ${sym}`
         : `${amt.toFixed(2)} SOL`;
-      return `• <a href="https://fomo.family/profile/${encodeURIComponent(cleanHandle)}">@${cleanHandle}</a> (${amountStr})${isSmart}`;
+      return `• <a href="https://fomo.family/profile/${encodeURIComponent(cleanHandle)}">@${safeHandle}</a> (${amountStr})${isSmart}`;
     }).join('\n');
 
     // Total Inflow breakdown
@@ -525,7 +529,7 @@ class FomoAlertService {
     const firstBuyer = buyers[0];
     const isSoloAlphaBuyer = uniqueWallets === 1 && signalType === 'FOMO_TOP_TRADER' && intelligence.signalClass !== 'SUPER_MOON';
     const alphaTag = isSoloAlphaBuyer && firstBuyer
-      ? `\n\n🎯 <b>ALPHA 1:</b> @${firstBuyer.handle.replace(/^@/, '')} <i>(Top 10 Alpha - Possible SUPER MOON in development)</i>`
+      ? `\n\n🎯 <b>ALPHA 1:</b> @${escapeHtml(firstBuyer.handle.replace(/^@/, ''))} <i>(Top 10 Alpha - Possible SUPER MOON in development)</i>`
       : '';
 
     // Convergence duration (entry freshness, §REGLA 7).
@@ -559,8 +563,8 @@ class FomoAlertService {
       ? `${Math.round(latencyMs / 60000)}m ago`
       : `${Math.round(latencyMs / 1000)}s ago`;
 
-    const tokenNameStr = item.tokenName || item.tokenIntelligence?.name;
-    const tokenSymbolStr = item.tokenSymbol || item.tokenIntelligence?.symbol || '???';
+    const tokenNameStr = escapeHtml(item.tokenName || item.tokenIntelligence?.name || '');
+    const tokenSymbolStr = escapeHtml(item.tokenSymbol || item.tokenIntelligence?.symbol || '???');
     const tokenDisplay = tokenNameStr
       ? `${tokenNameStr} ($${tokenSymbolStr})`
       : `$${tokenSymbolStr}`;

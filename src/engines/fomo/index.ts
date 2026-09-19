@@ -153,8 +153,12 @@ async function main() {
   // Initialize Telegram alerts
   fomoAlertService.init();
 
-  // Initialize ConvergenceDetector (cleanup timer)
-  ConvergenceDetector.initialize();
+  // Initialize ConvergenceDetector (restores active convergences from Mongo +
+  // cleanup timer). AWAITED on purpose: the signal sources below start emitting
+  // right away, and a restore landing after a live event had already created a
+  // buffer item would overwrite it (`buffer.set(mint, restored)`), silently
+  // dropping that buyer.
+  await ConvergenceDetector.initialize();
   logger.info('[FOMO] ConvergenceDetector initialized for pipeline feed');
 
   // Wire monitor → convergence + event ledger (evidence path; disabled by default in prod).

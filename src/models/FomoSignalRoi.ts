@@ -50,8 +50,18 @@ const FomoSignalRoiSchema = new Schema<IFomoSignalRoi>({
   samples: { type: [RoiSampleSchema], default: [] },
 });
 
-// TTL: drop after 3 days — the daily report only needs a 24h lookback.
-FomoSignalRoiSchema.index({ firstSeenAt: 1 }, { expireAfterSeconds: 3 * 24 * 3600 });
+// TTL. Was 3 days ("the daily report only needs a 24h lookback"), but that is
+// not the only reader: SmartWalletPerformanceTracker derives roi7d/roi30d from
+// these docs, and the daily/weekly class reports (and the MOON floor
+// calibration in config.ts) join them over 7d/30d windows. With a 3-day TTL
+// every "30-day" metric was silently a "≤3-day" metric. 31 days covers the
+// widest consumer (30d) plus one day of slack.
+//
+// Changing a TTL on an existing index is NOT applied by Mongoose autoIndex
+// (MongoDB answers IndexOptionsConflict). Run once after deploying:
+//   node scripts/migrate-fomosignalroi-ttl.js
+export const FOMO_SIGNAL_ROI_TTL_SEC = 31 * 24 * 3600;
+FomoSignalRoiSchema.index({ firstSeenAt: 1 }, { expireAfterSeconds: FOMO_SIGNAL_ROI_TTL_SEC });
 
 const FomoSignalRoi: Model<IFomoSignalRoi> =
   (mongoose.models.FomoSignalRoi as Model<IFomoSignalRoi>) ||

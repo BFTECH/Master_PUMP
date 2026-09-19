@@ -7,6 +7,7 @@ import SmartWallet from '../models/SmartWallet';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
+import { FOMO_SIGNAL_SOURCES } from '../engines/fomo/types';
 import {
   evaluateExitRule,
   summarizeExitRule,
@@ -19,7 +20,7 @@ import {
  * (fomo_wallet_monitor) is the authoritative realtime source today; measuring
  * only the feed hid the path that actually produces the alerts.
  */
-const SIGNAL_SOURCES = ['fomo_feed_signal', 'fomo_wallet_monitor'];
+const SIGNAL_SOURCES = FOMO_SIGNAL_SOURCES;
 
 function computeMedian(values: number[]): number {
   if (values.length === 0) return 0;

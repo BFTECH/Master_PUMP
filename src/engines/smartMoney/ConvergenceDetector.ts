@@ -460,6 +460,10 @@ export class ConvergenceDetectorService {
 
     // MOON per-trader cap: demote MOON_TOKEN to its natural class when the
     // authority trader has already generated the max MOON signals in the window.
+    // READ-ONLY here: the token is charged against the trader's budget only
+    // after the alert is actually delivered (see recordMoonSignal below), so
+    // signals suppressed by the floor/ceiling/anti-zombie gates or held for
+    // convergence never consume a MOON slot.
     const effectiveClass = this.applyMoonCap(evidence, item);
 
     // CEILING GATES & ANTI-ZOMBIE FILTERS:
@@ -666,6 +670,10 @@ export class ConvergenceDetectorService {
       // even though alerts WERE sent (and a restart could re-send a duplicate).
       // Gate on `!item.signaled` instead: mark signaled + persist only once, on the
       // first successful delivery (new OR update).
+      if (messageId && effectiveClass === 'MOON_TOKEN') {
+        // Delivered as MOON: NOW it counts against the trader's cap.
+        this.recordMoonSignal(evidence, item);
+      }
       if (messageId && !item.signaled) {
         item.messageId = messageId;
         item.signaled = true;
@@ -823,6 +831,12 @@ export class ConvergenceDetectorService {
    * Counts DISTINCT tokens per trader (an update to an already-counted token
    * never increments the counter). In-memory only: a PM2 restart resets the
    * window, which is acceptable for a rate cap (not a hard invariant).
+   *
+   * READ-ONLY (prunes the window, never charges it). The charge happens in
+   * `recordMoonSignal`, called only after Telegram accepted the alert: this
+   * method used to record the mint on evaluation, so every MOON that the later
+   * gates suppressed (floor, ceilings, anti-zombie, solo holds) still burned
+   * one of the trader's 3 slots and demoted the next VALID signal.
    */
   private applyMoonCap(evidence: SignalEvidence, item: ConvergenceBufferItem): FomoSignalClass {
     if (evidence.signalClass !== 'MOON_TOKEN') return evidence.signalClass;
@@ -831,16 +845,7 @@ export class ConvergenceDetectorService {
     const trader = evidence.authorityTrader;
     if (!trader) return evidence.signalClass;
 
-    const now = Date.now();
-    let byMint = this.moonSignalTracker.get(trader);
-    if (!byMint) {
-      byMint = new Map();
-      this.moonSignalTracker.set(trader, byMint);
-    }
-    // Prune entries outside the rolling window.
-    for (const [mint, ts] of byMint) {
-      if (now - ts > this.moonCapWindowMs) byMint.delete(mint);
-    }
+    const byMint = this.pruneMoonWindow(trader);
 
     // Already counted for THIS token → an update, never a new signal.
     if (byMint.has(item.mint)) return evidence.signalClass;
@@ -853,8 +858,30 @@ export class ConvergenceDetectorService {
       return demoted;
     }
 
-    byMint.set(item.mint, now);
     return evidence.signalClass;
+  }
+
+  /** Charges a DELIVERED MOON signal against its authority trader's window. */
+  private recordMoonSignal(evidence: SignalEvidence, item: ConvergenceBufferItem): void {
+    if (this.moonMaxPerTrader <= 0) return;
+    const trader = evidence.authorityTrader;
+    if (!trader) return;
+    const byMint = this.pruneMoonWindow(trader);
+    if (!byMint.has(item.mint)) byMint.set(item.mint, Date.now());
+  }
+
+  /** The trader's MOON window with expired entries dropped (created if absent). */
+  private pruneMoonWindow(trader: string): Map<string, number> {
+    const now = Date.now();
+    let byMint = this.moonSignalTracker.get(trader);
+    if (!byMint) {
+      byMint = new Map();
+      this.moonSignalTracker.set(trader, byMint);
+    }
+    for (const [mint, ts] of byMint) {
+      if (now - ts > this.moonCapWindowMs) byMint.delete(mint);
+    }
+    return byMint;
   }
 
   private async evaluateCriticalSafety(mint: string): Promise<boolean> {

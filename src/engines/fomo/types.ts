@@ -87,3 +87,12 @@ export interface FomoBuyEvent {
   // Source of the signal (e.g. 'fomo_wallet_monitor' | 'fomo_feed_signal')
   source?: string;
 }
+
+/**
+ * Every `FomoBuyRecord.source` that can produce a Telegram signal. Any report
+ * that measures "the signals" MUST filter on this whole set: filtering on the
+ * feed alone hid the on-chain monitor, which is the authoritative realtime
+ * path today (the scraper is parked), so the report read "no signals" while
+ * the channel kept alerting.
+ */
+export const FOMO_SIGNAL_SOURCES = ['fomo_feed_signal', 'fomo_wallet_monitor'] as const;

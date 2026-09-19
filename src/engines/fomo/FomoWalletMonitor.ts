@@ -142,6 +142,21 @@ class FomoWalletMonitor extends EventEmitter {
   private wsReconnectTimer: NodeJS.Timeout | null = null;
   private pollingStarted = false;
 
+  // ── WS reconnect backoff ────────────────────────────────────────────────────
+  // The socket used to be abandoned FOR THE PROCESS LIFETIME after 3 consecutive
+  // closes (~15s of provider hiccup), leaving the monitor polling-only until the
+  // next deploy — and with the socket down the noisy-wallet backoff is also
+  // disabled, so every wallet was polled at full cadence for hours. We now keep
+  // retrying forever with an exponential delay capped at 5 min: cheap when the
+  // provider is down, and the realtime path comes back on its own.
+  private static readonly WS_RECONNECT_BASE_MS = 5_000;
+  private static readonly WS_RECONNECT_MAX_MS = 5 * 60_000;
+  // A connection must stay open this long before it counts as "healthy" and
+  // resets the attempt counter; otherwise a socket that flaps (open → close
+  // within seconds) would restart the backoff from 5s on every open.
+  private static readonly WS_STABLE_MS = 60_000;
+  private wsOpenedAtMs = 0;
+
   // ── WSS ──────────────────────────────────────────────────────────────
 
   private getBestWssUrl(): string | null {
@@ -243,11 +258,12 @@ class FomoWalletMonitor extends EventEmitter {
     if (this.wsReconnectTimer) return;
     this.closeWebSocket();
 
-    this.ws = new WebSocket(wssUrl);
+    const socket = new WebSocket(wssUrl);
+    this.ws = socket;
 
     this.ws.on('open', () => {
       this.usingWebSocket = true;
-      this.wsReconnectAttempts = 0;
+      this.wsOpenedAtMs = Date.now();
       this.subscribeAllWallets();
     });
 
@@ -277,18 +293,30 @@ class FomoWalletMonitor extends EventEmitter {
     });
 
     this.ws.on('close', (code) => {
+      // A socket we already replaced (closeWebSocket → new startWebSocket) must
+      // not touch the live one's state nor schedule a reconnect of its own.
+      if (this.ws !== null && this.ws !== socket) return;
       this.usingWebSocket = false;
-      // Immediately, not on the next reconnect attempt: the reconnect is
-      // scheduled up to 30s out and until it runs the escalated wallets would
+      // Immediately, not on the next reconnect attempt: the reconnect may be
+      // scheduled minutes out and until it runs the escalated wallets would
       // still be skipped by the background loop.
       this.dropBackoffOnWsLoss();
-      this.wsReconnectAttempts++;
-      if (this.wsReconnectAttempts >= 3) {
-        logger.warn('[FOMO_MONITOR] WS disabled after 3 failures. Polling only.');
-        this.closeWebSocket();
-        return;
+      if (!this.pollingStarted) return; // stop() in progress: do not reschedule
+      // Only a connection that lived long enough resets the backoff.
+      if (this.wsOpenedAtMs > 0 && Date.now() - this.wsOpenedAtMs >= FomoWalletMonitor.WS_STABLE_MS) {
+        this.wsReconnectAttempts = 0;
       }
-      const backoff = Math.min(5000 * this.wsReconnectAttempts, 30000);
+      this.wsOpenedAtMs = 0;
+      this.wsReconnectAttempts++;
+      const backoff = Math.min(
+        FomoWalletMonitor.WS_RECONNECT_BASE_MS * Math.pow(2, this.wsReconnectAttempts - 1),
+        FomoWalletMonitor.WS_RECONNECT_MAX_MS
+      );
+      logger.warn(
+        `[FOMO_MONITOR] WS closed (code ${code}); attempt ${this.wsReconnectAttempts} — ` +
+        `reconnecting in ${Math.round(backoff / 1000)}s (polling covers the gap).`
+      );
+      if (this.wsReconnectTimer) clearTimeout(this.wsReconnectTimer);
       this.wsReconnectTimer = setTimeout(() => {
         this.wsReconnectTimer = null;
         const nextUrl = this.getBestWssUrl();

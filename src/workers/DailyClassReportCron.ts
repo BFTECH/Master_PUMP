@@ -7,6 +7,7 @@ import SmartWallet from '../models/SmartWallet';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
+import { FOMO_SIGNAL_SOURCES } from '../engines/fomo/types';
 import {
   evaluateExitRule,
   summarizeExitRule,
@@ -23,7 +24,7 @@ import {
  * report could rank a class as "most successful" while the class that actually
  * dominated the channel was the worst performer.
  */
-const SIGNAL_SOURCES = ['fomo_feed_signal', 'fomo_wallet_monitor'];
+const SIGNAL_SOURCES = FOMO_SIGNAL_SOURCES;
 
 export class DailyClassReportCron {
   private isRunning = false;

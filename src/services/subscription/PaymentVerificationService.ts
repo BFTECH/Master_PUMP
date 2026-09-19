@@ -1,4 +1,5 @@
 import { PublicKey } from '@solana/web3.js';
+import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { config } from '../../shared/config';
 import { logger } from '../../shared/logger';
 import { RpcPoolManager } from '../../providers/RpcPoolManager';
@@ -10,6 +11,24 @@ import { PaymentQuoteService } from './PaymentQuoteService';
 export class PaymentVerificationService {
   private static readonly MAX_TX_AGE_SECONDS = 48 * 3600; // Máximo 48 horas de antigüedad
   public static readonly OFFICIAL_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+  /**
+   * ATA USDC oficial de la tesorería (base58), o null si la wallet configurada
+   * no es una pubkey válida — en ese caso el fallback por instrucciones se
+   * desactiva y solo cuenta el delta de balance (6.a).
+   */
+  private static resolveTreasuryUsdcAta(treasuryWallet: string): string | null {
+    try {
+      return getAssociatedTokenAddressSync(
+        new PublicKey(this.OFFICIAL_USDC_MINT),
+        new PublicKey(treasuryWallet),
+        true
+      ).toBase58();
+    } catch (err: any) {
+      logger.warn(`[PAYMENT] Cannot derive treasury USDC ATA for ${treasuryWallet}: ${err?.message || err}`);
+      return null;
+    }
+  }
 
   /**
    * Verifica una transacción de pago on-chain en Solana.
@@ -146,38 +165,41 @@ export class PaymentVerificationService {
       }
     }
 
-    // 6.b Fallback: buscar en instrucciones parseadas de SPL Token exigiendo el mint oficial
-    if (usdcAmountTransferred === 0 && tx.transaction?.message?.instructions) {
+    // 6.b Fallback: buscar en instrucciones parseadas de SPL Token.
+    //
+    // SEGURIDAD: el destino de una transferencia SPL es una TOKEN ACCOUNT, no la
+    // wallet. La única cuenta que acredita un pago es la ATA USDC oficial de la
+    // tesorería, así que se deriva y se exige `info.destination === ata` en las
+    // DOS ramas. La versión anterior aceptaba un `transfer` a CUALQUIER destino
+    // con que la ATA de la tesorería apareciera en `postTokenBalances` (bastaba
+    // incluirla con un transfer de 0), y en `transferChecked` validaba
+    // `info.owner === treasuryWallet`, que describe una transferencia SALIENTE.
+    // Ambas rutas otorgaban PRO sin que la tesorería recibiera nada.
+    //
+    // Red de seguridad, no camino principal: cualquier abono real ya aparece
+    // como delta positivo en 6.a; esto solo cubre respuestas RPC sin balances.
+    const treasuryUsdcAta = usdcAmountTransferred === 0 ? this.resolveTreasuryUsdcAta(treasuryWallet) : null;
+    if (usdcAmountTransferred === 0 && treasuryUsdcAta && tx.transaction?.message?.instructions) {
       const allInstructions = [
         ...tx.transaction.message.instructions,
         ...(tx.meta?.innerInstructions?.flatMap((i: any) => i.instructions) || []),
       ];
 
       for (const ix of allInstructions) {
-        if (ix.program === 'spl-token' && ix.parsed) {
-          const { type, info } = ix.parsed;
-          if (type === 'transferChecked') {
-            // transferChecked incluye obligatoriamente el campo mint
-            if (info.mint === this.OFFICIAL_USDC_MINT) {
-              const amount = info.tokenAmount?.uiAmount || 0;
-              if (info.destination === treasuryWallet || info.owner === treasuryWallet) {
-                if (amount > usdcAmountTransferred) {
-                  usdcAmountTransferred = amount;
-                }
-              }
-            }
-          } else if (type === 'transfer') {
-            // transfer estándar: verificar contra postTokenBalances para garantizar que el mint es USDC oficial
-            const isUsdcAccount = tx.meta?.postTokenBalances?.some(
-              (tb: any) => (tb.accountIndex === info.destination || tb.owner === treasuryWallet) && tb.mint === this.OFFICIAL_USDC_MINT
-            );
-            if (isUsdcAccount) {
-              const amount = parseFloat(info.amount) / Math.pow(10, usdcConfig.decimals);
-              if (amount > usdcAmountTransferred) {
-                usdcAmountTransferred = amount;
-              }
-            }
-          }
+        if (ix.program !== 'spl-token' || !ix.parsed) continue;
+        const { type, info } = ix.parsed;
+        if (!info || info.destination !== treasuryUsdcAta) continue;
+
+        if (type === 'transferChecked') {
+          // transferChecked incluye obligatoriamente el campo mint
+          if (info.mint !== this.OFFICIAL_USDC_MINT) continue;
+          const amount = Number(info.tokenAmount?.uiAmount) || 0;
+          if (amount > usdcAmountTransferred) usdcAmountTransferred = amount;
+        } else if (type === 'transfer') {
+          // `transfer` no lleva mint: la ATA derivada con el mint oficial ya lo
+          // garantiza (una ATA es única por (owner, mint)).
+          const amount = (parseFloat(info.amount) || 0) / Math.pow(10, usdcConfig.decimals);
+          if (amount > usdcAmountTransferred) usdcAmountTransferred = amount;
         }
       }
     }
