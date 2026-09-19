@@ -74,7 +74,13 @@ async function runTests() {
   console.log('\n🎉 ALL MonitorScopePinning TESTS PASSED!');
 }
 
-runTests().catch((err) => {
-  console.error('❌ Test suite failed:', err);
-  process.exit(1);
-});
+// Exit explicitly on success: importing FomoWalletMonitor/FomoRoiTrackerCron
+// pulls in module-level handles (Redis client, cron timers) that keep the event
+// loop alive, so without this the process never ends and the runner reports a
+// TIMEOUT for a suite that actually passed.
+runTests()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('❌ Test suite failed:', err);
+    process.exit(1);
+  });

@@ -115,8 +115,14 @@ async function runTests() {
     }));
     stubObj(signalSourceModeService, 'getTopTraders', async () => [] as string[]);
     stubObj(signalSourceModeService, 'getBlacklist', async () => [] as string[]);
-    // The public safety API (no more `as any` into private members).
-    stubObj(OnChainValidator, 'isCriticallySafe', async () => true);
+    // The public safety API (no more `as any` into private members). The
+    // detector reads the verdict object so it can log WHY a mint was dropped.
+    stubObj(OnChainValidator, 'assessCriticalSafety', async () => ({
+      safe: true,
+      reason: 'stubbed',
+      deployerRisk: 'UNKNOWN',
+      bundled: { value: 0, status: 'VALID', excluded: 0 },
+    }));
     // Mirror production: a NEW send sets item.messageId internally; an existing
     // messageId means an EDIT of the published alert.
     stubObj(fomoAlertService, 'sendOrUpdateCanonicalAlert', async (item: any) => {

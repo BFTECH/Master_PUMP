@@ -20,6 +20,14 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Typecheck & unit tests
+        # Compuerta del deploy: un test unitario roto o un error de tipos detiene
+        # el pipeline ANTES de compilar y tocar la VPS. Solo corren los tests
+        # unitarios (los de integración necesitan Mongo/Redis, que el runner no
+        # tiene; ver scripts/run-tests.js). Antes de este paso nada ejecutaba la
+        # suite: un test roto solo se descubría si alguien lo lanzaba a mano.
+        run: npm run typecheck && npm test
+
       - name: Build project
         # tsc never deletes compiled files whose source was removed, so wipe
         # dist first to keep the uploaded artifact free of orphaned leftovers.

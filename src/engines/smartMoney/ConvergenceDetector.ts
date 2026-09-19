@@ -7,7 +7,7 @@ import { signalSourceGate } from '../fomo/SignalSourceGate';
 import { signalSourceModeService } from '../fomo/SignalSourceModeService';
 import { fomoAlertService } from '../fomo/FomoAlertService';
 import { fetchTokenInfo, TokenIntelligence } from '../fomo/FomoMarketCap';
-import { OnChainValidator } from '../validation/OnChainValidator';
+import { OnChainValidator, SafetyContext, SafetyVerdict } from '../validation/OnChainValidator';
 import { CacheManager } from '../../shared/cache';
 import { FomoConvergenceIntelligence } from '../fomo/FomoConvergenceIntelligence';
 import { fomoCalibration } from '../fomo/FomoCalibration';
@@ -106,8 +106,8 @@ export class ConvergenceDetectorService {
   private cleanupTimer: NodeJS.Timeout | null = null;
 
   // RPC Free Tier Protection: In-flight promise deduplication and TTL result cache
-  private safetyCache = new Map<string, { result: boolean; expiresAt: number }>();
-  private safetyInFlight = new Map<string, Promise<boolean>>();
+  private safetyCache = new Map<string, { result: SafetyVerdict; expiresAt: number }>();
+  private safetyInFlight = new Map<string, Promise<SafetyVerdict>>();
 
   // Per-mint lock to serialize concurrent buyer registrations and eliminate race conditions (BUG-01)
   private mintLocks = new Map<string, Promise<void>>();
@@ -433,12 +433,16 @@ export class ConvergenceDetectorService {
     // 2. CRITICAL SAFETY GATE
     // Only check Critical Safety Gate once per token to avoid RPC spam
     if (!item.signaled && !CacheManager.analysisLockCache.has(`safety_${item.mint}`)) {
-      const isSafe = await this.evaluateCriticalSafety(item.mint);
-      if (!isSafe) {
-        logger.info(`[CRITICAL_SAFETY_GATE] Dropped ${item.mint} (Malicious/Honeypot or High Risk)`);
+      const verdict = await this.evaluateCriticalSafety(item.mint, item.tokenIntelligence);
+      if (!verdict.safe) {
+        // La razón medida, no un genérico "Malicious/Honeypot": con el texto fijo
+        // fue imposible ver durante semanas que el 84% de los descartes eran la
+        // bonding curve de pump.fun contada como supply bundlado.
+        logger.info(`[CRITICAL_SAFETY_GATE] Dropped ${item.mint} — ${verdict.reason}`);
         this.dropConvergence(item.mint); // Drop from convergence entirely
         return;
       }
+      logger.info(`[CRITICAL_SAFETY_GATE] Passed ${item.mint} — ${verdict.reason}`);
       CacheManager.analysisLockCache.set(`safety_${item.mint}`, true);
     }
 
@@ -884,7 +888,13 @@ export class ConvergenceDetectorService {
     return byMint;
   }
 
-  private async evaluateCriticalSafety(mint: string): Promise<boolean> {
+  /**
+   * Critical safety verdict for a mint, cached 30 min and de-duplicated in flight.
+   * `intel` (the pump.fun facts already fetched for the alert) lets the rule
+   * exclude the bonding-curve / pool vaults and check the real deployer — see
+   * OnChainValidator.assessCriticalSafety.
+   */
+  private async evaluateCriticalSafety(mint: string, intel?: TokenIntelligence): Promise<SafetyVerdict> {
     const now = Date.now();
     // 1. Check TTL cache (30 minutes)
     const cached = this.safetyCache.get(mint);
@@ -898,13 +908,20 @@ export class ConvergenceDetectorService {
       return inFlight;
     }
 
-    const validationPromise = (async () => {
+    const ctx: SafetyContext = {
+      creator: intel?.creator,
+      totalSupply: intel?.totalSupply,
+      protocolTokenAccounts: intel?.protocolTokenAccounts,
+      protocolOwners: intel?.protocolOwners,
+    };
+
+    const validationPromise = (async (): Promise<SafetyVerdict> => {
       try {
-        const isSafe = await OnChainValidator.isCriticallySafe(mint);
+        const verdict = await OnChainValidator.assessCriticalSafety(mint, ctx);
 
         // Cache result for 30 minutes
-        this.safetyCache.set(mint, { result: isSafe, expiresAt: Date.now() + 30 * 60 * 1000 });
-        return isSafe;
+        this.safetyCache.set(mint, { result: verdict, expiresAt: Date.now() + 30 * 60 * 1000 });
+        return verdict;
       } catch (e: any) {
         // Fail-open por POLÍTICA (un fallo del validador —RPC caído, timeout— no
         // debe silenciar FOMO legítimo), pero RUIDOSO: este catch antes era mudo,
@@ -914,7 +931,12 @@ export class ConvergenceDetectorService {
           `[CRITICAL_SAFETY_GATE] ${mint}: la validación falló (${e?.message || e}) — ` +
           'fail-open: se trata como SEGURO (revisar RPC/Mongo)'
         );
-        return true;
+        return {
+          safe: true,
+          reason: `validator failed (${e?.message || e}) — fail-open`,
+          deployerRisk: 'UNKNOWN',
+          bundled: { value: -1, status: 'ERROR', excluded: 0 },
+        };
       } finally {
         this.safetyInFlight.delete(mint);
       }

@@ -18,6 +18,23 @@ export interface TokenIntelligence {
   holders?: number;     // UNKNOWN when provider has no holder count
   ageMs?: number;       // time since pair/coin creation (0 = unknown)
   source: 'pump.fun' | 'dexscreener' | 'token_collection' | 'unknown';
+
+  // ── Safety-gate context (pump.fun only, zero RPC) ─────────────────────────
+  // The deployer wallet, so the critical safety gate can check its reputation
+  // without the legacy Token collection (which the retired ingestion used to
+  // populate — today it is empty for new mints).
+  creator?: string;
+  // UI total supply (pump.fun tokens: 1e9 with 6 decimals). Saves the
+  // SupplyResolver's DexScreener/RPC round-trip when present.
+  totalSupply?: number;
+  // TOKEN ACCOUNTS held by the protocol itself, not by any holder. The
+  // bonding-curve vault (`associated_bonding_curve`) is the largest holder of
+  // every pre-graduation token (99%+ at launch): counted as "bundled supply" it
+  // dropped 84% of the tokens the gate saw (61 of 73, measured 2026-09-19).
+  protocolTokenAccounts?: string[];
+  // OWNER addresses of protocol vaults (bonding curve PDA, PumpSwap / Raydium
+  // pool), to exclude a post-graduation pool vault by its owner.
+  protocolOwners?: string[];
 }
 
 /** Backward-compatible alias (existing callers read marketCap/symbol). */
@@ -103,6 +120,12 @@ async function fetchFromPumpFun(mint: string): Promise<TokenIntelligence | null>
       const data: any = await res.json();
       if (data && typeof data.usd_market_cap === 'number' && data.usd_market_cap > 0) {
         const holders = Number(data.holder_count);
+        // pump.fun tokens are minted with 6 decimals; `total_supply` is raw units.
+        const rawSupply = Number(data.total_supply);
+        const totalSupply = Number.isFinite(rawSupply) && rawSupply > 0 ? rawSupply / 1e6 : undefined;
+        const isAddr = (v: unknown): v is string => typeof v === 'string' && v.length >= 32;
+        const protocolTokenAccounts = [data.associated_bonding_curve].filter(isAddr);
+        const protocolOwners = [data.bonding_curve, data.pool_address, data.raydium_pool, data.pump_swap_pool].filter(isAddr);
         return {
           marketCap: data.usd_market_cap,
           symbol: data.symbol || undefined,
@@ -114,6 +137,10 @@ async function fetchFromPumpFun(mint: string): Promise<TokenIntelligence | null>
             ? Math.max(0, Date.now() - new Date(data.created_timestamp).getTime())
             : undefined,
           source: 'pump.fun',
+          creator: isAddr(data.creator) ? data.creator : undefined,
+          totalSupply,
+          protocolTokenAccounts: protocolTokenAccounts.length ? protocolTokenAccounts : undefined,
+          protocolOwners: protocolOwners.length ? protocolOwners : undefined,
         };
       }
     }
