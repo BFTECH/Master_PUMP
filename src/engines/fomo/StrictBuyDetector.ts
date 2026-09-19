@@ -183,33 +183,56 @@ export class StrictBuyDetector {
     const preTokenBalances = tx.meta.preTokenBalances || [];
     const postTokenBalances = tx.meta.postTokenBalances || [];
 
-    for (const post of postTokenBalances) {
-      if (post.owner !== monitoredWallet) continue;
+    // The wallet's balances on BOTH sides, keyed by mint. A SELL that closes the
+    // token account (a full exit — the common case for a sniping wallet) has NO
+    // entry in postTokenBalances at all, so iterating `post` alone could never
+    // see it: the delta stayed 0, the SELL branch (which needs tokenDelta < 0)
+    // was unreachable and the transaction fell through to NO_CLEAR_PATTERN.
+    // Measured 2026-09-19: 3,907 such rejects, every one with a positive solDelta
+    // (SOL received) and a swap program invoked — i.e. sells, all counted as `unk`.
+    const preByMint = new Map<string, number>();
+    for (const p of preTokenBalances) {
+      if (p.owner === monitoredWallet) preByMint.set(p.mint, p.uiTokenAmount?.uiAmount || 0);
+    }
+    const postByMint = new Map<string, number>();
+    for (const p of postTokenBalances) {
+      if (p.owner === monitoredWallet) postByMint.set(p.mint, p.uiTokenAmount?.uiAmount || 0);
+    }
 
-      const pre = preTokenBalances.find(
-        p => p.mint === post.mint && p.owner === monitoredWallet
-      );
-
-      const preAmount = pre?.uiTokenAmount?.uiAmount || 0;
-      const postAmount = post.uiTokenAmount?.uiAmount || 0;
+    // Positive delta first (a buy), iterating in post order so the original
+    // "first acquisition" semantics are unchanged.
+    for (const [mint, postAmount] of postByMint) {
+      const preAmount = preByMint.get(mint) || 0;
       const delta = postAmount - preAmount;
+      if (delta <= 0) continue;
 
-      if (delta > 0) {
-        if (preAmount > 0) {
-          // The wallet already held this token; this is a subsequent buy (rebuy/DCA)
-          base.txType = 'UNKNOWN';
-          base.reason = 'REBUY_IGNORED_NOT_FIRST_ACQUISITION';
-          this.log(base, tx);
-          return base;
+      if (preAmount > 0) {
+        // The wallet already held this token; this is a subsequent buy (rebuy/DCA)
+        base.txType = 'UNKNOWN';
+        base.reason = 'REBUY_IGNORED_NOT_FIRST_ACQUISITION';
+        this.log(base, tx);
+        return base;
+      }
+
+      base.tokenMint = mint;
+      base.tokenAmount = delta;
+      base.tokenDelta = delta;
+      // No symbol is available from balances alone.
+      break;
+    }
+
+    // Negative delta (a sell). Covers a partial sell (a lower post amount) and a
+    // full exit (no post entry at all → post amount 0). Without this, a sell was
+    // indistinguishable from an unclassifiable transaction.
+    if (base.tokenDelta === 0) {
+      for (const [mint, preAmount] of preByMint) {
+        const postAmount = postByMint.get(mint) || 0;
+        const delta = postAmount - preAmount;
+        if (delta < 0) {
+          base.tokenMint = mint;
+          base.tokenDelta = delta;
+          break;
         }
-
-        base.tokenMint = post.mint;
-        base.tokenAmount = delta;
-        base.tokenDelta = delta;
-        base.tokenSymbol = post.uiTokenAmount?.uiAmountString
-          ? undefined // We don't have symbol from token balances alone
-          : undefined;
-        break; // First positive token delta (first acquisition)
       }
     }
 
