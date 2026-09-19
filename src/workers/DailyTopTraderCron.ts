@@ -1,10 +1,27 @@
 import cron from 'node-cron';
-import { Telegram } from 'telegraf';
+import { Telegram, Markup } from 'telegraf';
 import FomoIdentity from '../models/FomoIdentity';
 import { selectQualifiedTopTraders } from '../engines/smartMoney/liveReputation';
 import { getSystemConfig } from '../models/SystemConfig';
 import { config } from '../shared/config';
 import { logger } from '../shared/logger';
+
+/** Bot that grants VIP/PRO access — the free channel's upgrade path. */
+export const PRO_UPGRADE_URL = 'https://t.me/Pump22_bot';
+
+/**
+ * Suffix appended to the daily post in the public FREE channel: the invitation to
+ * the PRO channel. The daily message itself is the same in both channels; the
+ * free copy adds the explicit upgrade path (the free channel is the funnel).
+ */
+export function buildFreeChannelInvite(): string {
+  return (
+    `\n\n━━━━━━━━━━━━━━━━━━━━\n` +
+    `🔒 <b>WANT THE COMPLETE FEED?</b>\n` +
+    `This is the public channel. PRO members get every signal class — and this daily Top Trader call — the moment it fires, plus the full real-time radar (PRO $99/wk · ELITE $500/wk).\n` +
+    `👉 <b>Join PRO:</b> @Pump22_bot`
+  );
+}
 
 export class DailyTopTraderCron {
   private isRunning = false;
@@ -106,7 +123,28 @@ export class DailyTopTraderCron {
       link_preview_options: { is_disabled: false }
     });
 
-    logger.info('[DAILY_TOP_TRADER] Top trader recommendation sent successfully.');
+    // Mirror the same call to the public FREE channel, with the PRO invitation
+    // appended. Same alpha in both; the free copy is the funnel.
+    const freeChatId = config.fomoFreeChatId;
+    if (freeChatId && freeChatId !== channelId) {
+      await this.telegramClient
+        .sendMessage(freeChatId, msg + buildFreeChannelInvite(), {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: false },
+          reply_markup: Markup.inlineKeyboard([
+            [Markup.button.url('⭐ Join PRO — full feed (from $99/wk)', PRO_UPGRADE_URL)],
+          ]).reply_markup
+        })
+        .catch((err: any) => {
+          // A failed FREE mirror must not mark the whole run as failed.
+          logger.warn(`[DAILY_TOP_TRADER] Error sending to free channel: ${err.message}`);
+        });
+    }
+
+    logger.info(
+      `[DAILY_TOP_TRADER] Top trader recommendation sent to ${channelId}` +
+      ` (and free channel ${freeChatId || 'none'}).`
+    );
   }
 }
 
