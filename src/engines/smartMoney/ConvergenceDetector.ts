@@ -314,9 +314,19 @@ export class ConvergenceDetectorService {
     // Bounded (attempts + cooldown) so a token that genuinely has no MC (dead or
     // spam mint) still stops calling the provider.
     const hasMc = (item.tokenIntelligence?.marketCap ?? 0) > 0;
+    // A restored convergence (or one enriched before the holder count was part
+    // of this path) carries a marketCap but NO holders, and `hasMc` alone would
+    // then never re-enrich it: the alert would print "Holders: N/A" for that
+    // token's whole convergence lifetime — including every window reset of the
+    // same mint, which reuses this buffer item. A missing count is therefore
+    // also a reason to fetch, bounded by the SAME attempts/cooldown bookkeeping
+    // as the market cap, so a token that genuinely has no readable count (a
+    // graduated mint whose account set exceeds one page) stops after 3 tries.
+    const holdersMissing =
+      item.tokenIntelligence !== undefined && item.tokenIntelligence.holders === undefined;
     const enrichAttempts = item.enrichAttempts ?? 0;
     const cooldownElapsed = !item.lastEnrichAt || now - item.lastEnrichAt >= this.ENRICH_RETRY_COOLDOWN_MS;
-    if (!hasMc && enrichAttempts < this.ENRICH_MAX_ATTEMPTS && cooldownElapsed) {
+    if ((!hasMc || holdersMissing) && enrichAttempts < this.ENRICH_MAX_ATTEMPTS && cooldownElapsed) {
       item.enrichAttempts = enrichAttempts + 1;
       item.lastEnrichAt = now;
       try {

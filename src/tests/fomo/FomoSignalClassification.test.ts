@@ -190,6 +190,34 @@ async function runTests() {
     assert.strictEqual(itemR.tokenSymbol, 'TOKEN', 'Test 5b: an existing symbol is preserved');
     console.log('✅ Test 5b - transient enrichment failure is retried (not cached as unknown)');
 
+    // ── Test 5c: a known marketCap with an UNKNOWN holder count is re-enriched ─
+    // A restored convergence (or one enriched before the holder count joined this
+    // path) has a marketCap but no holders. `hasMc` alone would never re-fetch it,
+    // so the alert would print "Holders: N/A" for that token's whole lifetime —
+    // including every window reset of the same mint, which reuses this item.
+    reset(); freshFilter();
+    CacheManager.analysisLockCache.set(`safety_${TOKEN_X}`, true);
+    let holderCalls = 0;
+    ConvergenceDetector.tokenInfoFetcher = async () => {
+      holderCalls++;
+      if (holderCalls === 1) return { marketCap: 25000, symbol: 'TOKEN', source: 'pump.fun' };
+      return { marketCap: 25000, symbol: 'TOKEN', holders: 348, source: 'pump.fun' };
+    };
+    await ConvergenceDetector.registerFomoBuy(mkEvent('hold1'));
+    const itemH = buffer.get(TOKEN_X);
+    assert.strictEqual(itemH.tokenIntelligence.holders, undefined, 'Test 5c: first pass has no holder count');
+    assert.strictEqual(holderCalls, 1, 'Test 5c: one enrichment so far');
+    // A second buyer in the SAME burst must not re-fetch (cooldown).
+    await ConvergenceDetector.registerFomoBuy(mkEvent('hold2'));
+    assert.strictEqual(holderCalls, 1, 'Test 5c: the cooldown blocks a burst');
+    // After the cooldown only the missing count can trigger the retry — the
+    // market cap is already known.
+    itemH.lastEnrichAt = Date.now() - 120_000;
+    await ConvergenceDetector.registerFomoBuy(mkEvent('hold3'));
+    assert.strictEqual(holderCalls, 2, 'Test 5c: a missing holder count re-enriches after the cooldown');
+    assert.strictEqual(itemH.tokenIntelligence.holders, 348, 'Test 5c: the count lands on the item');
+    console.log('✅ Test 5c - a known marketCap with an unknown holder count is re-enriched');
+
     // ── Test 6: unique wallets, not events ─────────────────────────────────
     reset(); freshFilter();
     ConvergenceDetector.tokenInfoFetcher = async () => ({ marketCap: 50000, source: 'dexscreener' });
