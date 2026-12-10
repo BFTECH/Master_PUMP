@@ -19,7 +19,7 @@ Master PUMP is a high-performance, real-time signal detection engine for Solana 
 
 ```
 ┌────────────────────────┐
-│  fomo-headless-scraper │ ──► Polls top 80 FOMO leaderboard handles (Privy authenticated)
+│  fomo-headless-scraper │ ──► Optional manual scraper (disabled by default)
 └───────────┬────────────┘
             │ Swaps feed
             ▼
@@ -61,41 +61,30 @@ Master PUMP is a high-performance, real-time signal detection engine for Solana 
 
 For complete, step-by-step instructions from a fresh VPS to full production, see the [Installation Guide (INSTALL.md)](INSTALL.md).
 
-### Quick Start:
+### Quick Start
 
-```bash
-# 1. Clone the repository
-git clone https://github.com/BFTECH/Master_PUMP.git /var/www/master_pump
-cd /var/www/master_pump
+For a fresh VPS, follow [INSTALL.md](INSTALL.md).
 
-# 2. Install dependencies
-npm install
+Production deployment is handled by GitHub Actions:
+- Pushes to main trigger typechecking and tests.
+- GitHub Actions builds the TypeScript project.
+- The workflow deploys the build to the configured VPS.
+- The VPS must already have its .env file and runtime dependencies configured.
 
-# 3. Setup configuration
-cp .env.example .env
-nano .env
-
-# 4. Build TypeScript
-npm run build
-
-# 5. Start all 5 microservices
-pm2 start ecosystem.config.js --env production
-pm2 save
-```
-
+The initial VPS provisioning and environment configuration are manual steps.
 ---
 
 ## 🔍 Verification & Logs
 
 ```bash
-# Check running status of all 5 services
+# Check PM2 application status
 pm2 list
 
 # Check live signal engine logs
 pm2 logs pulse-fomo
 
-# Check headless scraper logs
-pm2 logs fomo-scraper
+# The headless scraper is not a PM2 service.
+# Run manually when needed: node scripts/fomo-headless-scraper.js --once
 ```
 
 ---
