@@ -108,15 +108,22 @@ pm2 startup
 
 ---
 
-## 3. The 5 Active Microservices
+## 3. PM2 Applications
 
-| Service Name | Entry Point | Role & Description | Heap Limit |
-| :--- | :--- | :--- | :---: |
-| **`fomo-scraper`** | `scripts/fomo-headless-scraper.js` | Headless scraper polling the top 80 FOMO leaderboard handles | 128 MB |
-| **`fomo-resolver-api`**| `standalone_fomo_api.js` | Standalone identity resolution API on port `3005` | 128 MB |
-| **`pulse-fomo`** | `dist/engines/fomo/index.js` | Convergence detector & signal alert engine | 128 MB |
-| **`pulse-bot`** | `dist/bot/pulseBot.js` | Interactive Telegram bot for controls & watchlist | 96 MB |
-| **`pulse-crons`** | `dist/crons/index.js` | ROI tracking, daily signal tip & classification guides | 128 MB |
+The ecosystem.config.js file declares five primary applications and one scheduled auxiliary task.
+
+| Application | Entry Point | Role |
+|---|---|---|
+| pulse-crons | dist/crons/index.js | Scheduled jobs, ROI tracking and daily guides |
+| pulse-fomo | dist/engines/fomo/index.js | Signal detection and convergence engine |
+| pulse-bot | dist/bot/pulseBot.js | Interactive Telegram bot |
+| fomo-resolver-api | standalone_fomo_api.js | Identity resolution API on port 3005 |
+| kolscan-leaderboard | scripts/kolscan-leaderboard.js | KOL leaderboard process |
+| fomo-identity-sweep | scripts/fomo-identity-sweep-run.sh | Scheduled identity sweep at 04:40 server time |
+
+The fomo-identity-sweep task is scheduled by PM2 with autorestart disabled. It is not a continuously running service.
+
+The fomo-headless-scraper is not a PM2 application and is disabled by default. Run it manually only when needed: node scripts/fomo-headless-scraper.js --once
 
 ---
 
@@ -132,8 +139,10 @@ pm2 list
 curl -s http://localhost:3005/health
 # Expected: {"status":"healthy","uptime":...}
 
-# 3. Check logs of the scraper
-pm2 logs fomo-scraper --lines 20
+# 3. Run the scraper manually when needed
+# The headless scraper is not a PM2 process.
+# Run manually only when needed:
+node scripts/fomo-headless-scraper.js --once
 
 # 4. Check logs of the signal engine
 pm2 logs pulse-fomo --lines 20
@@ -163,3 +172,14 @@ pm2 restart all
 # Stop services
 pm2 stop all
 ```
+
+
+## 7. GitHub Actions Deployment
+
+The repository workflow deploys automatically when changes are pushed to the main branch.
+
+The workflow runs typechecking and tests, builds the TypeScript project on the GitHub Actions runner, and transfers the build and runtime files to the VPS.
+
+The VPS must already have its production .env file and required runtime services configured. The workflow does not copy .env from the repository. Keep production secrets on the VPS and configure the required GitHub Actions SSH secrets.
+
+The production build is performed by GitHub Actions, not on the VPS.
